@@ -23,9 +23,17 @@ Map AI should express repeated placement as bounded `scatters`; the server expan
 
 Map AI should express the base height field as one `terrain.generate` operation and use brushes only for local refinement. PCG derives from the persisted map `seed`; keep terrain generation and terrain analysis in shared modules instead of adding coordinate algorithms to `mapAi.ts`.
 
-Run deterministic map lint after the proposed operations are applied in memory. Safe repairs must be appended to the same transaction; aesthetic findings stay diagnostic-only. Keep asset-level tags separate from model node/material tags, and derive footprint metadata from the actual collider plan.
+Run deterministic map lint after the proposed operations are applied in memory. For ordinary editing and authorized Refine, safe repairs must be appended to the same transaction; aesthetic findings stay diagnostic-only. For raw first-pass evaluation, preserve the original response and report validation findings and any unavoidable pipeline transformations separately (see Collaboration and Acceptance). Keep asset-level tags separate from model node/material tags, and derive footprint metadata from the actual collider plan.
 
 Render schemes own their `RenderPlan` and `accessPolicy`. Developer edits must preview live and save as a new scheme; do not overwrite built-in presets. AI and developer permissions/ranges are validated separately. Scoped material, water, and effect changes must stay under `modelsRoot`.
+
+## Collaboration and Acceptance
+
+- Confirm the current branch, entrypoint, task scope, and acceptance criteria from available context. Ask only about unresolved choices; carry forward confirmed answers. When asked to diagnose first, explain the causal evidence before changing behavior. Keep the original deliverable in scope during follow-up repairs.
+- For API generation tests and first-pass evaluations, use the agreed project backend/model and entrypoint. Preserve the first raw response and trace; do not substitute Codex-authored content, aesthetic repairs, or a second generation. Diagnose findings and wait for a repair request. Retain safety validation; never execute unsafe output. If the current pipeline cannot expose an untouched result, disclose the limitation. Ordinary editing and authorized Refine retain their existing safety checks and repairs.
+- Separate source/configuration, the active call path, local execution results, results actually passed into model context, and measured improvement. Verify current facts before reusing historical notes; label obsolete conclusions as historical. For research comparisons, inspect methods, experiments, and limitations; keep unverified claims explicit.
+- Deliver the actual map ID/openable link and saved state. Include same-version screenshots for visual tasks and raw generation records for generation analysis. Tests/builds alone do not establish browser, GPU, visual, or subjective acceptance. State what remains unverified.
+- After validated code or project-documentation work, make a scoped local commit of this task's files and report its ID, unless the user says otherwise. Inspect and preserve unrelated changes, including staged changes; never use broad staging or include runtime data. This default applies only to WorldForge; do not push automatically.
 
 ## Safety
 
