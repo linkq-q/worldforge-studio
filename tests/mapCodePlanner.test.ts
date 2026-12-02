@@ -17,6 +17,46 @@ import {
 } from '../src/shared/mapLimits';
 
 describe('map code planner', () => {
+  it('rebalances a count-complete outdoor work yard before approval, retaining only a usable layout', async () => {
+    const map = createEmptyMap('船坞', 'work-yard', [30, 12, 30]);
+    const code = `function plan(api) {
+      api.route({id:'access',points:[[0,-15],[0,15]],width:2});
+      const hall=api.requireAsset({key:'hall',name:'维修棚',role:'structure',dimensions:[6,3,5],prompt:'maintenance hall'});
+      const bench=api.requireAsset({key:'bench',name:'修理台',role:'environment',dimensions:[2,1,2],prompt:'repair stand'});
+      const box=api.requireAsset({key:'box',name:'工具箱',role:'environment',dimensions:[0.8,0.7,0.8],prompt:'toolbox'});
+      api.place({assetId:api.asset(hall),position:[-7,5]});
+      api.place({assetId:api.asset(bench),position:[10,-10]});
+      for(let i=0;i<45;i++)api.place({assetId:api.asset(box),position:[3+(i%7)*1.5,Math.floor(i/7)*1.5]});
+    }`;
+    const original = 'api.place({assetId:api.asset(bench),position:[10,-10]});';
+    const options = { scope: 'scene' as const, promptMode: 'main' as const, discoveryOnly: true, objectsPer100m2: 5 };
+    async function run(positions: number[][], approvedCode?: string, firstPass = false, extraEdits: {old: string; new: string}[] = []) {
+      const edits = [
+        { old: original, new: `for(const p of ${JSON.stringify(positions)})api.place({assetId:api.asset(bench),position:p});` },
+        { old: 'i<45', new: 'i<42' }, ...extraEdits
+      ];
+      let calls = 0;
+      const fetchImpl = async () => new Response(JSON.stringify({ ok: true, content: ++calls === 1 ? code : JSON.stringify({ edits }) }));
+      const result = await generateMapCodeSuggestion('有维修设施的船坞', map, [], {
+        ...options, fetchImpl, approvedCode, revisionMode: firstPass ? 'first-pass' : 'repair'
+      });
+      return { plan: result.codePlan!, calls };
+    }
+    const positions = [[-12,4],[-12,7],[-3,0],[-7,0]];
+    const revised = await run(positions);
+    expect(revised.calls).toBe(2);
+    expect(revised.plan.footprintMix).toMatchObject({ medium: 4, small: 42 });
+    expect(revised.plan.density?.count).toBe(47);
+    expect((await run(positions, revised.plan.code)).calls).toBe(0);
+    expect((await run(positions, undefined, true)).calls).toBe(1);
+    // Moving a workbench onto the access road, across the front door, or on another bench loses the revision.
+    for (const blocked of [[0,4],[-7,8.4],[-12,4]]) {
+      const rejected = await run([positions[0],positions[1],positions[2],blocked]);
+      expect(rejected.plan.code).toBe(code);
+    }
+    const movedRoad = await run(positions, undefined, false, [{ old: '[[0,-15],[0,15]]', new: '[[0,-12],[0,12]]' }]);
+    expect(movedRoad.plan.code).toBe(code);
+  });
   it('plans for the chosen outdoor footprint density and counts validated graybox models', async () => {
     const map = createEmptyMap('码头', 'density-harbor', [96, 16, 96]);
     const code = `function plan(api) {

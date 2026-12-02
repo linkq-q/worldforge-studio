@@ -105,6 +105,7 @@ import { validateMapSuggestion } from './mapSuggestionValidation';
 import { llmChat } from './modelApi';
 import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
+import { measureOutdoorDraft, improvesOutdoorDraft, type DraftFootprint, type OutdoorDraftMeasurement } from './outdoorDraftPlacement';
 import type { MapLintIssue } from '../shared/mapLint';
 import { describeMapRefineScope, scopeMapRefinement, type MapRefineScope } from '../shared/mapRefineScope';
 import type { VisualZoneRegion } from '../shared/visualDirection';
@@ -604,6 +605,7 @@ interface CodeExecutionOptions {
 }
 
 interface CodeExecutionResult {
+  measurePlacement?: (referenceCount: number) => OutdoorDraftMeasurement | undefined;
   suggestion: MapAiSuggestion;
   requirements: CodeAssetRequirement[];
   issues: CodeExecutionIssue[];
@@ -809,6 +811,46 @@ export async function generateMapCodeSuggestion(
     } catch (error) {
       if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
       recordGenerationTrace('code.repair.rejected', { reason: String(error), retainedCode: code });
+    }
+  }
+  const reviewBudget = discovery.suggestion.codePlan?.density;
+  if (reviewBudget && reviewBudget.count >= reviewBudget.minimum && !options.approvedCode && options.revisionMode !== 'first-pass') {
+    const before = discovery.measurePlacement?.(reviewBudget.count);
+    if (before && Object.values(before.deficits).some(value => value > 0)) {
+      options.onProgress?.({ phase: 'replanning', label: '灰盒数量已达标，正在调整主体、配套物件与活动区的位置' });
+      execution.repairAttempts++;
+      const report = { sizes: before.mix, deficits: before.deficits, coverage: before.coverage, openFraction: before.openFraction,
+        isolatedAnchors: before.isolatedAnchors };
+      try {
+        const reply = await llmChat([
+          { role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt },
+          { role: 'assistant', content: code }, { role: 'user', content: [
+            `Review this measured outdoor layout: ${JSON.stringify(report)}. The size deficits are the numbers of missing pieces. Aim to close them in one pass by changing repeated rows or clusters. openFraction is the ground fraction more than 2 metres from any model. An isolated anchor has no medium footprint within about 3 metres of its edge.`,
+            `Keep ${reviewBudget.minimum}–${reviewBudget.count} models. Trade repeated props for genuinely different, plausibly sized facilities or equipment. Use the existing theme and asset families. Add a family only within the original budget. Do not inflate small props. Group medium models along the sides of the places they serve, facing the work or access route. Leave the front doorway, roads and intentional clearings open. Preserve terrain, routes, existing facilities, distinct asset families and design groups.`,
+            'Return only JSON {"edits":[{"old":"unique exact substring","new":"replacement"}]}. Make at most four local edits to calls or repetition loops. If the composition is intentional for this request, or no safe improvement fits, return {"edits":[]}.'
+          ].join('\n') }
+        ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.2, maxTokens: 3000,
+          traceStage: 'map.placement-review', fetchImpl: options.fetchImpl, signal: options.signal, onProgress: options.onProgress });
+        const next = applyLocalCodeRepair(code, reply, true);
+        if (next !== code) {
+          options.validateCode?.(next);
+          const candidate = runFirstPassMapCodeDiscovery(next, map, executionAssets, maxNewAssets,
+            { ...options, onPlanPreview: undefined }).discovery;
+          const count = candidate.suggestion.codePlan?.density?.count ?? 0;
+          const after = candidate.measurePlacement?.(reviewBudget.count);
+          if (!after || count < reviewBudget.minimum || count > reviewBudget.count || !improvesOutdoorDraft(before, after)
+            || !preservesPlacementSetting(discovery, candidate)) throw new Error('layout_candidate_not_improved');
+          code = next;
+          discovery = candidate;
+          options.onProgress?.({ phase: 'replanning', label: `已调整摆放，地面大件 ${after.mix.large}、中件 ${after.mix.medium}、小件 ${after.mix.small}` });
+          recordGenerationTrace('placement.accepted', { before: report, after: { sizes: after.mix, deficits: after.deficits,
+            coverage: after.coverage, openFraction: after.openFraction } });
+        } else recordGenerationTrace('placement.retained', { before: report, reason: 'no_edits' });
+      } catch (error) {
+        if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+        recordGenerationTrace('placement.rejected', { before: report, reason: String(error) });
+        options.onProgress?.({ phase: 'replanning', label: '替代摆放未通过检查，保留原灰盒供确认' });
+      }
     }
   }
   options.onPlanPreview?.(distillCodePlanPreview(
@@ -3753,39 +3795,55 @@ function executeMapCodePlanInternal(
         repair: repairSpatialIssues
       }) : undefined;
   const validated = validation?.suggestion ?? candidate;
+  let measurePlacement: CodeExecutionResult['measurePlacement'];
   if (options.objectsPer100m2 !== undefined && validated.codePlan) {
     const preview = validation?.previewMap ?? planningMap;
     const countable = new Set((preview.assets ?? []).map(asset => asset.id));
-    const modelFootprints = new Map<string, number>();
+    const modelFootprints = new Map<string, [number, number]>();
     const visible = preview.objects.filter(object => object.visible && object.assetId && !object.foundation);
     const used = new Set(visible.map(object => object.assetId));
     for (const asset of preview.assets ?? []) {
       if (!used.has(asset.id)) continue;
       const { min, max } = assetBoundsById.get(asset.id) ?? calculateModelVisualBounds(asset.modelJson);
-      modelFootprints.set(asset.id, (max[0] - min[0]) * (max[2] - min[2]));
+      modelFootprints.set(asset.id, [max[0] - min[0], max[2] - min[2]]);
     }
     if (mode === 'discovery') {
       for (const requirement of requirements.values()) {
         for (let i = 0; i < requirement.variants; i++) {
           const id = codeAssetPlaceholder(requirement.key, i);
           countable.add(id);
-          if (requirement.dimensions) modelFootprints.set(id, requirement.dimensions[0] * requirement.dimensions[2]);
+          if (requirement.dimensions) modelFootprints.set(id, [requirement.dimensions[0], requirement.dimensions[2]]);
         }
       }
     }
     const placed = visible.filter(object => countable.has(object.assetId!));
     const transforms = getObjectWorldTransforms(preview);
     const mix = { small: 0, medium: 0, large: 0, unknown: 0 };
+    const footprints: DraftFootprint[] = [];
+    const reviewGround = mode === 'discovery' && sceneIntent === 'authored' && scope === 'scene'
+      && requestMode === 'generate' && map.sceneMode === 'outdoor' && preview.box.size[0] * preview.box.size[2] >= 400;
     for (const object of placed) {
-      const scale = transforms.get(object.id)!.scale;
+      const world = transforms.get(object.id)!;
+      const scale = world.scale;
       const declaredPlacement = isCodePlanPlaceholderAssetId(object.assetId!)
         && (fitToDimensionsObjectIds.has(object.id) || !isUnitFootprint(object.transform.size));
-      const footprint = declaredPlacement ? 1 : modelFootprints.get(object.assetId!);
+      const footprint = declaredPlacement ? [1, 1] : modelFootprints.get(object.assetId!);
       if (footprint === undefined) { mix.unknown++; continue; }
-      const area = Math.abs(scale[0] * scale[2]) * footprint;
+      const w = Math.abs(scale[0]) * footprint[0], d = Math.abs(scale[2]) * footprint[1];
+      const area = w * d;
       if (area >= 25) mix.large++;
       else if (area >= 4) mix.medium++;
       else mix.small++;
+      if (reviewGround && !object.parentId) {
+        const [x, y, z] = world.position;
+        if (Math.abs(y - sampleTerrainHeight(preview, x, z)) <= preview.playerHeight) {
+          const key = placeholderKeyOf(object.assetId);
+          footprints.push({ x, z, width: w, depth: d, yaw: world.rotation[1], name: key ?? object.assetId!, structure: object.locked });
+        }
+      }
+    }
+    if (reviewGround && footprints.length >= 20 && footprints.length >= placed.length * 0.8) {
+      measurePlacement = referenceCount => measureOutdoorDraft(preview, footprints, referenceCount);
     }
     validated.codePlan.footprintMix = mix;
     validated.codePlan.density = {
@@ -3803,6 +3861,7 @@ function executeMapCodePlanInternal(
   }
   validated.operations = boundedOperations;
   return {
+    measurePlacement,
     suggestion: unresolvedAssetIds.size === 0 ? validated : {
       ...validated,
       diagnostics: [...(validated.diagnostics ?? []), {
@@ -4498,6 +4557,34 @@ function applyLocalCodeRepair(code: string, response: string, allowUnchanged = f
     next = next.slice(0, index) + newText + next.slice(index + oldText.length);
   }
   return next;
+}
+
+function preservesPlacementSetting(before: CodeExecutionResult, after: CodeExecutionResult): boolean {
+  const requirements = new Map(after.requirements.map(item => [item.key, item]));
+  if (!before.requirements.every(item => {
+    const next = requirements.get(item.key);
+    return next && sameCodeAssetRequirement(item, next);
+  })) return false;
+  // Generated object IDs are fresh on replay. Compare environment, layout and
+  // spawn operations with links expressed by their authored placement identity.
+  const setting = (result: CodeExecutionResult) => {
+    const ids = new Map(result.suggestion.operations.flatMap(op => op.type === 'object.add' && op.object.id
+      ? [[op.object.id, JSON.stringify([op.object.assetId, op.object.name, op.object.designGroupId, op.object.transform?.position])] as const] : []));
+    const serialize = (value: unknown) => JSON.stringify(value, (_key, v) => typeof v === 'string' ? ids.get(v) ?? v : v);
+    const foundations = new Map<string, number>();
+    for (const op of result.suggestion.operations) {
+      if (op.type !== 'object.add' || !op.object.foundation) continue;
+      const key = serialize(op);
+      foundations.set(key, (foundations.get(key) ?? 0) + 1);
+    }
+    return { environment: serialize(result.suggestion.operations.filter(op => op.type !== 'object.add')), foundations };
+  };
+  const previous = setting(before), revised = setting(after);
+  return previous.environment === revised.environment
+    && [...previous.foundations].every(([key, count]) => (revised.foundations.get(key) ?? 0) >= count)
+    && !after.issues.some(issue => !issue.repaired && !before.issues.some(previous => previous.key === issue.key && !previous.repaired))
+    && !after.suggestion.diagnostics?.some(issue => !issue.repaired && issue.severity === 'error'
+      && !before.suggestion.diagnostics?.some(previous => previous.code === issue.code && !previous.repaired));
 }
 
 function preservesCodePlanContent(before: CodeExecutionResult, after: CodeExecutionResult): boolean {
