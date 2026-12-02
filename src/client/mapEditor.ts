@@ -68,6 +68,8 @@ import { mapVisualReviewAction, type MapVisualReview } from '../shared/indoorVis
 import {
   DEFAULT_MAP_AI_MIN_NEW_ASSETS,
   DEFAULT_MAP_AI_MAX_NEW_ASSETS,
+  DRAFT_DENSITY_PRESETS,
+  draftDensityMinimum,
   MAP_AI_MAX_NEW_ASSETS,
   normalizeMapAiNewAssetRange
 } from '../shared/mapPlanning';
@@ -513,6 +515,7 @@ class MapEditor {
   private mapAiCodeRevisionMode: MapCodeRevisionMode = 'repair';
   private mapAiCodeSpatialPolicy: MapCodeSpatialPolicy = 'diagnose';
   private mapAiUseSceneAgent = true;
+  private mapAiDraftDensity: number = DRAFT_DENSITY_PRESETS[0];
   private mapAiReuseExistingAssets = false;
   private mapAiConfirmCompositionPlan = false;
   private pendingCompositionPlan: SceneCompositionPlan | null = null;
@@ -1442,6 +1445,7 @@ class MapEditor {
           this.mapAiFocusPrompt = plan.options.focusPrompt;
           this.mapAiMinNewAssets = plan.options.minNewAssets;
           this.mapAiMaxNewAssets = plan.options.maxNewAssets;
+          this.mapAiDraftDensity = plan.suggestion.codePlan?.density?.per100m2 ?? DRAFT_DENSITY_PRESETS[0];
           this.mapAiReuseExistingAssets = plan.options.reuseExistingAssets;
           this.activeAssetLibraryId = plan.options.assetLibraryId;
           this.mapAiPaletteId = plan.options.paletteId;
@@ -1863,7 +1867,14 @@ class MapEditor {
         <section class="editor-section inspector-body map-ai">
         <label for="map-ai-prompt">场景描述</label>
         <textarea id="map-ai-prompt" rows="2" maxlength="1200" placeholder="${map.sceneMode === 'indoor' ? '例如：一间 1980 年代的教室' : '例如：一片树林里散布着许多小木屋'}" ${this.state.busy || this.pendingCompositionPlan || this.pendingCodeSuggestion ? 'disabled' : ''}>${escapeHtml(this.mapAiPrompt)}</textarea>
-        <p class="empty inspector-note">建议只写一句场景描述；AI 会自行安排坐标、数量、密度和空间关系。</p>
+        ${map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent && compositionAvailable ? `
+          <label class="field compact"><span>初始物件密度</span>
+            <select id="map-ai-draft-density" ${this.state.busy || this.pendingCodeSuggestion || suggestion ? 'disabled' : ''}>
+              ${DRAFT_DENSITY_PRESETS.map(d => `<option value="${d}" ${d === this.mapAiDraftDensity ? 'selected' : ''}>${d} 件 / 100 ㎡</option>`).join('')}
+            </select>
+          </label>
+          <p class="empty inspector-note" id="map-ai-density-target">本图至少 ${draftDensityMinimum(map.box.size, this.mapAiDraftDensity)} 件可见模型，按全图平均。</p>
+        ` : '<p class="empty inspector-note">建议只写一句场景描述；AI 会自行安排坐标、数量、密度和空间关系。</p>'}
         ${map.sceneMode === 'outdoor' ? `<details class="map-ai-advanced" ${map.world ? 'open' : ''}>
           <summary>连续大世界</summary>
           <label class="field compact"><span>完整生成范围（米）</span><input id="world-width" type="number" value="500" disabled /></label>
@@ -1992,7 +2003,8 @@ class MapEditor {
       ${this.pendingCodeSuggestion && !this.mapAiPreviewMap ? renderMapCodePlanApproval(
         this.pendingCodeSuggestion,
         map.sceneMode,
-        this.state.busy ? 'generating' : this.codePlanSaved ? 'saved' : 'ready'
+        this.state.busy ? 'generating' : this.codePlanSaved ? 'saved' : 'ready',
+        this.mapAiCodeRevisionMode === 'first-pass'
       ) : ''}
       ${this.pendingCompositionPlan ? renderMapCompositionPlanApproval(this.pendingCompositionPlan) : ''}
       ${renderMapGenerationFailure(this.mapAiLastFailure, this.state.busy)}
@@ -2059,6 +2071,10 @@ class MapEditor {
       ` : ''}
     `;
     if (layoutHost) this.bindMapLayoutPanel(layoutHost, map);
+    host.querySelector<HTMLSelectElement>('#map-ai-draft-density')?.addEventListener('change', event => {
+      this.mapAiDraftDensity = Number((event.target as HTMLSelectElement).value);
+      this.renderMapAiPanel();
+    });
     host.querySelector<HTMLTextAreaElement>('#map-ai-prompt')?.addEventListener('input', (event) => {
       this.mapAiPrompt = (event.target as HTMLTextAreaElement).value;
       const blocked = this.state.busy || this.state.dirty || !this.mapAiPrompt.trim();
@@ -3057,6 +3073,7 @@ class MapEditor {
             codePromptMode: this.mapAiCodePromptMode,
             codeRevisionMode: this.mapAiCodeRevisionMode,
             codeSpatialPolicy: this.mapAiCodeSpatialPolicy,
+            objectsPer100m2: map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent ? this.mapAiDraftDensity : undefined,
             planOnly: true
           }),
           signal: controller.signal
@@ -3151,6 +3168,9 @@ class MapEditor {
             baseTerrainOnly: mode === 'refine' && this.mapAiBaseTerrainOnly,
             approvedCompositionPlan,
             approvedCode,
+            objectsPer100m2: mode === 'generate' && map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent
+              ? (approvedCode ? this.pendingCodeSuggestion?.codePlan?.density?.per100m2 : this.mapAiDraftDensity)
+              : undefined,
             sceneAgent: map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent,
             focusPrompt: this.mapAiFocusPrompt.trim() || undefined,
             codePromptMode: this.mapAiCodePromptMode,

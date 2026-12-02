@@ -1,5 +1,11 @@
 import type { MapBounds, MapSceneMode } from './map';
 
+export const DRAFT_DENSITY_PRESETS = [5, 6, 7] as const;
+
+export function draftDensityMinimum(size: readonly number[], per100m2: number): number {
+  return Math.ceil(size[0] * size[2] * per100m2 / 100);
+}
+
 export interface MapPlanLimits {
   terrainBrushCount: number;
   brushRadiusMax: number;

@@ -7,6 +7,7 @@ import type { EditableMap } from '../shared/map';
 
 export interface ValidatedMapSuggestion {
   suggestion: MapAiSuggestion;
+  previewMap: EditableMap;
   issues: MapLintIssue[];
   repairCount: number;
 }
@@ -24,8 +25,8 @@ export function validateMapSuggestion(
     ? lint.issues.map((issue) => ({ ...issue, repaired: false }))
     : lint.issues;
   const issues = [...(suggestion.diagnostics ?? []), ...lintIssues];
-  if (repairOperations.length > 0) applyMapOperations(map, operations);
   return {
+    previewMap: repairOperations.length > 0 ? applyMapOperations(map, operations) : candidate,
     suggestion: { ...suggestion, operations, diagnostics: issues },
     issues,
     repairCount: repairOperations.length

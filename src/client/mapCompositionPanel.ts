@@ -55,14 +55,24 @@ export function renderMapCompositionPlanApproval(plan: SceneCompositionPlan): st
   `;
 }
 
+function renderDraftDensity(suggestion: MapAiSuggestion, stage: string): string {
+  const density = suggestion.codePlan?.density;
+  if (!density) return '';
+  const missing = Math.max(0, density.minimum - density.count);
+  return `<p class="map-ai-density-result"><b>${stage} · ${density.count} / ${density.minimum} 件</b>
+    · ${(density.count * 100 / density.area).toFixed(2)} 件 / 100 ㎡ · ${missing ? `还差 ${missing} 件` : '已达标'}</p>`;
+}
+
 export function renderMapCodePlanApproval(
   suggestion: MapAiSuggestion,
   sceneMode: 'indoor' | 'outdoor' | 'mixed' = 'indoor',
-  status: 'ready' | 'saved' | 'generating' = 'ready'
+  status: 'ready' | 'saved' | 'generating' = 'ready',
+  preserveFirstPass = false
 ): string {
   const plan = suggestion.codePlan;
   if (!plan) return '';
   const outdoor = sceneMode === 'outdoor';
+  const belowTarget = !preserveFirstPass && plan.density && plan.density.count < plan.density.minimum;
   const requirements = plan.assetRequirements ?? [];
   const total = requirements.reduce((sum, item) => sum + item.variants, 0);
   const compositionWarnings = (plan.diagnostics ?? []).filter((issue) => (
@@ -80,6 +90,7 @@ export function renderMapCodePlanApproval(
         <span>资产变体 <b>${total}</b></span>
         <span>自动修复 <b>${plan.repairAttempts ?? 0}</b></span>
       </div>
+      ${renderDraftDensity(suggestion, '灰盒规划')}
       <div class="style-tags">${requirements.map((item) => `
         <span>${escapeHtml(item.name)} · ${item.role === 'decor' ? '装饰' : '功能'} · ${item.variants} 个${item.optional ? ' · 可选' : ''}</span>
       `).join('')}</div>
@@ -91,7 +102,7 @@ export function renderMapCodePlanApproval(
           <button id="discard-code-plan" class="secondary">放弃并修改提示词</button>
           <button id="regenerate-code-plan" class="secondary">重新规划</button>
           <button id="save-code-plan" class="secondary">${status === 'saved' ? '规划已保存' : '保存规划'}</button>
-          <button id="approve-code-plan">确认规划并开始生成</button>
+          <button id="approve-code-plan" ${belowTarget ? 'disabled title="请重新规划以达到初始物件密度"' : ''}>确认规划并开始生成</button>
         </div>`}
     </section>
   `;
@@ -165,6 +176,7 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion): string {
   const failedAssetIssues = (suggestion.diagnostics ?? [])
     .filter((issue) => (issue.code === 'asset.generation-degraded' || issue.code === 'asset.unplaced') && !issue.repaired);
   return `
+    ${renderDraftDensity(suggestion, '实际落位')}
     ${failedAssetIssues.length > 0 ? `
       <div class="map-composition-quality map-composition-quality-warning">
         <div><b>部分资产待修复</b><span>${failedAssetIssues.map((issue) => escapeHtml(issue.message)).join(' · ')}</span></div>

@@ -37,7 +37,7 @@ import {
 } from '../shared/mapTerrainAnalysis';
 import { indoorAssetTargetCount } from '../shared/indoorScenePlanning';
 import { normalizeHabitatBand } from '../shared/mapHabitat';
-import { normalizeMapAiMaxNewAssets, normalizeMapAiNewAssetRange } from '../shared/mapPlanning';
+import { draftDensityMinimum, normalizeMapAiMaxNewAssets, normalizeMapAiNewAssetRange } from '../shared/mapPlanning';
 import { calculateModelVisualBounds, inspectModelSpace, type Aabb } from '../shared/modelBounds';
 import { normalizeMapDesignSemantics, type MapCompositionLayer, type MapDesignSemantics } from '../shared/mapDesign';
 import {
@@ -102,6 +102,7 @@ import { runAssetGenerationPool, type AssetTaskReporter } from './assetGeneratio
 import type { AssetGenerationRequest } from './mapAi';
 import { validateMapSuggestion } from './mapSuggestionValidation';
 import { llmChat } from './modelApi';
+import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
 import type { MapLintIssue } from '../shared/mapLint';
 import { describeMapRefineScope, scopeMapRefinement, type MapRefineScope } from '../shared/mapRefineScope';
@@ -192,6 +193,7 @@ export interface MapCodePlannerOptions extends MapRefineScope {
   reusableAssetIds?: readonly string[];
   minNewAssets?: number;
   maxNewAssets?: number;
+  objectsPer100m2?: number;
   /** Choose full-scene ownership or the standalone general-purpose planner. */
   scope?: MapCodeScope;
   /** Generate a complete scene or emit a delta over the supplied map. */
@@ -582,6 +584,7 @@ interface CodeAssetRequirementInput {
 }
 
 interface CodeExecutionOptions {
+  objectsPer100m2?: number;
   /** Standalone historical scripts only; newly generated code never enables this. */
   legacyApis?: boolean;
   refineScope?: MapRefineScope;
@@ -615,6 +618,7 @@ interface CodeExecutionIssue {
 }
 
 interface MapCodeReplayContext {
+  objectsPer100m2?: number;
   legacyApis?: boolean;
   refineScope?: MapRefineScope;
   mapId: string;
@@ -696,6 +700,9 @@ export async function generateMapCodeSuggestion(
   options: MapCodePlannerOptions = {}
 ): Promise<MapAiSuggestion> {
   const requestMode = options.mode ?? 'generate';
+  const density = requestMode === 'generate' && map.sceneMode === 'outdoor' && options.scope === 'scene'
+    ? options.objectsPer100m2 : undefined;
+  options = { ...options, objectsPer100m2: density };
   const refineScope: MapRefineScope | undefined = requestMode === 'refine'
     ? { targetVisualZoneId: options.targetVisualZoneId, targetRegionId: options.targetRegionId } : undefined;
   const scopePrompt = refineScope ? describeMapRefineScope(map, refineScope) : '';
@@ -738,6 +745,11 @@ export async function generateMapCodeSuggestion(
   );
   const userPrompt = [
     prompt.trim().slice(0, userPromptMaxChars),
+    density === undefined ? '' : [
+      `Place at least ${draftDensityMinimum(map.box.size, density)} individually editable, visible model instances over this ${map.box.size[0]} x ${map.box.size[2]} metre map (${density} per 100 square metres on average). Grass layers, surfaces, roads, foundations and empty markers do not count.`,
+      'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
+      'Connect related places by usable routes and clear entrances. Allocate repeated models to meaningful clusters around those places, reuse asset families, and keep open space between clusters. Avoid meeting the budget by duplicating one prop or stacking objects.'
+    ].join('\n'),
     scopePrompt,
     options.selectedObjectIds?.length
       ? `Currently selected map object IDs: ${options.selectedObjectIds.slice(0, 64).join(', ')}. Treat these as the default targets when the request says selected objects/buildings/foundations.`
@@ -766,12 +778,47 @@ export async function generateMapCodeSuggestion(
     : await discoverMapCodeWithRepairs(code, userPrompt, systemPrompt, map, executionAssets, maxNewAssets, options);
   code = execution.code;
   let discovery = execution.discovery;
+  const budget = discovery.suggestion.codePlan?.density;
+  if (budget && budget.count < budget.minimum && !options.approvedCode && options.revisionMode !== 'first-pass') {
+    const gap = budget.minimum - budget.count;
+    options.onProgress?.({ phase: 'replanning', label: `灰盒还差 ${gap} 件，正在补充主题道具（1/1）` });
+    execution.repairAttempts++;
+    try {
+      const reply = await llmChat([
+        { role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt },
+        { role: 'assistant', content: code },
+        { role: 'user', content: `The validated graybox contains ${budget.count} of ${budget.minimum} required model instances. Return only JSON {"statements":"..."} with additional JavaScript statements to append inside plan. Use existing asset families and bounded loops to add at least ${gap} supporting items clustered by the activities they serve. Keep existing anchors, routes, clearances and open space. Avoid duplicating placements or declaring new assets.` }
+      ], {
+        apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.25, maxTokens: 3000,
+        traceStage: 'map.program-completion', fetchImpl: options.fetchImpl, signal: options.signal, onProgress: options.onProgress
+      });
+      const { statements } = parseLlmJsonObject(reply, 'invalid_density_supplement');
+      if (typeof statements !== 'string' || !statements.trim() || !/}\s*;?\s*$/.test(code)) throw new Error('invalid_density_supplement');
+      const next = code.replace(/}\s*;?\s*$/, ending => `\n{\n${statements}\n}\n${ending}`);
+      options.validateCode?.(next);
+      const candidate = runFirstPassMapCodeDiscovery(next, map, executionAssets, maxNewAssets, options).discovery;
+      if ((candidate.suggestion.codePlan?.density?.count ?? 0) > budget.count
+        && sameCodeAssetRequirements(discovery.requirements, candidate.requirements)
+        && scenePreviewOperations(candidate.suggestion.operations).length === scenePreviewOperations(discovery.suggestion.operations).length
+        && preservesCodePlanContent(discovery, candidate)) {
+        code = next;
+        discovery = candidate;
+      }
+    } catch (error) {
+      if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+      recordGenerationTrace('code.repair.rejected', { reason: String(error), retainedCode: code });
+    }
+  }
   options.onPlanPreview?.(distillCodePlanPreview(
     discovery.suggestion, discovery.requirements, discovery.fitToDimensionsObjectIds
   ));
   if (options.discoveryOnly) {
-    options.onProgress?.({ phase: 'complete', label: '室内功能规划与资产清单已生成，等待确认' });
+    options.onProgress?.({ phase: 'complete', label: `${map.sceneMode === 'outdoor' ? '室外灰盒' : '室内功能规划'}与资产清单已生成，等待确认` });
     return withCodePlanDetails(discovery.suggestion, discovery.requirements, execution.repairAttempts);
+  }
+  const checked = discovery.suggestion.codePlan?.density;
+  if (checked && checked.count < checked.minimum && options.revisionMode !== 'first-pass') {
+    throw new Error(`草稿密度不足，实际 ${checked.count} / ${checked.minimum} 件。请重新规划后再生成资产。`);
   }
   if (discovery.requirements.length === 0) {
     options.onProgress?.({ phase: 'complete', label: `${map.sceneMode === 'indoor' ? '室内规划' : 'Code 规划'}已完成，未请求新资产` });
@@ -862,6 +909,7 @@ export async function generateMapCodeSuggestion(
   });
   const failedTasks = tasks.filter((_task, index) => generatedResults[index] === null);
   const replayContext: Omit<MapCodeReplayContext, 'expiresAt'> = {
+    objectsPer100m2: density,
     mapId: map.id,
     mapVersion: map.version,
     planningMap: map,
@@ -956,6 +1004,7 @@ async function adaptMapCodeToGeneratedAssets(
     }), true);
     if (candidateCode === code) return { code, discovery };
     const candidateDiscovery = runMapCodePlan(candidateCode, map, assets, {
+      objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
       mode: 'discovery',
       requestMode: options.mode ?? 'generate',
@@ -988,6 +1037,7 @@ async function adaptMapCodeToGeneratedAssets(
       )].join(',')}`);
     }
     const candidateFinal = runMapCodePlan(candidateCode, map, assets, {
+      objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
       mode: 'final',
       requestMode: options.mode ?? 'generate',
@@ -1098,6 +1148,7 @@ function executeFinalMapCodeReplay(
   executionTimeoutMs: number
 ): MapAiSuggestion {
   return runMapCodePlan(context.code, context.planningMap, context.assets, {
+    objectsPer100m2: context.objectsPer100m2,
     refineScope: context.refineScope,
     mode: 'final',
     requestMode: context.requestMode,
@@ -3590,7 +3641,7 @@ function executeMapCodePlanInternal(
   operations.push(...clearanceOperations);
   recordGenerationTrace('layout.clearance', { operations: clearanceOperations });
   if (map.sceneMode === 'outdoor' && ((requestMode === 'generate' && scope === 'scene') || spawnRequest)) {
-    const candidate = applyMapOperations(planningMap, operations);
+    const candidate = operations.length ? applyMapOperations(planningMap, operations) : planningMap;
     const requestedSpawn = spawnRequest?.point
       ?? (map.spawnPoints[0] ? [map.spawnPoints[0][0], map.spawnPoints[0][2]] satisfies Point2 : [0, 0]);
     const [spawnX, spawnZ] = findSafeSpawnPosition(candidate, requestedSpawn[0], requestedSpawn[1]);
@@ -3682,11 +3733,26 @@ function executeMapCodePlanInternal(
       }))
     ]
   };
-  const validated = scopedOperations.length
+  const validation = scopedOperations.length
     ? validateMapSuggestion(planningMap, candidate, {
         repairableObjectIds,
         repair: repairSpatialIssues
-      }).suggestion : candidate;
+      }) : undefined;
+  const validated = validation?.suggestion ?? candidate;
+  if (options.objectsPer100m2 !== undefined && validated.codePlan) {
+    const preview = validation?.previewMap ?? planningMap;
+    const countable = new Set((preview.assets ?? []).map(asset => asset.id));
+    if (mode === 'discovery') {
+      for (const requirement of requirements.values()) {
+        for (let i = 0; i < requirement.variants; i++) countable.add(codeAssetPlaceholder(requirement.key, i));
+      }
+    }
+    validated.codePlan.density = {
+      per100m2: options.objectsPer100m2, area: map.box.size[0] * map.box.size[2],
+      minimum: draftDensityMinimum(map.box.size, options.objectsPer100m2),
+      count: preview.objects.filter(object => object.visible && object.assetId && countable.has(object.assetId)).length
+    };
+  }
   const boundedOperations = scopeMapRefinement(planningMap, validated.operations, options.refineScope ?? {});
   if (scopedOperations.length !== suggestion.operations.length || boundedOperations.length !== validated.operations.length) {
     validated.diagnostics = [...(validated.diagnostics ?? []), {
@@ -4461,6 +4527,7 @@ function runFirstPassMapCodeDiscovery(
 ): { code: string; discovery: CodeExecutionResult; repairAttempts: number } {
   try {
     const discovery = runMapCodePlan(code, map, assets, {
+      objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
       mode: 'discovery',
       requestMode: options.mode ?? 'generate',
@@ -4507,6 +4574,7 @@ async function discoverMapCodeWithRepairs(
   while (true) {
     try {
       const discovery = runMapCodePlan(code, map, assets, {
+        objectsPer100m2: options.objectsPer100m2,
         refineScope: options.mode === 'refine' ? options : undefined,
         mode: 'discovery',
         requestMode: options.mode ?? 'generate',

@@ -1,4 +1,5 @@
 import {generateTerrainOnlyWorld} from './worldTerrainProgramGeneration';
+import { DRAFT_DENSITY_PRESETS } from '../shared/mapPlanning';
 import { readFile } from 'node:fs/promises';
 import { timingSafeEqual } from 'node:crypto';
 import type http from 'node:http';
@@ -751,6 +752,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
       targetRegionId?: string;
       baseTerrainOnly?: boolean;
       planOnly?: boolean;
+      objectsPer100m2?: number;
       approvedCompositionPlan?: SceneCompositionPlan;
       approvedCode?: string;
       sceneAgent?: boolean;
@@ -768,6 +770,9 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
     }
     recordGenerationTrace('request.input', body);
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (body.objectsPer100m2 !== undefined && !DRAFT_DENSITY_PRESETS.some(value => value === body.objectsPer100m2)) {
+      throw new HttpError(400, 'invalid_draft_density');
+    }
     if (!prompt) throw new HttpError(400, 'missing_prompt');
     const provider = body.provider ?? 'gpt';
     const option = CHAT_PROVIDER_OPTIONS.find((item) => item.key === provider);
@@ -858,6 +863,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
             maxNewAssets: body.maxNewAssets,
             focusPrompt: body.focusPrompt,
             codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
+            objectsPer100m2: body.objectsPer100m2,
             codeRevisionMode: body.codeRevisionMode === 'first-pass' ? 'first-pass' : 'repair',
             codeSpatialPolicy: body.codeSpatialPolicy === 'repair' ? 'repair' : 'diagnose',
             sceneAgent: body.sceneAgent === true,
@@ -911,6 +917,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
           sceneAgent: body.sceneAgent === true,
           focusPrompt: body.focusPrompt,
           codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
+          objectsPer100m2: body.objectsPer100m2,
           codeRevisionMode: body.codeRevisionMode === 'first-pass' ? 'first-pass' : 'repair',
           codeSpatialPolicy: body.codeSpatialPolicy === 'repair' ? 'repair' : 'diagnose',
           refinableObjectIds,

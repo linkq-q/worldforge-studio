@@ -80,6 +80,7 @@ export interface MapAiAgentTrace {
 export interface MapAiCodePlan {
   code: string;
   placementCount: number;
+  density?: { per100m2: number; area: number; minimum: number; count: number };
   functions: string[];
   sceneIntent?: 'natural' | 'authored';
   sceneIntentReason?: string;

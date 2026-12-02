@@ -82,6 +82,7 @@ export interface MapAiOptions {
   reusableAssetIds?: readonly string[];
   minNewAssets?: number;
   maxNewAssets?: number;
+  objectsPer100m2?: number;
   /** Optional persisted visual-zone ID used to bound a refine pass. */
   targetVisualZoneId?: string;
   /** Optional editable ecology region used for independent generation. */

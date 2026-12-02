@@ -17,6 +17,56 @@ import {
 } from '../src/shared/mapLimits';
 
 describe('map code planner', () => {
+  it('plans for the chosen outdoor footprint density and counts validated graybox models', async () => {
+    const map = createEmptyMap('码头', 'density-harbor', [96, 16, 96]);
+    const code = `function plan(api) {
+      const crate = api.requireAsset({key:'crate',name:'货箱',prompt:'harbor crate',dimensions:[1,1,1],role:'environment'});
+      api.place({assetId:api.asset(crate,0),position:[4,4]});
+      api.place({name:'empty marker',position:[8,8]});
+      api.foundation({position:[0,0],width:3,depth:3});
+    }`;
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ok:true,content:code})));
+    const result = await generateMapCodeSuggestion('潮汐码头', map, [], {
+      apiBase:'https://example.test', fetchImpl, scope:'scene', promptMode:'main',
+      objectsPer100m2:5, discoveryOnly:true, revisionMode:'first-pass'
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const messages: Array<{content:string}> = JSON.parse(String(fetchImpl.mock.calls[0][1].body)).messages;
+    const prompt = messages.map(message => message.content).join(' ');
+    expect(prompt).toContain('461');
+    expect(prompt).toContain('activities');
+    expect(result.codePlan?.density).toEqual({per100m2:5, area:9216, minimum:461, count:1});
+  });
+
+  it('supplements a sparse plan once before asset generation and reuses the approved plan', async () => {
+    const map = createEmptyMap('码头', 'density-top-up', [10, 8, 10]);
+    const code = `function plan(api) {
+      const crate = api.requireAsset({key:'crate',name:'货箱',prompt:'cargo crate',dimensions:[1,1,1],role:'environment'});
+      api.place({assetId:api.asset(crate,0),position:[0,0]});
+    }`;
+    const statements = 'for (const x of [-4,-2,2,4]) api.place({assetId:api.asset(crate,0),position:[x,2]});';
+    const response = (content: string) => new Response(JSON.stringify({ok:true, content}));
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(code))
+      .mockResolvedValueOnce(response(JSON.stringify({statements})));
+    const options = { apiBase:'https://example.test', fetchImpl, scope:'scene' as const, promptMode:'main' as const, objectsPer100m2:5 };
+    const draft = await generateMapCodeSuggestion('码头', map, [], {...options, discoveryOnly:true});
+    expect(draft.codePlan?.density).toMatchObject({count:5, minimum:5});
+    expect(draft.codePlan?.repairAttempts).toBe(1);
+    const createAsset = vi.fn(async () => testAsset('finished-crate','货箱'));
+    const result = await generateMapCodeSuggestion('码头', map, [], {...options, approvedCode:draft.codePlan!.code, createAsset});
+    expect(createAsset).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(result.codePlan?.density).toEqual(draft.codePlan?.density);
+    expect(applyMapOperations(map,result.operations).objects.filter(object => object.assetId === 'finished-crate')).toHaveLength(5);
+    const incomplete = await generateMapCodeSuggestion('码头', map, [], {
+      ...options, approvedCode:draft.codePlan!.code,
+      createAsset:async () => { throw new Error('map_asset_generation_failed:crate'); }
+    });
+    expect(incomplete.codePlan?.density).toMatchObject({count:0, minimum:5});
+    await expect(generateMapCodeSuggestion('码头', map, [], {...options, approvedCode:code, createAsset})).rejects.toThrow('实际 1 / 5 件');
+    expect(createAsset).toHaveBeenCalledTimes(1);
+  });
+
   it('lets one scene program inspect the terrain it just generated before choosing a site', () => {
     const map = createEmptyMap('terrain-aware village', 'terrain-aware-village', [96, 16, 96]);
     const code = `function plan(api) {
