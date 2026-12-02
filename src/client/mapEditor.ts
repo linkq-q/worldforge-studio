@@ -1,6 +1,8 @@
 import type { MapCatalog } from '../shared/experiments';
 import * as THREE from 'three';
 import { serverHttpBase } from './serverEndpoint';
+import { bindMandalaMaterialPanel, withMandalaMaterial, type MaterialPanelState } from './mandalaMaterialPanel';
+import { MANDALA_MATERIALS } from '../shared/mandalaMaterials';
 import type { WorldBundle, WorldPlan, WorldWhiteboxObservation } from '../shared/worldPlanning';
 import {
   worldMapTerrainContext,
@@ -479,6 +481,7 @@ class MapEditor {
   private paletteImportText = '';
   private renderDraftChanged = false;
   private renderAiPrompt = '';
+  private mandalaMaterialState: MaterialPanelState = { scene: 'room' };
   private renderAiProvider: ChatProvider = 'gpt';
   private renderAiPreview = false;
   private renderAiPreviewVisible = true;
@@ -5493,6 +5496,7 @@ class MapEditor {
     const schemeLibraryOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="scheme-library"]')?.open ?? true;
     const renderTuningOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="render-tuning"]')?.open ?? false;
     const colorPaletteOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="color-palette"]')?.open ?? false;
+    const materialsOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="mandala-materials"]')?.open ?? false;
     host.innerHTML = `
       ${draft && this.developerMode ? this.renderDeveloperPresetEditor(draft) : ''}
       <details class="inspector-disclosure" data-inspector-section="render-ai" ${renderAiOpen || this.state.busy || Boolean(this.renderAiPreview) ? 'open' : ''}>
@@ -5545,6 +5549,10 @@ class MapEditor {
           </div>
         </section>
       ` : ''}
+      ${draft ? `<details class="inspector-disclosure" data-inspector-section="mandala-materials" ${materialsOpen ? 'open' : ''}>
+        <summary><span><b>曼达拉效应 · 材质组</b><small>3 张地图 · ${MANDALA_MATERIALS.length} 种材质</small></span></summary>
+        <section class="editor-section inspector-body" data-mandala-body></section>
+      </details>` : ''}
       ${this.renderColorPalettePanel(colorPaletteOpen)}
       <details class="inspector-disclosure scheme-library" data-inspector-section="scheme-library" ${schemeLibraryOpen ? 'open' : ''}>
         <summary><span><b>方案库</b><small>${this.state.renderSchemes.length} 个方案</small></span></summary>
@@ -5588,6 +5596,43 @@ class MapEditor {
         </details>
       ` : ''}
     `;
+    const materials = host.querySelector<HTMLDetailsElement>('[data-inspector-section="mandala-materials"]');
+    if (materials && draft) {
+      const populate = () => {
+        if (!materials.open || materials.querySelector('[data-mandala-scene]')) return;
+        bindMandalaMaterialPanel(materials, map, draft.renderPlan, this.mandalaMaterialState, this.state.selectedObjectId,
+          (objectId, materialId) => {
+            const plan = this.ensureRenderDraftPlan();
+            if (!plan) return;
+            const wasDirty = this.renderDraftChanged;
+            const wasVisible = this.renderAiPreviewVisible;
+            try {
+              draft.renderPlan = withMandalaMaterial(plan, objectId, materialId);
+              this.renderAiPreviewVisible = true;
+              this.markRenderDraftChanged(true);
+              this.renderRenderInspector();
+            } catch (error) {
+              draft.renderPlan = plan;
+              this.renderDraftChanged = wasDirty;
+              this.renderAiPreviewVisible = wasVisible;
+              this.applyCurrentRenderScheme();
+              const reason = error instanceof Error ? error.message : String(error);
+              const messages: Record<string, string> = {
+                scene_art_budget_exceeded: '当前方案已用满 16 条表面规则，请先移除一条。',
+                scene_art_material_texture_budget_exceeded: '这一批合并绘制的物体已使用 4 种不同贴图，可以复用其中一种。',
+                scene_art_requires_standard_surface: '这个表面使用专用着色器，请选择普通模型表面。'
+              };
+              materials.querySelector('[data-mandala-message]')!.textContent = messages[reason] ?? `试贴失败 · ${reason}`;
+            }
+          }, () => void this.saveRenderDraft(), this.renderDraftChanged, this.state.colorPalettes, id => {
+            this.selectColorPalette(id);
+            this.renderAiPreviewVisible = true;
+            this.applySelectedColorPalette();
+          });
+      };
+      materials.ontoggle = populate;
+      populate();
+    }
     host.querySelector<HTMLSelectElement>('#render-color-palette')?.addEventListener('change', (event) => {
       this.selectColorPalette((event.target as HTMLSelectElement).value);
       this.renderRenderInspector();
@@ -6300,6 +6345,7 @@ class MapEditor {
     const prompt = this.renderAiPrompt.trim();
     if (!prompt || !this.state.map?.confirmedAt || this.state.busy) return;
     const currentPlan = mode === 'refine' ? structuredClone(this.ensureRenderDraftPlan()) : null;
+    const paletteSnapshot = this.renderDraft?.paletteSnapshot;
     if (mode === 'refine' && !currentPlan) return;
     const comparisonScheme = mode === 'refine' && this.renderDraft
       ? structuredClone(this.renderDraft)
@@ -6320,6 +6366,7 @@ class MapEditor {
             provider: this.renderAiProvider,
             useHdriSky: true,
             sceneProfile: createRenderSceneProfile(this.state.map),
+            ...(paletteSnapshot ? { paletteSnapshot } : {}),
             ...(currentPlan ? { currentPlan } : {})
           }),
           signal: controller.signal
@@ -6333,6 +6380,7 @@ class MapEditor {
       if (!base) throw new Error('AI 返回了不存在的渲染方案');
       this.renderDraft = {
         ...structuredClone(base),
+        ...(paletteSnapshot ? { paletteId: paletteSnapshot.id, paletteSnapshot: structuredClone(paletteSnapshot) } : {}),
         description: suggestion.explanation || base.description,
         settings: { ...base.settings, ...suggestion.settings },
         renderPlan: suggestion.plan,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compileSceneArt, normalizeColorStops, normalizeSceneArtConfig, sampleColorRamp } from '../src/shared/sceneArt';
 import { createDefaultRenderAccessPolicy, normalizeRenderPlan } from '../src/shared/renderPlan';
+import { MANDALA_MATERIALS } from '../src/shared/mandalaMaterials';
 
 describe('bounded scene art', () => {
   it('keeps independently positioned colors instead of inventing intermediate stops', () => {
@@ -32,6 +33,18 @@ describe('bounded scene art', () => {
     expect(() => normalizeSceneArtConfig('runtime.color-field', { stops: [[0, '#000000'], [1, '#ffffff']], start: 2, end: 2 })).toThrow();
     expect(() => normalizeSceneArtConfig('runtime.local-light', { objectId: 'lamp', surprise: 1 })).toThrow();
     expect(() => normalizeSceneArtConfig('runtime.surface-detail', { roughness: 0.1 })).toThrow();
+  });
+
+  it('persists a catalog reference through render-plan normalization and rejects arbitrary textures', () => {
+    const materialId = MANDALA_MATERIALS[0].id;
+    const surface = { objectId: '__room__:west', materialId, color: '#abc123' };
+    const plan = normalizeRenderPlan({ version: 2, baseSchemeId: 'test', modules: [
+      { id: 'runtime.surface-detail', key: 'wall', params: { config: JSON.stringify(surface) } }
+    ] }, ['test'], createDefaultRenderAccessPolicy(), 'ai');
+    expect(compileSceneArt(JSON.parse(JSON.stringify(plan))).surfaces).toEqual([surface]);
+    for (const invalid of ['https://example.org/wall.png', 'missing-texture', '']) {
+      expect(() => normalizeSceneArtConfig('runtime.surface-detail', { ...surface, materialId: invalid })).toThrow('unknown_mandala_material');
+    }
   });
 
   it('allows sixteen independently tuned glass surfaces without removing the budget', () => {

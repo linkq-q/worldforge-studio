@@ -660,7 +660,7 @@ export async function buildStreamedWorldMapGroup(map: EditableMap, options: MapR
     });
     applyWorldTerrainEdgeNormals(rendered.group, tile, centerX, centerZ);
     const renderedAt = performance.now();
-    applyStyle(rendered, tileMap, tile);
+    applyStyle(rendered, tileMap, tile, true);
     const terrainMount = new THREE.Group();
     terrainMount.name = `world-tile:${tileKey(tile)}`;
     terrainMount.position.set(centerX, 0, centerZ);
@@ -761,7 +761,7 @@ export async function buildStreamedWorldMapGroup(map: EditableMap, options: MapR
     const ecologyWhiteboxGroup = createStaticWhiteboxBoxes(ecologyWhiteboxes);
     ecologyWhiteboxGroup.name = `world-ecology-whitebox:${ecologyKey(chunk)}`;
     rendered.modelsRoot.add(ecologyWhiteboxGroup);
-    applyStyle(rendered, contentMap, tile);
+    applyStyle(rendered, contentMap, tile, false);
     const grassChunkBudget = worldGrassChunkBudget(residentContentCount);
     rendered.setGrassStyle(worldGrassStyle(style.grass, grassChunkBudget));
     const mount = new THREE.Group();
@@ -1104,11 +1104,11 @@ export async function buildStreamedWorldMapGroup(map: EditableMap, options: MapR
     return bodies;
   }
 
-  function applyStyle(rendered: RenderedMap, tileMap: EditableMap, tile: WorldTile): void {
+  function applyStyle(rendered: RenderedMap, tileMap: EditableMap, tile: WorldTile, terrainVisible: boolean): void {
     if (!sameValue(style.grass, DEFAULT_RUNTIME_GRASS_STYLE)) rendered.setGrassStyle(style.grass);
     if (!sameValue(style.terrain, DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE)) rendered.setTerrainMaterialStyle(style.terrain);
     if (style.palette) rendered.setColorPalette(style.palette);
-    if (style.sceneArt) rendered.setSceneArt(localSceneArt(style.sceneArt, tileMap, tile), style.sceneArtPalette);
+    if (style.sceneArt) rendered.setSceneArt(localSceneArt(style.sceneArt, tileMap, tile, terrainVisible), style.sceneArtPalette);
     if (style.wetness || style.snowCover) rendered.setWeatherSurface(style.wetness, style.snowCover);
     if (style.sandFlow) rendered.setSandFlowStrength(style.sandFlow);
     if (style.timeOfDay !== 'noon') rendered.setLightingTimeOfDay(style.timeOfDay);
@@ -1373,10 +1373,16 @@ export async function buildStreamedWorldMapGroup(map: EditableMap, options: MapR
     },
     setSceneArt: (plan, palette) => {
       if (sameValue(style.sceneArt, plan) && sameValue(style.sceneArtPalette, palette)) return;
+      const applyArt = (nextPlan: SceneArtPlan | null, nextPalette?: ColorPalette) => {
+        entries.forEach(entry => entry.rendered.setSceneArt(localSceneArt(nextPlan, entry.map, entry.tile, true), nextPalette));
+        contentEntries.forEach(entry => entry.rendered.setSceneArt(localSceneArt(nextPlan, entry.map, contentEntryTile(entry), false), nextPalette));
+      };
+      try { applyArt(plan, palette); } catch (error) {
+        applyArt(style.sceneArt ?? null, style.sceneArtPalette);
+        throw error;
+      }
       style.sceneArt = plan;
       style.sceneArtPalette = palette;
-      entries.forEach(entry => entry.rendered.setSceneArt(localSceneArt(plan, entry.map, entry.tile), palette));
-      contentEntries.forEach(entry => entry.rendered.setSceneArt(localSceneArt(plan, entry.map, contentEntryTile(entry)), palette));
     },
     setTerrainMaterialStyle: value => {
       if (sameValue(style.terrain, value)) return;
@@ -1762,7 +1768,7 @@ function pointsNear(left: [number, number], right: [number, number]): boolean {
   return Math.hypot(left[0] - right[0], left[1] - right[1]) <= 1e-5;
 }
 
-function localSceneArt(plan: SceneArtPlan | null, map: EditableMap, tile: WorldTile): SceneArtPlan | null {
+function localSceneArt(plan: SceneArtPlan | null, map: EditableMap, tile: WorldTile, terrainVisible: boolean): SceneArtPlan | null {
   if (!plan) return null;
   const zoneIds = new Set(map.visualSemantics.zones.map(zone => zone.id));
   const objectIds = new Set(map.objects.map(object => object.id));
@@ -1774,7 +1780,7 @@ function localSceneArt(plan: SceneArtPlan | null, map: EditableMap, tile: WorldT
       center: [field.center[0] - centerX, field.center[1] - centerZ]
     })),
     lights: plan.lights.filter(light => objectIds.has(light.objectId) && (!light.targetId || objectIds.has(light.targetId))),
-    surfaces: plan.surfaces.filter(surface => objectIds.has(surface.objectId)),
+    surfaces: plan.surfaces.filter(surface => surface.objectId === '__terrain__' ? terrainVisible : objectIds.has(surface.objectId)),
     wet: plan.wet.filter(wet => zoneIds.has(wet.zoneId))
   };
 }

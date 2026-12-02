@@ -10,10 +10,18 @@ These are render-scheme controls. They do not rewrite map geometry or source ass
 | --- | --- | --- |
 | `runtime.color-field` | 4 | `zoneId?`, `target` (`ground-and-grass`, `terrain`, `grass`), `axis` (`x`, `z`, `radial`), `center`, `start`, `end`, `feather`, `strength`, `stops` |
 | `runtime.local-light` | 8 | `objectId`, `kind`, `color`, `intensity`, `range`, local `offset`, optional `targetId`, `enabled` |
-| `runtime.surface-detail` | 8 | `objectId`, optional `partId`, `color`, `roughness`, `metalness`, `transmission`, `colorExpression`, `emissionExpression` |
+| `runtime.surface-detail` | 16 | `objectId`, optional `partId`, `materialId`, `color`, `roughness`, `metalness`, `transmission`, `colorExpression`, `emissionExpression` |
 | `runtime.wet-surface` | 1 | `zoneId`, `strength`, `distortion` |
 
 Only supply fields needed for the requested change. Missing/invalid IDs fail validation; unsupported material overrides are rejected and the render-only changes are cleared. An empty developer config is an inactive draft; AI cannot submit an empty config. No arbitrary executable JavaScript is accepted.
+
+## 《曼达拉效应》材质与色卡
+
+确认地图并进入「渲染」，展开「曼达拉效应 · 材质组」。选择房间、炼金工坊或农庄，点材质样本和目标表面，再点「试贴材质」。样本注明来源方式与平铺尺寸；悬停在尺寸上可查游戏来源。配套色卡可以单独预览。「保存为新渲染方案」保存材质选择和已应用的色卡，再点编辑器「保存」保存地图引用。
+
+游戏项目导出在 `render-scheme.json` 保存稳定的 `materialId`。引用当前版本 `worldforge-studio/viewer` 的游戏会从自己的构建产物读取同一批纹理。贴材沿用实际米制尺寸；程序草地样本提供地表图案，立体草叶继续由草层管理。每方案最多 16 条局部表面规则，同一合批绘制最多使用 4 张不同的目录贴图。
+
+重新采集游戏纹理可在仓库根目录运行 `python scripts/syncMandalaMaterials.py --game ../hAIde-seek`。脚本读取游戏美术代码、实际发布的地图和模型，更新内置 WebP 和材质目录。配色的游戏来源见[三张地图的色卡说明](mandala-palettes.md)。
 
 ## Grass and shared ground colors
 

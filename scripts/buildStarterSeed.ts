@@ -13,7 +13,9 @@ const GOLDEN_MAPS = [
   '海岛公园'
 ];
 
-const GOLDEN_COLOR_PALETTES = ['palette-2b9c0834-be76-4477'];
+const GOLDEN_COLOR_PALETTES = [
+  'palette-2b9c0834-be76-4477', 'palette-mandala-alchemy', 'palette-mandala-farm', 'palette-mandala-room'
+];
 
 void main().catch((error) => {
   console.error(error instanceof Error ? error.message : String(error));

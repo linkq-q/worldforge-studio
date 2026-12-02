@@ -17,6 +17,7 @@ import { applyMapOperations } from '../src/shared/mapOperations';
 import type { MapAsset } from '../src/shared/map';
 import { createGrassLayer, fillGrassLayerInPlace } from '../src/shared/mapGrass';
 import { DEFAULT_RUNTIME_GRASS_STYLE } from '../src/shared/renderPlan';
+import { MANDALA_MATERIALS } from '../src/shared/mandalaMaterials';
 import { MAX_VISIBLE_MAP_LOCAL_LIGHTS, MAX_VISIBLE_MAP_POINT_LIGHTS } from '../src/client/mapLocalLights';
 
 beforeEach(() => {
@@ -68,6 +69,29 @@ function terrainBoundaryPoints(geometry: THREE.BufferGeometry): THREE.Vector3[] 
 }
 
 describe('terrain normal generation', () => {
+  it('applies a catalog tile after the actual terrain shader and restores it after a rejected edit', async () => {
+    const map = createEmptyMap('terrain material');
+    const rendered = await buildEditableMapGroup(map, { terrainTextureSize: 32 });
+    const texture = new THREE.Texture();
+    const load = vi.spyOn(THREE.TextureLoader.prototype, 'load').mockReturnValue(texture);
+    try {
+      const terrain = rendered.group.getObjectByName('terrain') as THREE.Mesh;
+      const source = terrain.material;
+      const rule = { objectId: '__terrain__', materialId: MANDALA_MATERIALS[0].id };
+      const plan = { surfaces: [rule], colors: [], lights: [], wet: [] };
+      rendered.setSceneArt(plan);
+      expect(() => rendered.setSceneArt({ ...plan, surfaces: [{ ...rule, transmission: 0.5 }] })).toThrow('requires_glass');
+      const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader } as THREE.WebGLProgramParametersWithUniforms;
+      (terrain.material as THREE.Material).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+      expect(shader.uniforms.wfArtTile0.value).toBe(texture);
+      expect(shader.fragmentShader.indexOf('vec4 wfTile0=')).toBeGreaterThan(shader.fragmentShader.indexOf('vec3 terrainSurfaceColor'));
+      rendered.setSceneArt(null);
+      expect(terrain.material).toBe(source);
+    } finally {
+      rendered.dispose();
+      load.mockRestore();
+    }
+  });
   it('keeps circular surface transitions smooth between terrain vertices and updates their texture', async () => {
     const map = createEmptyMap('surface sampling');
     map.box.size = [48, 16, 48];

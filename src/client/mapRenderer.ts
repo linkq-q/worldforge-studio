@@ -447,11 +447,17 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     },
     setSceneArt: (plan, palette) => {
       if (plan) validateSceneArtTargets(plan, currentMap);
+      const previousPlan = artPlan, previousPalette = artPalette;
       sceneArt.clear();
       const lightsChanged = JSON.stringify(artPlan?.lights ?? []) !== JSON.stringify(plan?.lights ?? []);
       artPlan = plan;
       artPalette = palette;
-      try { applySceneArt(); } catch (error) { sceneArt.clear(); artPlan = null; setArtLights(); throw error; }
+      try { applySceneArt(); } catch (error) {
+        artPlan = previousPlan;
+        artPalette = previousPalette;
+        applySceneArt();
+        throw error;
+      }
       if (lightsChanged) setArtLights();
     },
     setTerrainMaterialStyle: (style) => {

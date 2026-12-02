@@ -1,5 +1,7 @@
 import { compileSimpleShaderExpression } from './simpleShader';
 import type { RenderPlan } from './renderPlan';
+import { ROOM_SURFACES, roomSurfaceObjectId, type MapSceneMode } from './map';
+import { getMandalaMaterial } from './mandalaMaterials';
 
 export type ColorStop = [number, string];
 export const SCENE_ART_MODULES = ['runtime.color-field', 'runtime.local-light', 'runtime.surface-detail', 'runtime.wet-surface'] as const;
@@ -28,6 +30,7 @@ export interface LocalArtLight {
 export interface SurfaceDetail {
   objectId: string;
   partId?: string;
+  materialId?: string;
   color?: string;
   roughness?: number;
   metalness?: number;
@@ -45,6 +48,11 @@ export interface SceneArtPlan {
   lights: LocalArtLight[];
   surfaces: SurfaceDetail[];
   wet: WetSurface[];
+}
+
+export function isSceneArtMapSurface(objectId: string, sceneMode: MapSceneMode, hasRoom: boolean): boolean {
+  if (objectId === '__terrain__') return sceneMode !== 'indoor';
+  return sceneMode !== 'outdoor' && hasRoom && ROOM_SURFACES.some(surface => roomSurfaceObjectId(surface) === objectId);
 }
 
 export function normalizeColorStops(input: unknown): ColorStop[] {
@@ -86,8 +94,12 @@ export function normalizeSceneArtConfig(id: SceneArtModuleId, value: unknown): C
     allow(['zoneId', 'strength', 'distortion']);
     return { zoneId: identifier(r.zoneId), strength: number(r.strength ?? 0.3, 0, 0.65), distortion: number(r.distortion ?? 0.002, 0, 0.01) };
   }
-  allow(['objectId', 'partId', 'color', 'roughness', 'metalness', 'transmission', 'colorExpression', 'emissionExpression']);
+  allow(['objectId', 'partId', 'materialId', 'color', 'roughness', 'metalness', 'transmission', 'colorExpression', 'emissionExpression']);
   const result: SurfaceDetail = { objectId: identifier(r.objectId), ...(r.partId ? { partId: identifier(r.partId) } : {}) };
+  if (r.materialId !== undefined) {
+    if (typeof r.materialId !== 'string' || !getMandalaMaterial(r.materialId)) throw new Error('unknown_mandala_material');
+    result.materialId = r.materialId;
+  }
   if (r.color !== undefined) result.color = color(r.color);
   for (const key of ['roughness', 'metalness', 'transmission'] as const) if (r[key] !== undefined) result[key] = number(r[key], 0, 1);
   for (const key of ['colorExpression', 'emissionExpression'] as const) if (r[key] !== undefined) {

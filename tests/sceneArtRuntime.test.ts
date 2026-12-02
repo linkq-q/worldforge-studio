@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RuntimeIndex } from '@voxel-studio/render-runtime';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SceneArtRuntime, createColorFieldTexture } from '../src/client/sceneArtRuntime';
 import { createEmptyMap, createMapObject } from '../src/shared/map';
 import { compileSceneArt, type SceneArtPlan } from '../src/shared/sceneArt';
@@ -9,6 +9,7 @@ import { discoverMapCodeAssets, buildMapCodePlannerSystemPrompt } from '../src/s
 import { compileRuntimeGrassStyle } from '../src/shared/renderPlan';
 import { buildMapGrassField } from '../src/client/mapGrassRenderer';
 import { applyMapOperations } from '../src/shared/mapOperations';
+import { MANDALA_MATERIALS } from '../src/shared/mandalaMaterials';
 
 const empty = (): SceneArtPlan => ({ colors: [], lights: [], surfaces: [], wet: [] });
 function fixture() {
@@ -28,6 +29,71 @@ function fixture() {
 }
 
 describe('scene art runtime', () => {
+  it('tiles one local catalog texture in metres across wall segments, terrain and isolated model instances', async () => {
+    const recipe = MANDALA_MATERIALS[0], indoor = fixture(), outdoor = fixture();
+    indoor.map.sceneMode = 'mixed';
+    indoor.map.room = createEmptyMap('room', 'room', [16, 4, 16], 'voxel', 'indoor').room;
+    const walls = [new THREE.Mesh(new THREE.BoxGeometry(), indoor.material), new THREE.Mesh(new THREE.BoxGeometry(), indoor.material)];
+    for (const wall of walls) { wall.userData.mapObjectId = '__room__:north'; indoor.modelsRoot.add(wall); }
+    const terrainGeometry = indoor.terrain.geometry;
+    const texture = new THREE.Texture();
+    const load = vi.spyOn(THREE.TextureLoader.prototype, 'load').mockReturnValue(texture);
+    const dispose = vi.spyOn(texture, 'dispose');
+    const art = new SceneArtRuntime(), other = new SceneArtRuntime();
+    try {
+      art.apply({ ...empty(), surfaces: ['__room__:north', '__terrain__', 'one'].map(objectId => ({ objectId, materialId: recipe.id, color: '#aabbcc' })) }, indoor);
+      other.apply({ ...empty(), surfaces: [{ objectId: '__terrain__', materialId: recipe.id }] }, outdoor);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(texture.colorSpace).toBe(THREE.SRGBColorSpace);
+      expect(texture.wrapS).toBe(THREE.RepeatWrapping);
+      expect(indoor.terrain.geometry).toBe(terrainGeometry);
+      expect(indoor.mesh.geometry.getAttribute('wfArtMask0').getX(1)).toBe(0);
+      for (const mesh of [indoor.terrain, ...walls, indoor.mesh]) {
+        const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader } as THREE.WebGLProgramParametersWithUniforms;
+        (mesh.material as THREE.Material).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+        expect(shader.uniforms.wfArtTile0.value).toBe(texture);
+        expect(shader.fragmentShader).toContain(`wfTileUv / vec2(${recipe.tileMeters.map(n => n.toFixed(6)).join(',')})`);
+        expect(shader.fragmentShader).toContain('wfTile0.rgb * vec3(');
+        if (mesh === indoor.mesh) {
+          expect(shader.vertexShader).toContain('wfLocalMeters = transformed * wfScale');
+          expect(shader.fragmentShader).toContain('wfTileUv = vWfPropTileUv');
+        } else {
+          expect(shader.fragmentShader).toContain('wfArtPosition.xz');
+          expect(shader.vertexShader).not.toContain('wfLocalMeters');
+        }
+      }
+      art.clear();
+      expect(walls.every(wall => wall.material === indoor.material)).toBe(true);
+      expect(dispose).not.toHaveBeenCalled();
+      other.clear();
+      other.apply({ ...empty(), surfaces: [{ objectId: '__terrain__', materialId: recipe.id }] }, outdoor);
+      expect(load).toHaveBeenCalledTimes(1);
+      other.clear();
+      await Promise.resolve();
+      expect(dispose).toHaveBeenCalledTimes(1);
+    } finally {
+      art.clear(); other.clear(); load.mockRestore();
+    }
+  });
+
+  it('exposes the actual room or terrain and rejects part selectors on map surfaces', () => {
+    const options = fixture(), art = new SceneArtRuntime();
+    const rule = { objectId: '__room__:north', materialId: MANDALA_MATERIALS[0].id };
+    expect(() => art.apply({ ...empty(), surfaces: [rule] }, options)).toThrow('unknown_scene_art_object');
+    expect(() => art.apply({ ...empty(), surfaces: [{ ...rule, objectId: '__terrain__', partId: 'body' }] }, options)).toThrow('unknown_scene_art_object');
+    options.map.sceneMode = 'indoor';
+    expect(() => art.apply({ ...empty(), surfaces: [{ ...rule, objectId: '__terrain__' }] }, options)).toThrow('unknown_scene_art_object');
+  });
+
+  it('rejects excess independent samplers on a single draw before loading or mutating meshes', () => {
+    const options = fixture(), art = new SceneArtRuntime();
+    const recipes = [...new Map(MANDALA_MATERIALS.map(r => [r.url, r])).values()].slice(0, 5);
+    const surfaces = recipes.map(r => ({ objectId: 'one', materialId: r.id }));
+    expect(() => art.apply({ ...empty(), surfaces }, options)).toThrow('scene_art_material_texture_budget_exceeded');
+    expect(options.mesh.geometry).toBe(options.geometry);
+    expect(options.mesh.material).toBe(options.material);
+  });
+
   it('isolates one instance and restores the original geometry/material on clear', () => {
     const options = fixture();
     const art = new SceneArtRuntime();
@@ -66,6 +132,17 @@ describe('scene art runtime', () => {
     expect(mask.getX(count - 1)).toBe(0);
     art.clear();
     expect(mesh.geometry).toBe(geometry);
+  });
+
+  it('keeps independently named objects isolated when their IDs share a colon-delimited prefix', () => {
+    const options = fixture(), art = new SceneArtRuntime();
+    options.map.objects[1].id = 'one:annex';
+    options.runtimeIndex.partToRender.clear();
+    options.runtimeIndex.registerInstancedBatch('batch', options.mesh, ['one:body', 'one:annex:body']);
+    art.apply({ ...empty(), surfaces: [{ objectId: 'one', color: '#ff0000' }] }, options);
+    const mask = options.mesh.geometry.getAttribute('wfArtMask0');
+    expect([mask.getX(0), mask.getX(1)]).toEqual([1, 0]);
+    art.clear();
   });
 
   it('creates shared world-space fields with feathered edges and no map mutation', () => {

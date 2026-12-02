@@ -72,7 +72,7 @@ import {
   type ProjectExportPlan
 } from './projectExport';
 import type { ProjectExportProfile } from '../shared/projectExport';
-import { applyPaletteToModelJson, type ColorPalette } from '../shared/colorPalette';
+import { applyPaletteToModelJson, normalizeColorPalette, type ColorPalette } from '../shared/colorPalette';
 import { worldCapabilitySummary } from '../shared/worldCapabilities';
 import { WorldAgentRunManager } from './worldAgentRuns';
 import { generationTraceId, recordGenerationTrace, withGenerationTrace } from './generationTrace';
@@ -1311,6 +1311,7 @@ async function handleEditorRenderSchemes(req: Req, res: Res, store: MapStore, pa
       currentPlan?: RenderPlan;
       useHdriSky?: boolean;
       sceneProfile?: unknown;
+      paletteSnapshot?: ColorPalette;
     }>(req);
     const prompt = body.prompt?.trim();
     if (!prompt) throw new HttpError(400, 'missing_prompt');
@@ -1318,6 +1319,7 @@ async function handleEditorRenderSchemes(req: Req, res: Res, store: MapStore, pa
     const option = CHAT_PROVIDER_OPTIONS.find((item) => item.key === provider);
     if (!option || option.disabled) throw new HttpError(400, 'provider_unavailable');
     const sceneProfile = normalizeRenderSceneProfile(body.sceneProfile);
+    const palette = body.paletteSnapshot ? normalizeColorPalette(body.paletteSnapshot) : undefined;
     if (body.sceneProfile !== undefined && !sceneProfile) throw new HttpError(400, 'invalid_render_scene_profile');
     const controller = new AbortController();
     const stream = acceptsEventStream(req);
@@ -1340,7 +1342,7 @@ async function handleEditorRenderSchemes(req: Req, res: Res, store: MapStore, pa
             prompt,
             requireRenderPlan(body.currentPlan),
             schemes,
-            { provider, signal: controller.signal, onProgress, hdriTextures, requireHdriSky, sceneProfile }
+            { provider, signal: controller.signal, onProgress, hdriTextures, requireHdriSky, sceneProfile, palette }
           )
         : await generateRenderSuggestion(prompt, schemes, {
             provider,
@@ -1348,6 +1350,7 @@ async function handleEditorRenderSchemes(req: Req, res: Res, store: MapStore, pa
             onProgress,
             hdriTextures,
             requireHdriSky,
+            palette,
             sceneProfile
           });
       if (stream) {

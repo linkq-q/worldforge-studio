@@ -4,7 +4,9 @@ import type { RuntimeIndex } from '@voxel-studio/render-runtime';
 import { addMaterialShaderPatch } from '@voxel-studio/render-runtime/utils/MaterialShaderPatchChain.js';
 import { sampleTerrainHeight, type EditableMap } from '../shared/map';
 import { visualZoneWeight } from '../shared/visualDirection';
-import { sampleColorRamp, type SceneArtPlan, type SurfaceDetail, type ColorField } from '../shared/sceneArt';
+import { isSceneArtMapSurface, sampleColorRamp, type SceneArtPlan, type SurfaceDetail, type ColorField } from '../shared/sceneArt';
+import { getMandalaMaterial } from '../shared/mandalaMaterials';
+import { mandalaMaterialUrl } from './mandalaMaterialUrls';
 import { compileSimpleShaderExpression } from '../shared/simpleShader';
 import { nearestPaletteColor, type ColorPalette } from '../shared/colorPalette';
 
@@ -18,6 +20,15 @@ interface ArtOptions {
 }
 interface MeshRestore { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[]; geometry: THREE.BufferGeometry; clones: THREE.Material[] }
 type Selection = Map<THREE.Mesh, Set<number> | null>;
+type CatalogMaterial = NonNullable<ReturnType<typeof getMandalaMaterial>>;
+interface ArtDraw {
+  rules: Array<{ rule: SurfaceDetail; recipe?: CatalogMaterial | null }>;
+  masked: boolean;
+  textures: Map<string, THREE.Texture>;
+}
+const catalogTextureCache = new Map<string, { texture: THREE.Texture; users: number }>();
+// Leave sampler units for the base material, environment, shadows and terrain maps.
+const MAX_CATALOG_TEXTURES_PER_DRAW = 4;
 const reflectorShader = (Reflector as unknown as { ReflectorShader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string } }).ReflectorShader;
 
 /** Render-only overrides. Never mutates source assets, persisted map state or shared materials. */
@@ -25,6 +36,7 @@ export class SceneArtRuntime {
   readonly time = { value: 0 };
   private restores: MeshRestore[] = [];
   private textures: THREE.Texture[] = [];
+  private catalogTextures = new Map<string, THREE.Texture>();
   private reflector: Reflector | null = null;
   private reflectionTime: { value: number } | null = null;
 
@@ -36,7 +48,9 @@ export class SceneArtRuntime {
   }
 
   private applyRules(plan: SceneArtPlan, options: ArtOptions, palette?: ColorPalette): void {
-    const selections = plan.surfaces.map(rule => selectArtParts(options.runtimeIndex, options.modelsRoot, rule));
+    const objectIds = options.map.objects.map(object => object.id);
+    const selections = plan.surfaces.map((rule): Selection => rule.objectId === '__terrain__'
+      ? new Map([[options.terrain, null]]) : selectArtParts(options.runtimeIndex, options.modelsRoot, rule, objectIds));
     for (const [i, selection] of selections.entries()) if (!selection.size) throw new Error(`scene_art_surface_not_found:${plan.surfaces[i].objectId}`);
     const targets = new Set<THREE.Mesh>(selections.flatMap(selection => [...selection.keys()]));
     const groundFields = plan.colors.filter(f => f.target !== 'grass');
@@ -54,31 +68,37 @@ export class SceneArtRuntime {
     }
     for (const mesh of targets) {
       if (mesh.userData.isModelWater || mesh.userData.isWater || mesh.userData.editorHelper) throw new Error('scene_art_requires_standard_surface');
-      const rules = plan.surfaces.flatMap((rule, i) => selections[i].has(mesh) ? [{ rule, slots: selections[i].get(mesh)! }] : []);
+      const rules = plan.surfaces.flatMap((rule, i) => selections[i].has(mesh)
+        ? [{ rule, slots: selections[i].get(mesh)!, recipe: rule.materialId ? getMandalaMaterial(rule.materialId) : undefined }] : []);
+      const filenames = [...new Set(rules.flatMap(r => r.recipe ? [r.recipe.url] : []))];
+      if (filenames.length > MAX_CATALOG_TEXTURES_PER_DRAW) throw new Error('scene_art_material_texture_budget_exceeded');
       const sourceMaterial = mesh.material, sourceGeometry = mesh.geometry;
       const sources = Array.isArray(sourceMaterial) ? sourceMaterial : [sourceMaterial];
       if (sources.some(source => (source as THREE.ShaderMaterial).isShaderMaterial)) throw new Error('scene_art_requires_standard_surface');
       if (rules.some(r => r.rule.roughness !== undefined || r.rule.metalness !== undefined) && sources.some(source => !(source instanceof THREE.MeshStandardMaterial))) throw new Error('scene_art_pbr_parameters_require_pbr_surface');
       if (rules.some(r => r.rule.transmission !== undefined) && sources.some(source => !(source instanceof THREE.MeshPhysicalMaterial))) throw new Error('scene_art_transmission_requires_glass');
-      if (rules.length) {
+      const masked = rules.some(r => r.slots !== null);
+      const draw: ArtDraw = { rules, masked, textures: new Map(filenames.map(name => [name, this.retainCatalogTexture(name)])) };
+      const clones: THREE.Material[] = [];
+      this.restores.push({ mesh, material: sourceMaterial, geometry: sourceGeometry, clones });
+      if (masked) {
         mesh.geometry = sourceGeometry.clone();
         writeSelectionAttributes(mesh, rules.map(r => r.slots));
       }
       const field = grassMeshes.has(mesh) ? grassTexture : mesh === options.terrain ? groundTexture : null;
-      const clones = sources.map(source => {
+      for (const source of sources) {
         // Keep the original material's runtime-owned uniforms/patches alive; append only our fixed template.
         const material = source.clone();
+        clones.push(material);
         if (rules.some(r => r.rule.transmission !== undefined)) {
           const physical = material as THREE.MeshPhysicalMaterial;
           physical.transmission = Math.max(0.0001, physical.transmission);
         }
         material.userData = { ...source.userData, shaderPatchChain: [] };
         addMaterialShaderPatch(material, 'scene-art-base', (shader, renderer) => source.onBeforeCompile(shader, renderer), { order: 0, cacheKey: () => source.customProgramCacheKey() });
-        addMaterialShaderPatch(material, 'scene-art', shader => patchSceneArtShader(shader, rules.map(r => r.rule), field, options.map.box.size, this.time, grassMeshes.has(mesh), palette, source.userData.grassUniforms?.uGrassRootColor?.value, (source as THREE.MeshPhysicalMaterial).transmission), { order: 1000, cacheKey: () => JSON.stringify(rules.map(r => r.rule)) + Boolean(field) });
-        return material;
-      });
+        addMaterialShaderPatch(material, 'scene-art', shader => patchSceneArtShader(shader, draw, field, options.map.box.size, this.time, grassMeshes.has(mesh), palette, source.userData.grassUniforms?.uGrassRootColor?.value, (source as THREE.MeshPhysicalMaterial).transmission), { order: 1000, cacheKey: () => JSON.stringify(rules.map(r => r.rule)) + Boolean(field) + masked });
+      }
       mesh.material = Array.isArray(sourceMaterial) ? clones : clones[0];
-      this.restores.push({ mesh, material: sourceMaterial, geometry: sourceGeometry, clones });
     }
     if (plan.wet[0] && options.renderer) this.createWetSurface(plan.wet[0], options);
   }
@@ -86,6 +106,22 @@ export class SceneArtRuntime {
   update(elapsed: number): void {
     this.time.value = elapsed % 3600;
     if (this.reflectionTime) this.reflectionTime.value = this.time.value;
+  }
+
+  private retainCatalogTexture(filename: string): THREE.Texture {
+    const held = this.catalogTextures.get(filename);
+    if (held) return held;
+    let entry = catalogTextureCache.get(filename);
+    if (!entry) {
+      const texture = new THREE.TextureLoader().load(mandalaMaterialUrl(filename));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      entry = { texture, users: 0 };
+      catalogTextureCache.set(filename, entry);
+    }
+    entry.users++;
+    this.catalogTextures.set(filename, entry.texture);
+    return entry.texture;
   }
 
   clear(): void {
@@ -98,6 +134,19 @@ export class SceneArtRuntime {
     this.restores = [];
     this.textures.forEach(texture => texture.dispose());
     this.textures = [];
+    for (const filename of this.catalogTextures.keys()) {
+      const entry = catalogTextureCache.get(filename)!;
+      if (--entry.users === 0) {
+        // A render scheme refreshes palette, grass, and scene art in the same turn.
+        queueMicrotask(() => {
+          if (entry.users === 0 && catalogTextureCache.get(filename) === entry) {
+            entry.texture.dispose();
+            catalogTextureCache.delete(filename);
+          }
+        });
+      }
+    }
+    this.catalogTextures.clear();
     if (this.reflector) {
       this.reflector.removeFromParent();
       this.reflector.getRenderTarget().dispose();
@@ -162,15 +211,23 @@ export class SceneArtRuntime {
 export function validateSceneArtTargets(plan: SceneArtPlan, map: EditableMap): void {
   const objects = new Set(map.objects.filter(o => o.visible).map(o => o.id));
   const zones = new Set(map.visualSemantics.zones.map(z => z.id));
-  for (const rule of [...plan.surfaces, ...plan.lights]) if (!objects.has(rule.objectId)) throw new Error(`unknown_scene_art_object:${rule.objectId}`);
+  for (const rule of plan.surfaces) {
+    if (rule.materialId !== undefined && !getMandalaMaterial(rule.materialId)) throw new Error('unknown_mandala_material');
+    if (rule.materialId && !rule.partId && isSceneArtMapSurface(rule.objectId, map.sceneMode, Boolean(map.room))) continue;
+    if (!objects.has(rule.objectId)) throw new Error(`unknown_scene_art_object:${rule.objectId}`);
+  }
+  for (const rule of plan.lights) if (!objects.has(rule.objectId)) throw new Error(`unknown_scene_art_object:${rule.objectId}`);
   for (const rule of plan.lights) if (rule.targetId && !objects.has(rule.targetId)) throw new Error(`unknown_scene_art_target:${rule.targetId}`);
   for (const rule of [...plan.colors, ...plan.wet]) if (rule.zoneId && !zones.has(rule.zoneId)) throw new Error(`unknown_scene_art_zone:${rule.zoneId}`);
 }
 
-export function selectArtParts(index: RuntimeIndex, root: THREE.Group, rule: SurfaceDetail): Selection {
+export function selectArtParts(index: RuntimeIndex, root: THREE.Group, rule: SurfaceDetail, objectIds: string[] = []): Selection {
   const result: Selection = new Map();
+  const prefix = `${rule.objectId}:`;
+  const otherPrefixes = objectIds.filter(id => id.startsWith(prefix)).map(id => `${id}:`);
   for (const [id, ref] of index.partToRender) {
-    if (!(rule.partId ? id === `${rule.objectId}:${rule.partId}` : id.startsWith(`${rule.objectId}:`))) continue;
+    if (!(rule.partId ? id === prefix + rule.partId : id.startsWith(prefix))) continue;
+    if (otherPrefixes.some(other => id.startsWith(other))) continue;
     const mesh = ref.object as THREE.Mesh;
     if (!mesh?.isMesh) continue;
     const slot = ref.mode === 'batched' ? (ref as { geometryId?: number }).geometryId : ref.instanceId;
@@ -232,9 +289,11 @@ export function createColorFieldTexture(map: EditableMap, fields: ColorField[], 
   return texture;
 }
 
-function patchSceneArtShader(shader: THREE.WebGLProgramParametersWithUniforms, rules: SurfaceDetail[], field: THREE.Texture | null, size: number[], time: { value: number }, grass: boolean, palette?: ColorPalette, grassRootColor?: THREE.Color, baseTransmission = 0): void {
-  const masks = Array.from({ length: Math.ceil(rules.length / 4) }, (_, i) => i);
-  const declarations = 'varying vec3 wfArtPosition; varying vec3 wfArtNormal; varying vec2 wfArtUv;' + masks.map(i => `varying vec4 vWfArtMask${i};`).join('');
+function patchSceneArtShader(shader: THREE.WebGLProgramParametersWithUniforms, { rules, masked, textures }: ArtDraw, field: THREE.Texture | null, size: number[], time: { value: number }, grass: boolean, palette?: ColorPalette, grassRootColor?: THREE.Color, baseTransmission = 0): void {
+  const masks = Array.from({ length: masked ? Math.ceil(rules.length / 4) : 0 }, (_, i) => i);
+  const weightAt = (i: number) => masked ? `vWfArtMask${Math.floor(i / 4)}.${'xyzw'[i % 4]}` : '1.0';
+  const propTile = textures.size > 0 && rules.every(({ rule }) => rule.objectId !== '__terrain__' && !rule.objectId.startsWith('__room__:'));
+  const declarations = 'varying vec3 wfArtPosition; varying vec3 wfArtNormal; varying vec2 wfArtUv;' + (propTile ? 'varying vec2 vWfPropTileUv;' : '') + masks.map(i => `varying vec4 vWfArtMask${i};`).join('');
   shader.uniforms.wfArtTime = time;
   shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${declarations}\n${masks.map(i => `attribute vec4 wfArtMask${i};`).join('')}`)
     .replace('#include <project_vertex>', `
@@ -246,21 +305,49 @@ function patchSceneArtShader(shader: THREE.WebGLProgramParametersWithUniforms, r
         wfWorld = instanceMatrix * wfWorld; wfN = mat3(instanceMatrix) * wfN;
       #endif
       wfArtPosition = (modelMatrix * wfWorld).xyz; wfArtNormal = mat3(modelMatrix) * wfN; wfArtUv = uv;
+      ${propTile ? `
+        mat3 wfTileBasis = mat3(modelMatrix);
+        #ifdef USE_INSTANCING
+          wfTileBasis = wfTileBasis * mat3(instanceMatrix);
+        #endif
+        #ifdef USE_BATCHING
+          wfTileBasis = wfTileBasis * mat3(batchingMatrix);
+        #endif
+        vec3 wfScale = max(vec3(length(wfTileBasis[0]), length(wfTileBasis[1]), length(wfTileBasis[2])), vec3(0.0001));
+        vec3 wfLocalMeters = transformed * wfScale;
+        vec3 wfLocalAxis = abs(normal / wfScale);
+        vWfPropTileUv = wfLocalAxis.y >= max(wfLocalAxis.x, wfLocalAxis.z) ? wfLocalMeters.xz : (wfLocalAxis.x >= wfLocalAxis.z ? wfLocalMeters.zy : wfLocalMeters.xy);` : ''}
       ${masks.map(i => `vWfArtMask${i} = wfArtMask${i};`).join('')}
       #include <project_vertex>`);
-  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${declarations}\nuniform float wfArtTime;${field ? 'uniform sampler2D wfArtField; uniform vec3 wfArtGrassRoot;' : ''}`);
+  const filenames = [...textures.keys()];
+  const samplers = [...textures.values()].map((texture, i) => {
+    shader.uniforms[`wfArtTile${i}`] = { value: texture };
+    return `uniform sampler2D wfArtTile${i};`;
+  });
+  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${declarations}\n${samplers.join('\n')}\nuniform float wfArtTime;${field ? 'uniform sampler2D wfArtField; uniform vec3 wfArtGrassRoot;' : ''}`);
   let body = `vec3 wf_color = diffuseColor.rgb; vec3 wf_position = wfArtPosition; vec3 wf_normal = wfArtNormal / max(length(wfArtNormal),0.0001); vec2 wf_uv = wfArtUv; float wf_time = wfArtTime;`;
   if (field) {
     shader.uniforms.wfArtField = { value: field };
     shader.uniforms.wfArtGrassRoot = { value: grassRootColor ?? new THREE.Color('#466638') };
     body += `vec4 wfField = texture2D(wfArtField,vec2(wfArtPosition.x/${size[0].toFixed(6)}+0.5,0.5-wfArtPosition.z/${size[2].toFixed(6)})); diffuseColor.rgb = mix(diffuseColor.rgb,wfField.rgb${grass ? ' * clamp(diffuseColor.rgb / max(wfArtGrassRoot,vec3(0.02)),vec3(0.0),vec3(2.0))' : ''},wfField.a); wf_color = diffuseColor.rgb;`;
   }
-  for (const [i, rule] of rules.entries()) {
-    const weight = `vWfArtMask${Math.floor(i / 4)}.${'xyzw'[i % 4]}`;
-    if (rule.color) body += `diffuseColor.rgb = mix(diffuseColor.rgb,${glColor(palette ? nearestPaletteColor(palette, rule.color) : rule.color)},${weight}); wf_color = diffuseColor.rgb;`;
+  if (propTile) {
+    body += 'vec2 wfTileUv = vWfPropTileUv;';
+  } else if (textures.size) {
+    body += 'vec3 wfAxis = abs(wf_normal); vec2 wfTileUv = wfAxis.y >= max(wfAxis.x,wfAxis.z) ? wfArtPosition.xz : (wfAxis.x >= wfAxis.z ? wfArtPosition.zy : wfArtPosition.xy);';
+  }
+  let pbr = '';
+  for (const [i, { rule, recipe }] of rules.entries()) {
+    const weight = weightAt(i);
+    const tint = rule.color ? glColor(palette ? nearestPaletteColor(palette, rule.color) : rule.color) : undefined;
+    if (recipe) {
+      const meters = recipe.tileMeters.map(n => n.toFixed(6)).join(',');
+      body += `vec4 wfTile${i}=texture2D(wfArtTile${filenames.indexOf(recipe.url)}, wfTileUv / vec2(${meters})); diffuseColor.rgb=mix(diffuseColor.rgb,wfTile${i}.rgb${tint ? ' * ' + tint : ''},${weight} * wfTile${i}.a); wf_color=diffuseColor.rgb;`;
+    } else if (tint) body += `diffuseColor.rgb = mix(diffuseColor.rgb,${tint},${weight}); wf_color = diffuseColor.rgb;`;
     if (rule.colorExpression) body += `diffuseColor.rgb = mix(diffuseColor.rgb,clamp(${compileSimpleShaderExpression(rule.colorExpression)},vec3(0.0),vec3(2.0)),${weight}); wf_color=diffuseColor.rgb;`;
-    for (const [key, anchor, variable] of [['roughness', 'roughnessmap_fragment', 'roughnessFactor'], ['metalness', 'metalnessmap_fragment', 'metalnessFactor']] as const) {
-      if (rule[key] !== undefined) shader.fragmentShader = shader.fragmentShader.replace(`#include <${anchor}>`, `#include <${anchor}>\n${variable}=mix(${variable},${rule[key]!.toFixed(6)},${weight});`);
+    for (const [key, variable] of [['roughness', 'roughnessFactor'], ['metalness', 'metalnessFactor']] as const) {
+      const value = rule[key] ?? recipe?.[key];
+      if (value !== undefined) pbr += `${variable}=mix(${variable},${value.toFixed(6)},${weight});\n`;
     }
     if (rule.emissionExpression) {
       const expression = `clamp(${compileSimpleShaderExpression(rule.emissionExpression)},vec3(0.0),vec3(2.0))*${weight}`;
@@ -269,9 +356,13 @@ function patchSceneArtShader(shader: THREE.WebGLProgramParametersWithUniforms, r
         : shader.fragmentShader.replace('#include <opaque_fragment>', `outgoingLight += ${expression};\n#include <opaque_fragment>`);
     }
   }
-  const transmissionRules = rules.flatMap((rule, i) => rule.transmission === undefined ? [] : [`material.transmission=mix(material.transmission,${rule.transmission.toFixed(6)},vWfArtMask${Math.floor(i / 4)}.${'xyzw'[i % 4]});`]);
+  if (pbr && shader.fragmentShader.includes('#include <metalnessmap_fragment>')) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `${pbr}#include <normal_fragment_begin>`);
+  }
+  const transmissionRules = rules.flatMap(({ rule }, i) => rule.transmission === undefined ? [] : [`material.transmission=mix(material.transmission,${rule.transmission.toFixed(6)},${weightAt(i)});`]);
   if (transmissionRules.length) shader.fragmentShader = shader.fragmentShader.replace('#include <transmission_fragment>', THREE.ShaderChunk.transmission_fragment.replace('material.transmission = transmission;', `material.transmission = ${baseTransmission.toFixed(6)};\n${transmissionRules.join('\n')}`));
-  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n${body}`);
+  // Terrain replaces color_fragment with its own color blend. Apply art after all base color patches.
+  shader.fragmentShader = shader.fragmentShader.replace('#include <alphamap_fragment>', `${body}\n#include <alphamap_fragment>`);
 }
 
 function glColor(hex: string): string { return `vec3(${new THREE.Color(hex).toArray().map(v => v.toFixed(6)).join(',')})`; }

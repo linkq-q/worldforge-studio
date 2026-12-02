@@ -2523,3 +2523,38 @@ button.danger:disabled,
 @media (max-width:980px) {
   .app[data-workspace-open="true"] .editor-sidebar.right { bottom:var(--workspace-height); }
 }
+.mandala-material-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  grid-auto-rows: 83px;
+  gap: 5px;
+  max-height: 248px;
+  overflow-y: auto;
+}
+.mandala-material-grid button {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-height: 83px;
+  overflow: hidden;
+  padding: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-size: 11px;
+}
+.mandala-material-grid button[aria-pressed="true"] { border-color: #70b5ff; }
+.mandala-material-grid img { width: 100%; height: 42px; object-fit: cover; border-radius: 2px; }
+.mandala-material-grid button span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.25;
+  white-space: normal;
+}
+.mandala-material-info { display: grid; gap: 5px; }
+.mandala-material-info small { overflow-wrap: anywhere; }
+.mandala-swatches { display: flex; gap: 3px; }
+.mandala-swatches span { width: 19px; height: 10px; border-radius: 2px; }

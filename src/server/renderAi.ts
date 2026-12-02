@@ -23,7 +23,9 @@ import {
 import { llmChat } from './modelApi';
 import { parseLlmJsonObject } from './llmJson';
 import { stabilizeRenderSemantics } from './renderSemantics';
-import { compileSceneArt } from '../shared/sceneArt';
+import { compileSceneArt, isSceneArtMapSurface } from '../shared/sceneArt';
+import { MANDALA_MATERIALS } from '../shared/mandalaMaterials';
+import type { ColorPalette } from '../shared/colorPalette';
 
 export interface RenderAiOptions {
   apiBase?: string;
@@ -35,6 +37,7 @@ export interface RenderAiOptions {
   /** User asked this round to dress the sky with a panorama from the library. */
   requireHdriSky?: boolean;
   sceneProfile?: RenderSceneProfile;
+  palette?: ColorPalette;
   onProgress?: (event: AgentProgressEvent) => void;
 }
 
@@ -62,7 +65,11 @@ export async function generateRenderSuggestion(
         options.currentPlan,
         options.hdriTextures,
         options.requireHdriSky,
-        sceneProfile
+        sceneProfile,
+        /曼达拉|mandala|墙纸|壁纸|木纹|草皮|贴材|贴图|材质库|农庄.*材质|炼金.*材质/i.test(cleanPrompt)
+          || Boolean(options.palette?.id.startsWith('palette-mandala-'))
+          || Boolean(options.currentPlan?.modules.some(module => module.id === 'runtime.surface-detail' && String(module.params.config).includes('"materialId"'))),
+        options.palette
       )
     },
     { role: 'user', content: cleanPrompt }
@@ -210,7 +217,9 @@ function buildSystemPrompt(
   currentPlan?: RenderPlan,
   hdriTextures: readonly HdriTexture[] = [],
   requireHdriSky = false,
-  sceneProfile?: RenderSceneProfile
+  sceneProfile?: RenderSceneProfile,
+  includeMandalaMaterials = false,
+  palette?: ColorPalette
 ): string {
   const library = schemes.map((scheme) => ({
     id: scheme.id,
@@ -243,6 +252,15 @@ function buildSystemPrompt(
     ] : []),
     ...(sceneProfile ? [
       `当前场景摘要：${JSON.stringify(sceneProfile)}`
+    ] : []),
+    ...(includeMandalaMaterials ? [
+      '曼达拉效应材质组：给指定表面贴材时，runtime.surface-detail 的 config.materialId 必须取自下列目录。保留有色纹理本色，只有用户要求改色时才叠加 color。使用同一场景的木材、草地、墙面等建立协调配色，角色黄作为参照；避免扩大相近亮黄色的环境面积。',
+      'objectId 使用 targets.objects 里的对象 ID。室内房壳的六面使用 __room__:floor、__room__:ceiling、__room__:north、__room__:south、__room__:east、__room__:west；有室外地形时使用 __terrain__。房壳和地形省略 partId。每个实际表面只指定一种主贴材。',
+      ...(['room', 'alchemy', 'farm'] as const).map((scene, i) =>
+        `${['房间', '炼金工坊', '农庄'][i]}：${MANDALA_MATERIALS.filter(m => m.scene === scene).map(m => `${m.id}=${m.name}`).join('，')}`)
+    ] : []),
+    ...(palette ? [
+      `当前已套用的场景色卡：${JSON.stringify({name: palette.name, description: palette.description, roles: palette.roles})}。优先按主色、辅色和点缀色的用途协调环境，纹理保留原本明暗层次。`
     ] : []),
     ...(sceneProfile?.sceneArtBrief ? [
       'sceneArtBrief 是已确认地图的构图语义，不是修改地图的指令。用光照、色彩对比、材质层次和氛围强化其主次焦点与游览视点；不要改摆放，不要凭空发明对象或区域 ID。renderHints 仅作候选意图，最终渲染仍遵守当前用户要求和白名单。',
@@ -362,7 +380,12 @@ function assertSceneArtReferences(plan: RenderPlan, profile?: RenderSceneProfile
   if (!profile?.targets) throw new Error('scene_art_requires_target_context');
   const objects = new Map(profile.targets.objects.map(object => [object.id, object]));
   const zones = new Set(profile.targets.zones.map(zone => zone.id));
-  for (const rule of [...art.lights, ...art.surfaces]) if (!objects.has(rule.objectId)) throw new Error(`unknown_scene_art_object:${rule.objectId}`);
+  for (const rule of art.lights) if (!objects.has(rule.objectId)) throw new Error(`unknown_scene_art_object:${rule.objectId}`);
+  for (const rule of art.surfaces) {
+    if (!objects.has(rule.objectId) && !(rule.materialId && isSceneArtMapSurface(rule.objectId, profile.sceneMode, Boolean(profile.room)))) {
+      throw new Error(`unknown_scene_art_object:${rule.objectId}`);
+    }
+  }
   for (const rule of art.lights) if (rule.targetId && !objects.has(rule.targetId)) throw new Error(`unknown_scene_art_target:${rule.targetId}`);
   for (const rule of art.surfaces) if (rule.partId && !objects.get(rule.objectId)?.parts.some(part => part.id === rule.partId)) throw new Error(`unknown_scene_art_part:${rule.partId}`);
   for (const rule of [...art.colors, ...art.wet]) if (rule.zoneId && !zones.has(rule.zoneId)) throw new Error(`unknown_scene_art_zone:${rule.zoneId}`);
