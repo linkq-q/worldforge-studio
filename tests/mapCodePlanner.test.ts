@@ -36,15 +36,16 @@ describe('map code planner', () => {
         { old: 'i<45', new: 'i<42' }, ...extraEdits
       ];
       let calls = 0;
-      const fetchImpl = async () => new Response(JSON.stringify({ ok: true, content: ++calls === 1 ? code : JSON.stringify({ edits }) }));
+      const fetchImpl = async () => new Response(JSON.stringify({ ok: true,
+        content: ++calls === 1 ? code : JSON.stringify({ edits: calls === 2 ? edits : [] }) }));
       const result = await generateMapCodeSuggestion('有维修设施的船坞', map, [], {
         ...options, fetchImpl, approvedCode, revisionMode: firstPass ? 'first-pass' : 'repair'
       });
       return { plan: result.codePlan!, calls };
     }
-    const positions = [[-12,4],[-12,7],[-3,0],[-7,0]];
+    const positions = [[-12,4],[-10,-9],[8,-6],[-7,-2]];
     const revised = await run(positions);
-    expect(revised.calls).toBe(2);
+    expect(revised.calls).toBe(3);
     expect(revised.plan.footprintMix).toMatchObject({ medium: 4, small: 42 });
     expect(revised.plan.density?.count).toBe(47);
     expect((await run(positions, revised.plan.code)).calls).toBe(0);
@@ -56,6 +57,28 @@ describe('map code planner', () => {
     }
     const movedRoad = await run(positions, undefined, false, [{ old: '[[0,-15],[0,15]]', new: '[[0,-12],[0,12]]' }]);
     expect(movedRoad.plan.code).toBe(code);
+  });
+  it('gives the reviewer the physical gaps and keeps deliberately regular nursery beds when it declines a change', async () => {
+    const map = createEmptyMap('育苗场', 'nursery-rows', [30, 12, 30]);
+    const code = `function plan(api) {
+      const bed=api.requireAsset({key:'bed',name:'育苗盘',role:'environment',dimensions:[1,0.3,1],prompt:'seedling tray'});
+      const shed=api.requireAsset({key:'shed',name:'育苗棚',role:'structure',dimensions:[6,3,5],prompt:'nursery shed'});
+      api.place({assetId:api.asset(shed),position:[8,8]});
+      for(let i=0;i<45;i++)api.place({assetId:api.asset(bed),position:[-13+(i%5)*1.6,-12+Math.floor(i/5)*1.6]});
+    }`;
+    const requests: string[] = [];
+    const result = await generateMapCodeSuggestion('机械化育苗，苗盘严格对齐', map, [], {
+      scope: 'scene', promptMode: 'main', objectsPer100m2: 5, discoveryOnly: true,
+      fetchImpl: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)).messages.at(-1).content);
+        return new Response(JSON.stringify({ ok: true, content: requests.length === 1 ? code : '{"edits":[]}' }));
+      }
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toContain('Preserve deliberate precision');
+    expect(requests[1]).toMatch(/"emptySquares":\[\{"x":/);
+    expect(result.codePlan?.code).toBe(code);
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'scene.unassigned-ground', repaired: false }));
   });
   it('plans for the chosen outdoor footprint density and counts validated graybox models', async () => {
     const map = createEmptyMap('码头', 'density-harbor', [96, 16, 96]);

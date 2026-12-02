@@ -234,7 +234,7 @@ function enclosingCircle(region: NonNullable<MapDesignSemantics['groups'][number
   };
 }
 
-function regionContains(
+export function regionContains(
   region: NonNullable<MapDesignSemantics['groups'][number]['region']>,
   x: number,
   z: number,

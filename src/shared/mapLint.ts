@@ -34,7 +34,7 @@ export interface MapLintIssue {
     | 'code.route-unresolved' | 'code.geometry-unresolved' | 'code.declaration-normalized' | 'code.api-shape-normalized'
     | 'terrain.surface-material-repaired' | 'terrain.bounds-limited' | 'water.bounds-limited'
     | 'scene.group-relations-unclear' | 'scene.primary-focus-missing' | 'scene.focus-underdominant'
-    | 'scene.group-massing-flat'
+    | 'scene.group-massing-flat' | 'scene.unassigned-ground'
     | 'scene.group-route-unbound' | 'scene.group-route-disconnected' | 'scene.vegetation-uniform'
     | 'foundation.max-thickness' | 'scene.refine-scope'
     | 'settlement.building-coverage-low' | 'settlement.frontage-low'

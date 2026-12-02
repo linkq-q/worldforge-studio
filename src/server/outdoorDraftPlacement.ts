@@ -1,5 +1,9 @@
-import type { EditableMap } from '../shared/map';
+import { sampleTerrainHeight, type EditableMap } from '../shared/map';
+import { regionContains } from '../shared/mapDesignRelations';
 import { mapGuidePolyline } from '../shared/mapGuide';
+import { terrainSlopeDegrees } from '../shared/mapTerrainAnalysis';
+import { waterBoundaryPoints } from '../shared/mapWater';
+import type { VisualZoneRegion } from '../shared/visualDirection';
 
 export interface DraftFootprint {
   x: number;
@@ -72,13 +76,36 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
       if (remainingSamples < 0) return;
     }
   }
-  const blocked = new Uint8Array(cells);
-  let covered = 0, empty = 0, stacked = 0;
+  const reserves: VisualZoneRegion[] = map.visualSemantics.zones
+    .filter(zone => zone.tags.includes('clear'))
+    .map(zone => zone.region ?? { kind: 'circle', x: zone.center[0], z: zone.center[1], radius: zone.radius });
+  for (const group of map.designSemantics.groups) {
+    if (group.spatialRole === 'open-space' && group.region) reserves.push(group.region);
+  }
+  for (const [x, , z] of map.spawnPoints) {
+    reserves.push({ kind: 'circle', x, z, radius: Math.max(1, map.playerRadius * 2) });
+  }
+  let oceanLevel = -Infinity;
+  for (const water of map.waterBodies) {
+    if (water.type === 'ocean') oceanLevel = Math.max(oceanLevel, water.level);
+    else reserves.push({ kind: 'polygon', points: waterBoundaryPoints(water) });
+  }
+  if (cells * reserves.reduce((sum, r) => sum + (r.kind === 'circle' ? 1 : r.points.length), 0) > remainingSamples) return;
+  const blocked = new Uint8Array(cells), gapsMask = new Uint8Array(cells);
+  let covered = 0, empty = 0, stacked = 0, usable = 0, unassigned = 0;
   for (let i = 0; i < cells; i++) {
+    const x = (i % cols + 0.5) * step - width / 2, z = (Math.floor(i / cols) + 0.5) * step - depth / 2;
+    const reserved = corridor[i] || reserves.some(region => regionContains(region, x, z))
+      || (oceanLevel !== -Infinity && sampleTerrainHeight(map, x, z) <= oceanLevel + 0.02)
+      || terrainSlopeDegrees(map, x, z) > 25;
+    if (!reserved) {
+      usable++;
+      if (!nearModel[i]) { gapsMask[i] = 1; unassigned++; }
+    }
     if (occupied[i]) covered++;
     if (!nearModel[i]) empty++;
     if (occupied[i] > 1) stacked += occupied[i] - 1;
-    if (corridor[i] && occupied[i]) blocked[i] = 1;
+    if (reserved && occupied[i]) blocked[i] = 1;
   }
   const isolated = [];
   for (const anchor of anchors) {
@@ -87,20 +114,46 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
     if (remainingSamples < 0) return;
     if (!served) isolated.push({ name: anchor.name, x: anchor.x, z: anchor.z });
   }
+  const gaps = largestEmptySquares(gapsMask, cols, rows, step, width, depth);
+  const unassignedFraction = usable ? unassigned / usable : 0;
   const deficits = {
     large: Math.max(0, Math.floor(width * depth * 5 / 3600) - mix.large),
     medium: Math.max(0, Math.ceil(referenceCount / 5) - mix.medium),
     small: Number(!mix.small),
     isolated: isolated.length,
-    open: Math.max(0, empty / cells - 0.25)
+    open: Math.max(0, unassignedFraction - 0.15),
+    largestGap: Math.max(0, (gaps[0]?.side ?? 0) - 5)
   };
   return { mix, deficits, coverage: covered / cells, openFraction: empty / cells, outside, stacked, blocked,
-    familyArea, isolatedAnchors: isolated.slice(0, 8) };
+    unassignedFraction, gaps, familyArea, isolatedAnchors: isolated.slice(0, 8) };
+}
+
+/** Find a few disjoint empty squares. Each DP entry is the largest square ending at that cell. */
+function largestEmptySquares(mask: Uint8Array, cols: number, rows: number, step: number, width: number, depth: number) {
+  const gaps: { x: number; z: number; side: number }[] = [];
+  const sizes = new Uint16Array((rows + 1) * (cols + 1));
+  for (let n = 0; n < 6; n++) {
+    let best = 0, endX = 0, endZ = 0;
+    for (let z = 1; z <= rows; z++) {
+      for (let x = 1; x <= cols; x++) {
+        const i = z * (cols + 1) + x;
+        sizes[i] = mask[(z - 1) * cols + x - 1] ? 1 + Math.min(sizes[i - 1], sizes[i - cols - 1], sizes[i - cols - 2]) : 0;
+        if (sizes[i] > best) { best = sizes[i]; endX = x; endZ = z; }
+      }
+    }
+    if (best * step < 2) break;
+    gaps.push({ x: (endX - best / 2) * step - width / 2, z: (endZ - best / 2) * step - depth / 2, side: best * step });
+    for (let z = endZ - best; z < endZ; z++) mask.fill(0, z * cols + endX - best, z * cols + endX);
+  }
+  return gaps;
 }
 
 export type OutdoorDraftMeasurement = NonNullable<ReturnType<typeof measureOutdoorDraft>>;
 
 export function improvesOutdoorDraft(before: OutdoorDraftMeasurement, after: OutdoorDraftMeasurement): boolean {
+  // A different size mix alone cannot compensate for a still-empty yard or field edge.
+  if (before.deficits.open - after.deficits.open + 1e-9 < Math.min(0.04, before.deficits.open * 0.5)) return false;
+  if (!before.deficits.open && before.deficits.largestGap > 0 && after.deficits.largestGap >= before.deficits.largestGap) return false;
   if (after.outside > before.outside || after.stacked > before.stacked
     || after.blocked.some((blocked, i) => blocked > before.blocked[i])
     || after.coverage < Math.min(0.30, before.coverage)) return false;

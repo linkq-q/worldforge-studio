@@ -752,7 +752,8 @@ export async function generateMapCodeSuggestion(
       `Place at least ${draftDensityMinimum(map.box.size, density)} individually editable, visible model instances over this ${map.box.size[0]} x ${map.box.size[2]} metre map (${density} per 100 square metres on average). Grass layers, surfaces, roads, foundations and empty markers do not count.`,
       'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
       'Plan footprints in metres before assigning counts. In a furnished outdoor setting, a useful reference per 3600 m² is about 5–8 large anchors (≥25 m² each), roughly one fifth to one quarter medium pieces (4–25 m²), then small details (<4 m²). Adapt this to the requested theme, terrain and intentional open spaces. Use real dimensions. A few different substantial facilities or natural forms should define the skyline.',
-      'Place medium pieces along the working edges between each anchor and its route: equipment, stalls, racks, outbuildings or terrain-specific vegetation. Give small details a nearby host and a reason to be there. Aim for roughly one third model footprint coverage in a populated scene, leaving the entrances, paths and named clearings usable. Avoid uniform buffers around each zone or using rows of tiny props to fill the count.'
+      'Place medium pieces along the working edges between each anchor and its route: equipment, stalls, racks, outbuildings or terrain-specific vegetation. Give small details a nearby host and a reason to be there. Aim for roughly one third model footprint coverage in a populated scene. Budget connected work areas across the available ground, including the space between zones, before spending instances on repeated details. Reserve routes, doorways and intentional clearings.',
+      'For cultivated land, keep recognizable furrows. Give neighboring beds different row lengths, orientations or ends shaped by boundaries, access and harvest state; use field-edge tasks to connect them to the rest of the scene. Preserve deliberate precision when the request calls for mechanized, formal or geometric planting.'
     ].join('\n'),
     scopePrompt,
     options.selectedObjectIds?.length
@@ -815,18 +816,21 @@ export async function generateMapCodeSuggestion(
   }
   const reviewBudget = discovery.suggestion.codePlan?.density;
   if (reviewBudget && reviewBudget.count >= reviewBudget.minimum && !options.approvedCode && options.revisionMode !== 'first-pass') {
-    const before = discovery.measurePlacement?.(reviewBudget.count);
-    if (before && Object.values(before.deficits).some(value => value > 0)) {
+    let before = discovery.measurePlacement?.(reviewBudget.count);
+    let feedback = '';
+    for (let pass = 0; pass < 2 && before && Object.values(before.deficits).some(value => value > 0); pass++) {
       options.onProgress?.({ phase: 'replanning', label: '灰盒数量已达标，正在调整主体、配套物件与活动区的位置' });
       execution.repairAttempts++;
-      const report = { sizes: before.mix, deficits: before.deficits, coverage: before.coverage, openFraction: before.openFraction,
+      const report = { sizes: before.mix, deficits: before.deficits, coverage: before.coverage,
+        unassignedFraction: before.unassignedFraction, emptySquares: before.gaps,
         isolatedAnchors: before.isolatedAnchors };
       try {
         const reply = await llmChat([
           { role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt },
           { role: 'assistant', content: code }, { role: 'user', content: [
-            `Review this measured outdoor layout: ${JSON.stringify(report)}. The size deficits are the numbers of missing pieces. Aim to close them in one pass by changing repeated rows or clusters. openFraction is the ground fraction more than 2 metres from any model. An isolated anchor has no medium footprint within about 3 metres of its edge.`,
+            `Review this measured outdoor layout: ${JSON.stringify(report)}. unassignedFraction measures usable land farther than 2 m from models, excluding routes, entrances, designated clearings, water and steep slopes. emptySquares give disjoint dry gaps with world centre x,z and side length in metres. In a populated scene aim for at most 15% unassigned and a largest empty square of about 5 m. When above target reduce the excess by at least half or 4 percentage points, whichever is smaller. Concentrate on the largest gaps first. Extend an adjacent activity, bed or equipment group into them. Do not decorate every square center. For production rows vary bed boundaries and harvest patterns where appropriate. An isolated anchor has no medium piece within 3 m. ${pass ? 'The current preview still has substantial usable gaps. Rework several groups together.' : ''}`,
             `Keep ${reviewBudget.minimum}–${reviewBudget.count} models. Trade repeated props for genuinely different, plausibly sized facilities or equipment. Use the existing theme and asset families. Add a family only within the original budget. Do not inflate small props. Group medium models along the sides of the places they serve, facing the work or access route. Leave the front doorway, roads and intentional clearings open. Preserve terrain, routes, existing facilities, distinct asset families and design groups.`,
+            feedback,
             'Return only JSON {"edits":[{"old":"unique exact substring","new":"replacement"}]}. Make at most four local edits to calls or repetition loops. If the composition is intentional for this request, or no safe improvement fits, return {"edits":[]}.'
           ].join('\n') }
         ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.2, maxTokens: 3000,
@@ -838,19 +842,42 @@ export async function generateMapCodeSuggestion(
             { ...options, onPlanPreview: undefined }).discovery;
           const count = candidate.suggestion.codePlan?.density?.count ?? 0;
           const after = candidate.measurePlacement?.(reviewBudget.count);
-          if (!after || count < reviewBudget.minimum || count > reviewBudget.count || !improvesOutdoorDraft(before, after)
-            || !preservesPlacementSetting(discovery, candidate)) throw new Error('layout_candidate_not_improved');
+          if (!after || count < reviewBudget.minimum || count > reviewBudget.count || !preservesPlacementSetting(discovery, candidate)) {
+            throw new Error('layout_candidate_changed_setting_or_count');
+          }
+          if (!improvesOutdoorDraft(before, after)) {
+            recordGenerationTrace('placement.rejected', { before: report, reason: 'insufficient_spatial_improvement',
+              candidateUnassignedFraction: after.unassignedFraction });
+            if (pass === 0 && (before.deficits.open > 0 || before.deficits.largestGap > 0)) {
+              const newlyBlocked = before.blocked.reduce((n, b, i) => n + Number(after.blocked[i] > b), 0);
+              feedback = `Previous edits were discarded. They left ${(after.unassignedFraction * 100).toFixed(1)}% unassigned, largest square ${after.gaps[0]?.side ?? 0} m, ${after.stacked - before.stacked} additional overlap samples and ${newlyBlocked} newly blocked samples. Start from the supplied code.`;
+              continue;
+            }
+            break;
+          }
           code = next;
           discovery = candidate;
           options.onProgress?.({ phase: 'replanning', label: `已调整摆放，地面大件 ${after.mix.large}、中件 ${after.mix.medium}、小件 ${after.mix.small}` });
           recordGenerationTrace('placement.accepted', { before: report, after: { sizes: after.mix, deficits: after.deficits,
-            coverage: after.coverage, openFraction: after.openFraction } });
-        } else recordGenerationTrace('placement.retained', { before: report, reason: 'no_edits' });
+            coverage: after.coverage, openFraction: after.openFraction, unassignedFraction: after.unassignedFraction, gaps: after.gaps } });
+          before = after;
+          if (after.deficits.open === 0 && after.deficits.largestGap === 0) break;
+        } else {
+          recordGenerationTrace('placement.retained', { before: report, reason: 'no_edits' });
+          break;
+        }
       } catch (error) {
         if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
         recordGenerationTrace('placement.rejected', { before: report, reason: String(error) });
         options.onProgress?.({ phase: 'replanning', label: '替代摆放未通过检查，保留原灰盒供确认' });
+        break;
       }
+    }
+    if (before && (before.deficits.open > 0 || before.deficits.largestGap > 0)) {
+      const message = `当前灰盒有 ${Math.round(before.unassignedFraction * 100)}% 可用地距物件超过 2 米，最大连续空方块边长约 ${(before.gaps[0]?.side ?? 0).toFixed(1)} 米。`;
+      discovery.suggestion.diagnostics = [...(discovery.suggestion.diagnostics ?? []),
+        { code: 'scene.unassigned-ground', severity: 'warning', message, repaired: false }];
+      options.onProgress?.({ phase: 'replanning', label: message });
     }
   }
   options.onPlanPreview?.(distillCodePlanPreview(
