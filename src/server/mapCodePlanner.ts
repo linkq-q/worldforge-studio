@@ -5,6 +5,7 @@ import {
   getMapBounds,
   getMapObjectAabbs,
   getMapObjectVisualAabbs,
+  getObjectWorldTransforms,
   getMapPlayerMetrics,
   MAX_WATER_DEPTH,
   normalizeMapRoom,
@@ -748,7 +749,8 @@ export async function generateMapCodeSuggestion(
     density === undefined ? '' : [
       `Place at least ${draftDensityMinimum(map.box.size, density)} individually editable, visible model instances over this ${map.box.size[0]} x ${map.box.size[2]} metre map (${density} per 100 square metres on average). Grass layers, surfaces, roads, foundations and empty markers do not count.`,
       'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
-      'Connect related places by usable routes and clear entrances. Allocate repeated models to meaningful clusters around those places, reuse asset families, and keep open space between clusters. Avoid meeting the budget by duplicating one prop or stacking objects.'
+      'Plan footprints in metres before assigning counts. In a furnished outdoor setting, a useful reference per 3600 m² is about 5–8 large anchors (≥25 m² each), roughly one fifth to one quarter medium pieces (4–25 m²), then small details (<4 m²). Adapt this to the requested theme, terrain and intentional open spaces. Use real dimensions. A few different substantial facilities or natural forms should define the skyline.',
+      'Place medium pieces along the working edges between each anchor and its route: equipment, stalls, racks, outbuildings or terrain-specific vegetation. Give small details a nearby host and a reason to be there. Aim for roughly one third model footprint coverage in a populated scene, leaving the entrances, paths and named clearings usable. Avoid uniform buffers around each zone or using rows of tiny props to fill the count.'
     ].join('\n'),
     scopePrompt,
     options.selectedObjectIds?.length
@@ -787,7 +789,7 @@ export async function generateMapCodeSuggestion(
       const reply = await llmChat([
         { role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt },
         { role: 'assistant', content: code },
-        { role: 'user', content: `The validated graybox contains ${budget.count} of ${budget.minimum} required model instances. Return only JSON {"statements":"..."} with additional JavaScript statements to append inside plan. Use existing asset families and bounded loops to add at least ${gap} supporting items clustered by the activities they serve. Keep existing anchors, routes, clearances and open space. Avoid duplicating placements or declaring new assets.` }
+        { role: 'user', content: `The validated graybox contains ${budget.count} of ${budget.minimum} required model instances; measured footprint mix: ${JSON.stringify(discovery.suggestion.codePlan?.footprintMix)}. Return only JSON {"statements":"..."} with additional JavaScript statements to append inside plan. Use existing asset families and bounded loops to add at least ${gap} supporting items. Fill missing medium activity edges and large anchors before small details, using plausible dimensions. Keep routes and entrances clear. Avoid duplicating placements or declaring new assets.` }
       ], {
         apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.25, maxTokens: 3000,
         traceStage: 'map.program-completion', fetchImpl: options.fetchImpl, signal: options.signal, onProgress: options.onProgress
@@ -826,9 +828,20 @@ export async function generateMapCodeSuggestion(
   }
   if (!options.createAsset) throw new Error('map_code_asset_generation_unavailable');
 
+  const repeatCounts = new Map<string, number>();
+  if (density !== undefined && map.assetGenerationMode === 'voxel') {
+    for (const op of discovery.suggestion.operations) {
+      if (op.type !== 'object.add' || op.object.visible === false || !op.object.assetId) continue;
+      const key = placeholderKeyOf(op.object.assetId);
+      if (key) repeatCounts.set(key, (repeatCounts.get(key) ?? 0) + 1);
+    }
+  }
   const tasks = discovery.requirements.flatMap((requirement) => {
     const seededFamily = supportsSeededEnvironmentVariants(requirement);
     const variantCount = generatedVariantCount(requirement);
+    const copies = repeatCounts.get(requirement.key) ?? 0;
+    const compactProp = copies >= 4 && requirement.dimensions
+      && requirement.dimensions[0] * requirement.dimensions[2] < 4;
     return Array.from({ length: variantCount }, (_, variantIndex) => ({
       key: requirement.key,
       variantIndex,
@@ -837,6 +850,7 @@ export async function generateMapCodeSuggestion(
         name: variantCount > 1 ? `${requirement.name} ${variantIndex + 1}` : requirement.name,
         prompt: [
           codeAssetOrientationPrompt(requirement.prompt, requirement.dimensions),
+          compactProp ? `This small asset family appears ${copies} times in the scene. Aim for 8–16 simple opaque primitives per model. Show fine detail through color and a readable silhouette; combine clusters of seeds, slats or leaves into broad shapes.` : '',
           variantCount > 1 && !seededFamily && !requirement.variantPrompts
             ? `Create variation ${variantIndex + 1} of ${variantCount}; preserve the same reusable asset family while varying silhouette and details.`
             : '',
@@ -3742,15 +3756,42 @@ function executeMapCodePlanInternal(
   if (options.objectsPer100m2 !== undefined && validated.codePlan) {
     const preview = validation?.previewMap ?? planningMap;
     const countable = new Set((preview.assets ?? []).map(asset => asset.id));
+    const modelFootprints = new Map<string, number>();
+    const visible = preview.objects.filter(object => object.visible && object.assetId && !object.foundation);
+    const used = new Set(visible.map(object => object.assetId));
+    for (const asset of preview.assets ?? []) {
+      if (!used.has(asset.id)) continue;
+      const { min, max } = assetBoundsById.get(asset.id) ?? calculateModelVisualBounds(asset.modelJson);
+      modelFootprints.set(asset.id, (max[0] - min[0]) * (max[2] - min[2]));
+    }
     if (mode === 'discovery') {
       for (const requirement of requirements.values()) {
-        for (let i = 0; i < requirement.variants; i++) countable.add(codeAssetPlaceholder(requirement.key, i));
+        for (let i = 0; i < requirement.variants; i++) {
+          const id = codeAssetPlaceholder(requirement.key, i);
+          countable.add(id);
+          if (requirement.dimensions) modelFootprints.set(id, requirement.dimensions[0] * requirement.dimensions[2]);
+        }
       }
     }
+    const placed = visible.filter(object => countable.has(object.assetId!));
+    const transforms = getObjectWorldTransforms(preview);
+    const mix = { small: 0, medium: 0, large: 0, unknown: 0 };
+    for (const object of placed) {
+      const scale = transforms.get(object.id)!.scale;
+      const declaredPlacement = isCodePlanPlaceholderAssetId(object.assetId!)
+        && (fitToDimensionsObjectIds.has(object.id) || !isUnitFootprint(object.transform.size));
+      const footprint = declaredPlacement ? 1 : modelFootprints.get(object.assetId!);
+      if (footprint === undefined) { mix.unknown++; continue; }
+      const area = Math.abs(scale[0] * scale[2]) * footprint;
+      if (area >= 25) mix.large++;
+      else if (area >= 4) mix.medium++;
+      else mix.small++;
+    }
+    validated.codePlan.footprintMix = mix;
     validated.codePlan.density = {
       per100m2: options.objectsPer100m2, area: map.box.size[0] * map.box.size[2],
       minimum: draftDensityMinimum(map.box.size, options.objectsPer100m2),
-      count: preview.objects.filter(object => object.visible && object.assetId && countable.has(object.assetId)).length
+      count: placed.length
     };
   }
   const boundedOperations = scopeMapRefinement(planningMap, validated.operations, options.refineScope ?? {});

@@ -22,6 +22,8 @@ describe('map code planner', () => {
     const code = `function plan(api) {
       const crate = api.requireAsset({key:'crate',name:'货箱',prompt:'harbor crate',dimensions:[1,1,1],role:'environment'});
       api.place({assetId:api.asset(crate,0),position:[4,4]});
+      api.place({assetId:api.asset(crate,0),position:[12,4],dimensions:[3,1,2]});
+      api.place({assetId:api.asset(crate,0),position:[20,4],dimensions:[5,4,6]});
       api.place({name:'empty marker',position:[8,8]});
       api.foundation({position:[0,0],width:3,depth:3});
     }`;
@@ -35,7 +37,9 @@ describe('map code planner', () => {
     const prompt = messages.map(message => message.content).join(' ');
     expect(prompt).toContain('461');
     expect(prompt).toContain('activities');
-    expect(result.codePlan?.density).toEqual({per100m2:5, area:9216, minimum:461, count:1});
+    expect(prompt).toContain('4–25');
+    expect(result.codePlan?.footprintMix).toEqual({small:1, medium:1, large:1, unknown:0});
+    expect(result.codePlan?.density).toEqual({per100m2:5, area:9216, minimum:461, count:3});
   });
 
   it('supplements a sparse plan once before asset generation and reuses the approved plan', async () => {
@@ -52,9 +56,10 @@ describe('map code planner', () => {
     const draft = await generateMapCodeSuggestion('码头', map, [], {...options, discoveryOnly:true});
     expect(draft.codePlan?.density).toMatchObject({count:5, minimum:5});
     expect(draft.codePlan?.repairAttempts).toBe(1);
-    const createAsset = vi.fn(async () => testAsset('finished-crate','货箱'));
+    const createAsset = vi.fn(async (_request: {prompt: string}) => testAsset('finished-crate','货箱'));
     const result = await generateMapCodeSuggestion('码头', map, [], {...options, approvedCode:draft.codePlan!.code, createAsset});
     expect(createAsset).toHaveBeenCalledTimes(1);
+    expect(createAsset.mock.calls[0][0].prompt).toContain('appears 5 times');
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(result.codePlan?.density).toEqual(draft.codePlan?.density);
     expect(applyMapOperations(map,result.operations).objects.filter(object => object.assetId === 'finished-crate')).toHaveLength(5);

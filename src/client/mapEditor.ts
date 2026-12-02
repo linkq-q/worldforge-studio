@@ -2774,13 +2774,13 @@ class MapEditor {
     }
   }
 
-  private clearCodePlanPreview(): void {
+  private clearCodePlanPreview(refresh = true): void {
     this.generationPreview?.clear();
     this.codePlanPreviewPayload = null;
     this.lastCodePlanPreviewJson = '';
     if (this.codePlanSceneMap) {
       this.codePlanSceneMap = null;
-      void this.refreshScene();
+      if (refresh) void this.refreshScene();
     }
   }
 
@@ -3262,8 +3262,8 @@ class MapEditor {
       this.mapAiPreviewVisible = true;
       this.state.selectedObjectId = null;
       this.state.message = automatic ? '第二轮规划提升已完成，尚未应用' : 'AI 地图预览已生成，尚未应用';
+      this.clearCodePlanPreview(false);
       await this.refreshScene();
-      this.clearCodePlanPreview();
       if (!visualRepair) {
         window.setTimeout(() => void this.runMapVisualFinalReview(), 0);
       }
@@ -3342,8 +3342,8 @@ class MapEditor {
       this.mapAiReplayToken = null;
       this.state.selectedObjectId = null;
       this.state.message = '已使用现有资产恢复场景布局，尚未应用';
+      this.clearCodePlanPreview(false);
       await this.refreshScene();
-      this.clearCodePlanPreview();
       window.setTimeout(() => void this.runMapVisualFinalReview(), 0);
     } catch (error) {
       const replayToken = mapCodeReplayToken(error);
@@ -7295,7 +7295,7 @@ class MapEditor {
     this.generationPreview?.update(now);
     this.renderStats?.beginFrame();
     if (this.renderQualityMode === 'auto') {
-      const quality = this.adaptiveQuality.update(frameMs, dt);
+      const quality = this.adaptiveQuality.update(frameMs, Math.min(frameMs / 1000, 0.5));
       if (quality) this.renderScene?.setAdaptiveQuality(quality.scale);
     }
     this.renderScene?.renderFrame(dt, now / 1000);

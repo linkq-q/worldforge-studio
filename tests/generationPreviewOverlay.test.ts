@@ -14,6 +14,29 @@ const asset: MapAsset = {
 };
 
 describe('generation preview overlay scale', () => {
+  it('renders repeated opaque streamed models as instances with independent placement transforms', async () => {
+    const overlay = createGenerationPreviewOverlay(new THREE.Scene());
+    const plan: CodePlanPreviewPayload = {
+      summary:'field', requirements:[{key:'tower', name:'塔', variants:1}],
+      placements:[0,1,2,3].map(i => ({objectId:String(i), name:'tower', assetId:'code-asset://tower/0',
+        pending:true, fitToDimensions:true, position:[i * 10, 0, 0], rotationY:0, size:[3,5,2], scale:[1,1,1]}))
+    };
+    try {
+      overlay.showPlan(plan, () => undefined);
+      overlay.attachAsset({key:'tower',variantIndex:0,asset});
+      overlay.update(0);
+      await vi.waitFor(() => {
+        const batch = overlay.group.children.find((child): child is THREE.InstancedMesh =>
+          child instanceof THREE.InstancedMesh && child !== overlay.group.children[0]);
+        expect(batch?.count).toBe(4);
+        const bounds = new THREE.Box3().setFromObject(batch!);
+        expect(bounds.min.toArray()).toEqual([-1.5,0,-1]);
+        expect(bounds.max.toArray()).toEqual([31.5,5,1]);
+      });
+    } finally {
+      overlay.dispose();
+    }
+  });
   it('uses one tinted face batch and one edge batch for persisted building sizes', () => {
     const group = createStaticWhiteboxBoxes([
       { position: [2, 3, 4], size: [6, 8, 10], rotationY: 0, color: 0x55c47a },

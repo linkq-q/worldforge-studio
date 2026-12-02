@@ -81,6 +81,7 @@ export interface MapAiCodePlan {
   code: string;
   placementCount: number;
   density?: { per100m2: number; area: number; minimum: number; count: number };
+  footprintMix?: { small: number; medium: number; large: number; unknown: number };
   functions: string[];
   sceneIntent?: 'natural' | 'authored';
   sceneIntentReason?: string;

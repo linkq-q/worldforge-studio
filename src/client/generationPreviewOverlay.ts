@@ -85,11 +85,11 @@ interface PlacementEntry {
   instanceIndex: number;
   placement: CodePlanPlacementPreview;
   status: PlacementStatus;
-  modelRoot: THREE.Group | null;
+  scheduled?: boolean;
 }
 
 interface ModelBuildJob {
-  entry: PlacementEntry;
+  entries: PlacementEntry[];
   asset: MapAsset;
 }
 
@@ -111,7 +111,7 @@ export interface GenerationPreviewOverlay {
  *
  * Performance contract: the ghost layer is exactly two draw calls (one
  * InstancedMesh for the faces, one merged LineSegments for the edges), and
- * finished models are built at most one per animation frame so voxel meshing
+ * finished asset templates are built at most one per animation frame so voxel meshing
  * never blocks the main thread for seconds at a time. It lives outside the
  * rebuildable map group so scene refreshes never remove it.
  */
@@ -124,6 +124,14 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
   const entries = new Map<string, PlacementEntry>();
   const placeholdersByProgressName = new Map<string, string[]>();
   const buildQueue: ModelBuildJob[] = [];
+  const enqueue = (entry: PlacementEntry, asset: MapAsset): void => {
+    if (entry.scheduled) return;
+    entry.scheduled = true;
+    const pending = buildQueue.find(job => job.asset.id === asset.id
+      && job.entries[0].placement.assetId === entry.placement.assetId);
+    if (pending) pending.entries.push(entry);
+    else buildQueue.push({ entries: [entry], asset });
+  };
   let building = false;
   let facesMesh: THREE.InstancedMesh | null = null;
   let faceMaterial: THREE.MeshBasicMaterial | null = null;
@@ -200,7 +208,6 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
     });
     root.matrixAutoUpdate = false;
     root.updateMatrix();
-    entry.modelRoot = root;
     group.add(root);
   };
 
@@ -216,24 +223,48 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
         const buildMs = performance.now() - startedAt;
         if (buildMs > 16) console.info(`[perf] generation preview built "${job.asset.name}" in ${buildMs.toFixed(0)}ms`);
         // A new plan may have cleared the layer while this build was in flight.
-        if (entries.get(job.entry.key) !== job.entry) return;
-        // buildModelGroup already rests its visual bottom at y=0 and centers X/Z.
-        const [scaleX, scaleY, scaleZ] = footprintOf(job.entry.placement);
-        if (job.entry.placement.pending && job.entry.placement.fitToDimensions) {
-          const bounds = calculateModelVisualBounds(job.asset.modelJson);
-          model.scale.set(
-            scaleX / Math.max(0.000001, bounds.max[0] - bounds.min[0]),
-            scaleY / Math.max(0.000001, bounds.max[1] - bounds.min[1]),
-            scaleZ / Math.max(0.000001, bounds.max[2] - bounds.min[2])
-          );
-        } else {
-          model.scale.set(scaleX, scaleY, scaleZ);
+        if (entries.get(job.entries[0].key) !== job.entries[0]) {
+          disposePreviewVisual(model);
+          return;
         }
-        job.entry.status = 'success';
-        attachModelRoot(job.entry, model);
-        hideGhost(job.entry);
+        const bounds = calculateModelVisualBounds(job.asset.modelJson);
+        const extent = new THREE.Vector3(...bounds.max).sub(new THREE.Vector3(...bounds.min))
+          .max(new THREE.Vector3(1e-6, 1e-6, 1e-6));
+        const scales = job.entries.map(({placement}) => {
+          const scale = new THREE.Vector3(...footprintOf(placement));
+          return placement.pending && placement.fitToDimensions ? scale.divide(extent) : scale;
+        });
+        const parts: THREE.Mesh[] = [];
+        model.updateMatrixWorld(true);
+        model.traverse(child => { if (child instanceof THREE.Mesh) parts.push(child); });
+        const opaque = parts.every(part => [part.material].flat().every(material => !material.transparent));
+        if (job.entries.length > 1 && opaque) {
+          const placements = job.entries.map(({placement}, i) => new THREE.Matrix4().compose(
+            new THREE.Vector3(...placement.position), new THREE.Quaternion().setFromAxisAngle(UP, placement.rotationY), scales[i]
+          ));
+          for (const part of parts) {
+            const batch = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
+            const matrix = new THREE.Matrix4();
+            placements.forEach((placement, i) => batch.setMatrixAt(i, matrix.multiplyMatrices(placement, part.matrixWorld)));
+            batch.raycast = () => {};
+            group.add(batch);
+          }
+        } else {
+          // Transparent copies need Three's normal back-to-front sorting.
+          job.entries.forEach((entry, i) => {
+            const copy = i === job.entries.length - 1 ? model : model.clone();
+            copy.position.multiply(scales[i]);
+            copy.scale.copy(scales[i]);
+            attachModelRoot(entry, copy);
+          });
+        }
+        for (const entry of job.entries) {
+          entry.status = 'success';
+          hideGhost(entry);
+        }
       } catch {
         // Keep the ghost box when the model cannot be built; the final preview map stays authoritative.
+        for (const entry of job.entries) entry.scheduled = false;
       } finally {
         building = false;
       }
@@ -287,7 +318,7 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
       const vertex = new THREE.Vector3();
       plan.placements.forEach((placement, index) => {
         const key = placement.objectId || `${placement.name}@${placement.position.join(',')}`;
-        const entry: PlacementEntry = { key, instanceIndex: index, placement, status: 'queued', modelRoot: null };
+        const entry: PlacementEntry = { key, instanceIndex: index, placement, status: 'queued' };
         entries.set(key, entry);
         const footprint = footprintOf(placement, placement.placeholderSize);
         position.set(placement.position[0], placement.position[1], placement.position[2]);
@@ -328,7 +359,7 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
       for (const entry of entries.values()) {
         if (!entry.placement.pending && entry.placement.assetId) {
           const asset = resolveAsset(entry.placement.assetId);
-          if (asset) buildQueue.push({ entry, asset });
+          if (asset) enqueue(entry, asset);
         }
       }
       group.visible = true;
@@ -338,8 +369,8 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
     attachAsset(payload) {
       const placeholderId = codePlanPlaceholderAssetId(payload.key, payload.variantIndex);
       for (const entry of entries.values()) {
-        if (entry.placement.assetId === placeholderId && !entry.modelRoot && entry.status !== 'failed') {
-          buildQueue.push({ entry, asset: payload.asset });
+        if (entry.placement.assetId === placeholderId && entry.status !== 'failed') {
+          enqueue(entry, payload.asset);
         }
       }
     },
@@ -352,15 +383,13 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
         const placeholderSet = new Set(placeholders);
         for (const entry of entries.values()) {
           if (!placeholderSet.has(entry.placement.assetId ?? '')) continue;
-          if (entry.modelRoot || entry.status === asset.status) continue;
+          if (entry.status === 'success' || entry.status === asset.status) continue;
           entry.status = asset.status;
           recolorEntry(entry);
         }
       }
     },
     update(nowMs) {
-      // At most one voxel model meshing job per frame keeps long builds from
-      // blocking the main thread while assets stream in.
       pumpBuild();
       if (!group.visible || !faceMaterial || !edgeMaterial) return;
       const wave = 0.5 + 0.5 * Math.sin(nowMs / 1000 * 1.6);
@@ -370,17 +399,8 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
     clear() {
       buildQueue.length = 0;
       entries.clear();
-      for (const child of [...group.children]) {
-        group.remove(child);
-        child.traverse((descendant) => {
-          const mesh = descendant as THREE.Mesh;
-          if (mesh.geometry && mesh.geometry !== UNIT_BOX) mesh.geometry.dispose();
-          const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
-          if (Array.isArray(material)) material.forEach((item) => item.dispose());
-          else material?.dispose();
-        });
-      }
-      facesMesh?.dispose();
+      disposePreviewVisual(group);
+      group.clear();
       facesMesh = null;
       faceMaterial = null;
       edgeLines = null;
@@ -397,4 +417,17 @@ export function createGenerationPreviewOverlay(scene: THREE.Scene): GenerationPr
   };
 
   return overlay;
+}
+
+function disposePreviewVisual(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse(child => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.geometry && mesh.geometry !== UNIT_BOX) geometries.add(mesh.geometry);
+    if (mesh.material) for (const material of [mesh.material].flat()) materials.add(material);
+    if (child instanceof THREE.InstancedMesh) child.dispose();
+  });
+  geometries.forEach(geometry => geometry.dispose());
+  materials.forEach(material => material.dispose());
 }

@@ -59,8 +59,10 @@ function renderDraftDensity(suggestion: MapAiSuggestion, stage: string): string 
   const density = suggestion.codePlan?.density;
   if (!density) return '';
   const missing = Math.max(0, density.minimum - density.count);
+  const mix = suggestion.codePlan?.footprintMix;
+  const sizes = mix ? `<br>按模型占地估算 · 大件 ≥25 ㎡：${mix.large} · 中件 4 至不足 25 ㎡：${mix.medium} · 小件 &lt;4 ㎡：${mix.small}${mix.unknown ? ` · 尺寸待定：${mix.unknown}` : ''}` : '';
   return `<p class="map-ai-density-result"><b>${stage} · ${density.count} / ${density.minimum} 件</b>
-    · ${(density.count * 100 / density.area).toFixed(2)} 件 / 100 ㎡ · ${missing ? `还差 ${missing} 件` : '已达标'}</p>`;
+    · ${(density.count * 100 / density.area).toFixed(2)} 件 / 100 ㎡ · ${missing ? `还差 ${missing} 件` : '数量已达标'}${sizes}</p>`;
 }
 
 export function renderMapCodePlanApproval(
@@ -90,12 +92,11 @@ export function renderMapCodePlanApproval(
         <span>资产变体 <b>${total}</b></span>
         <span>自动修复 <b>${plan.repairAttempts ?? 0}</b></span>
       </div>
-      ${renderDraftDensity(suggestion, '灰盒规划')}
       <div class="style-tags">${requirements.map((item) => `
         <span>${escapeHtml(item.name)} · ${item.role === 'decor' ? '装饰' : '功能'} · ${item.variants} 个${item.optional ? ' · 可选' : ''}</span>
       `).join('')}</div>
       ${compositionWarnings.length ? `<div class="map-ai-diagnostics"><p>构图待核对（不会自动改动摆放）：</p>${compositionWarnings.map((issue) => `<p>${escapeHtml(issue.message)}</p>`).join('')}</div>` : ''}
-      ${renderMapCodePlanSummary(suggestion)}
+      ${renderMapCodePlanSummary(suggestion, '灰盒规划')}
       ${status === 'generating'
         ? '<p class="empty inspector-note" role="status">规划已确认，正在生成资产与场景；完成后将显示地图预览。</p>'
         : `<div class="map-ai-actions">
@@ -170,13 +171,13 @@ export function renderMapCompositionSummary(suggestion: MapAiSuggestion): string
   `;
 }
 
-export function renderMapCodePlanSummary(suggestion: MapAiSuggestion): string {
+export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '实际落位'): string {
   const codePlan = suggestion.codePlan;
   if (!codePlan) return '';
   const failedAssetIssues = (suggestion.diagnostics ?? [])
     .filter((issue) => (issue.code === 'asset.generation-degraded' || issue.code === 'asset.unplaced') && !issue.repaired);
   return `
-    ${renderDraftDensity(suggestion, '实际落位')}
+    ${renderDraftDensity(suggestion, stage)}
     ${failedAssetIssues.length > 0 ? `
       <div class="map-composition-quality map-composition-quality-warning">
         <div><b>部分资产待修复</b><span>${failedAssetIssues.map((issue) => escapeHtml(issue.message)).join(' · ')}</span></div>
