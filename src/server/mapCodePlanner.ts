@@ -75,7 +75,7 @@ import {
 } from '../shared/mapGrass';
 import { findSafeSpawnPosition } from '../shared/mapSpawnSafety';
 import { distanceToWater, isPointInsideWaterBody, waterBoundaryPoints, waterSurfaceLevelAt } from '../shared/mapWater';
-import { createMapStreetGrid, mapGuidePolyline, sampleMapGuide, type MapPlannedBlock } from '../shared/mapGuide';
+import { createMapStreetGrid, mapGuidePolyline, sampleMapGuide, type MapGuide, type MapPlannedBlock } from '../shared/mapGuide';
 import { createUrbanLayout, type UrbanLayoutOptions } from '../shared/mapUrbanLayout';
 import { createWaterfrontUrbanLayout, type WaterfrontUrbanLayoutOptions } from '../shared/mapWaterfrontLayout';
 import {
@@ -106,6 +106,7 @@ import { llmChat } from './modelApi';
 import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
 import { measureOutdoorDraft, improvesOutdoorDraft, type DraftFootprint, type OutdoorDraftMeasurement } from './outdoorDraftPlacement';
+import { compareOutdoorDraftCirculation, measureOutdoorDraftCirculation, needsOutdoorCirculationReview, type OutdoorDraftCirculation } from './outdoorDraftCirculation';
 import type { MapLintIssue } from '../shared/mapLint';
 import { describeMapRefineScope, scopeMapRefinement, type MapRefineScope } from '../shared/mapRefineScope';
 import type { VisualZoneRegion } from '../shared/visualDirection';
@@ -604,8 +605,11 @@ interface CodeExecutionOptions {
   onPlanPreview?: (plan: CodePlanPreviewPayload) => void;
 }
 
+type OutdoorGrayboxReview = OutdoorDraftMeasurement & { circulation?: OutdoorDraftCirculation };
+
 interface CodeExecutionResult {
-  measurePlacement?: (referenceCount: number) => OutdoorDraftMeasurement | undefined;
+  measurePlacement?: (referenceCount: number) => OutdoorGrayboxReview | undefined;
+  routeOperations?: ReadonlyMap<MapOperation, string>;
   suggestion: MapAiSuggestion;
   requirements: CodeAssetRequirement[];
   issues: CodeExecutionIssue[];
@@ -751,11 +755,16 @@ export async function generateMapCodeSuggestion(
     density === undefined ? '' : [
       `Place at least ${draftDensityMinimum(map.box.size, density)} individually editable, visible model instances over this ${map.box.size[0]} x ${map.box.size[2]} metre map (${density} per 100 square metres on average). Grass layers, surfaces, roads, foundations and empty markers do not count.`,
       'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
+      'Lay out the player journey before filling plots. Face the spawn toward the approach: api.spawn uses degrees, with 0 facing -Z and 180 facing +Z. Establish a readable first destination or meaningful choice early. Use landmarks, changed frontage or a framed view to signal what lies along each branch. Lead the main walk to usable activity entrances, and fit quieter side paths or a return connection to the places that benefit from them. Deliberate linear journeys and working clearings are valid.',
       'Plan footprints in metres before assigning counts. In a furnished outdoor setting, a useful reference per 3600 m² is about 5–8 large anchors (≥25 m² each), roughly one fifth to one quarter medium pieces (4–25 m²), then small details (<4 m²). Adapt this to the requested theme, terrain and intentional open spaces. Use real dimensions. A few different substantial facilities or natural forms should define the skyline.',
       'Place medium pieces along the working edges between each anchor and its route: equipment, stalls, racks, outbuildings or terrain-specific vegetation. Give small details a nearby host and a reason to be there. Aim for roughly one third model footprint coverage in a populated scene. Budget connected work areas across the available ground, including the space between zones, before spending instances on repeated details. Reserve routes, doorways and intentional clearings.',
       'For cultivated land, keep recognizable furrows. Give neighboring beds different row lengths, orientations or ends shaped by boundaries, access and harvest state; use field-edge tasks to connect them to the rest of the scene. Preserve deliberate precision when the request calls for mechanized, formal or geometric planting.'
     ].join('\n'),
     scopePrompt,
+    requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
+      && !options.selectedObjectIds?.length && !options.approvedCode && !options.systemPromptOverride
+      && !options.legacyApis && options.revisionMode !== 'first-pass' && !teacherCodePlanMode(options.promptMode ?? 'standard')
+      ? existingOutdoorLayoutContext(map, assets) : '',
     options.selectedObjectIds?.length
       ? `Currently selected map object IDs: ${options.selectedObjectIds.slice(0, 64).join(', ')}. Treat these as the default targets when the request says selected objects/buildings/foundations.`
       : '',
@@ -818,18 +827,26 @@ export async function generateMapCodeSuggestion(
   if (reviewBudget && reviewBudget.count >= reviewBudget.minimum && !options.approvedCode && options.revisionMode !== 'first-pass') {
     let before = discovery.measurePlacement?.(reviewBudget.count);
     let feedback = '';
-    for (let pass = 0; pass < 2 && before && Object.values(before.deficits).some(value => value > 0); pass++) {
-      options.onProgress?.({ phase: 'replanning', label: '灰盒数量已达标，正在调整主体、配套物件与活动区的位置' });
+    for (let pass = 0; pass < 2 && before && (Object.values(before.deficits).some(value => value > 0)
+      || (before.circulation && needsOutdoorCirculationReview(before.circulation))); pass++) {
+      options.onProgress?.({ phase: 'replanning', label: '正在从出生点复核游览动线、建筑入口和作业区之间的空地' });
       execution.repairAttempts++;
+      const circulation = before.circulation;
       const report = { sizes: before.mix, deficits: before.deficits, coverage: before.coverage,
         unassignedFraction: before.unassignedFraction, emptySquares: before.gaps,
+        sparseGroundFraction: before.sparseGroundFraction, sparseAreas: before.sparseAreas,
+        circulation: circulation && { ...circulation, destinations: undefined,
+          unreachableDestinations: circulation.unreachableDestinations.slice(0, 12),
+          disconnectedRoutes: circulation.disconnectedRoutes.slice(0, 12) },
         isolatedAnchors: before.isolatedAnchors };
       try {
         const reply = await llmChat([
           { role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt },
           { role: 'assistant', content: code }, { role: 'user', content: [
             `Review this measured outdoor layout: ${JSON.stringify(report)}. unassignedFraction measures usable land farther than 2 m from models, excluding routes, entrances, designated clearings, water and steep slopes. emptySquares give disjoint dry gaps with world centre x,z and side length in metres. In a populated scene aim for at most 15% unassigned and a largest empty square of about 5 m. When above target reduce the excess by at least half or 4 percentage points, whichever is smaller. Concentrate on the largest gaps first. Extend an adjacent activity, bed or equipment group into them. Do not decorate every square center. For production rows vary bed boundaries and harvest patterns where appropriate. An isolated anchor has no medium piece within 3 m. ${pass ? 'The current preview still has substantial usable gaps. Rework several groups together.' : ''}`,
-            `Keep ${reviewBudget.minimum}–${reviewBudget.count} models. Trade repeated props for genuinely different, plausibly sized facilities or equipment. Use the existing theme and asset families. Add a family only within the original budget. Do not inflate small props. Group medium models along the sides of the places they serve, facing the work or access route. Leave the front doorway, roads and intentional clearings open. Preserve terrain, routes, existing facilities, distinct asset families and design groups.`,
+            'Read circulation from the player start. When a destination or branch is disconnected, extend or redirect its guide to the usable entrance. When the opening journey is long, bring a meaningful choice or actual destination forward. A return path makes sense if it connects activities. You can edit an existing api.route or add a short connector for a measurable improvement. Preserve the spawn position, protected clearings and the destinations existing routes serve. When spawnFacesAway is true, turn the player toward entryHeading.expectedYawDegrees.',
+            'sparseAreas locate ground visually unsupported by the footprint of nearby models: tiny props have less than a 2 m reach. Aim for at most 26% sparse ground in a populated setting. Continue adjoining activity groups into these areas using realistically sized buildings, equipment or vegetation; keep sightlines, doorsteps and useful yards clear.',
+            `Keep ${reviewBudget.minimum}–${reviewBudget.count} models. Trade repeated props for genuinely different, plausibly sized facilities or equipment. Use the existing theme and asset families. Add a family only within the original budget. Preserve terrain, existing facilities, distinct asset families and design groups.`,
             feedback,
             'Return only JSON {"edits":[{"old":"unique exact substring","new":"replacement"}]}. Make at most four local edits to calls or repetition loops. If the composition is intentional for this request, or no safe improvement fits, return {"edits":[]}.'
           ].join('\n') }
@@ -842,15 +859,22 @@ export async function generateMapCodeSuggestion(
             { ...options, onPlanPreview: undefined }).discovery;
           const count = candidate.suggestion.codePlan?.density?.count ?? 0;
           const after = candidate.measurePlacement?.(reviewBudget.count);
-          if (!after || count < reviewBudget.minimum || count > reviewBudget.count || !preservesPlacementSetting(discovery, candidate)) {
+          if (!after || count < reviewBudget.minimum || count > reviewBudget.count) {
             throw new Error('layout_candidate_changed_setting_or_count');
           }
-          if (!improvesOutdoorDraft(before, after)) {
+          const circulationChange = before.circulation && after.circulation
+            ? compareOutdoorDraftCirculation(before.circulation, after.circulation)
+            : before.circulation ? 'regressed' : 'retained';
+          const betterRoute = circulationChange === 'improved';
+          const correctedHeading = before.circulation?.spawnFacesAway === true
+            && (after.circulation?.entryHeading?.facingDot ?? 0) > 0.5;
+          if (!preservesPlacementSetting(discovery, candidate, betterRoute, correctedHeading)) throw new Error('layout_candidate_changed_setting');
+          if (circulationChange === 'regressed' || !improvesOutdoorDraft(before, after, betterRoute)) {
             recordGenerationTrace('placement.rejected', { before: report, reason: 'insufficient_spatial_improvement',
               candidateUnassignedFraction: after.unassignedFraction });
-            if (pass === 0 && (before.deficits.open > 0 || before.deficits.largestGap > 0)) {
+            if (pass === 0) {
               const newlyBlocked = before.blocked.reduce((n, b, i) => n + Number(after.blocked[i] > b), 0);
-              feedback = `Previous edits were discarded. They left ${(after.unassignedFraction * 100).toFixed(1)}% unassigned, largest square ${after.gaps[0]?.side ?? 0} m, ${after.stacked - before.stacked} additional overlap samples and ${newlyBlocked} newly blocked samples. Start from the supplied code.`;
+              feedback = `Previous edits were discarded. Circulation ${circulationChange}; sparse ground ${(after.sparseGroundFraction * 100).toFixed(1)}%, unassigned ${(after.unassignedFraction * 100).toFixed(1)}%, largest square ${after.gaps[0]?.side ?? 0} m, ${after.stacked - before.stacked} additional overlap samples, ${newlyBlocked} newly blocked samples. Start from the supplied code.`;
               continue;
             }
             break;
@@ -859,9 +883,11 @@ export async function generateMapCodeSuggestion(
           discovery = candidate;
           options.onProgress?.({ phase: 'replanning', label: `已调整摆放，地面大件 ${after.mix.large}、中件 ${after.mix.medium}、小件 ${after.mix.small}` });
           recordGenerationTrace('placement.accepted', { before: report, after: { sizes: after.mix, deficits: after.deficits,
-            coverage: after.coverage, openFraction: after.openFraction, unassignedFraction: after.unassignedFraction, gaps: after.gaps } });
+            coverage: after.coverage, openFraction: after.openFraction, unassignedFraction: after.unassignedFraction, gaps: after.gaps,
+            sparseGroundFraction: after.sparseGroundFraction, sparseAreas: after.sparseAreas, circulation: after.circulation } });
           before = after;
-          if (after.deficits.open === 0 && after.deficits.largestGap === 0) break;
+          if (!after.deficits.open && !after.deficits.largestGap && !after.deficits.sparseGround
+            && !(after.circulation && needsOutdoorCirculationReview(after.circulation))) break;
         } else {
           recordGenerationTrace('placement.retained', { before: report, reason: 'no_edits' });
           break;
@@ -873,8 +899,24 @@ export async function generateMapCodeSuggestion(
         break;
       }
     }
-    if (before && (before.deficits.open > 0 || before.deficits.largestGap > 0)) {
-      const message = `当前灰盒有 ${Math.round(before.unassignedFraction * 100)}% 可用地距物件超过 2 米，最大连续空方块边长约 ${(before.gaps[0]?.side ?? 0).toFixed(1)} 米。`;
+    const circulation = before?.circulation;
+    if (circulation && needsOutdoorCirculationReview(circulation)) {
+      const findings: string[] = [];
+      if (circulation.missingRoutePlan) findings.push('几个相距较远的目的地之间缺少规划路线');
+      else if (!circulation.spawnConnected) findings.push('出生点尚未接入路线');
+      if (circulation.spawnFacesAway) findings.push('出生视角背对进场路线');
+      if (circulation.unreachableCount) findings.push('沿规划路线仍难抵达' + circulation.unreachableDestinations.slice(0, 3).map(d => d.name).join('、'));
+      if (circulation.disconnectedRoutes.length) findings.push('有 ' + circulation.disconnectedRoutes.length + ' 条路线尚未贯通');
+      if (circulation.openingExcessMeters > 0) findings.push(circulation.firstDecision
+        ? '从出生点到第一个分岔或建筑入口约 ' + circulation.firstDecision.distanceMeters + ' 米'
+        : '进场路线较长，沿途缺少可抵达的入口或分岔');
+      const message = '动线复核发现' + findings.join('；') + '。';
+      discovery.suggestion.diagnostics = [...(discovery.suggestion.diagnostics ?? []),
+        { code: 'scene.circulation-incomplete', severity: 'warning', message, repaired: false }];
+      options.onProgress?.({ phase: 'replanning', label: message });
+    }
+    if (before && (before.deficits.open > 0 || before.deficits.largestGap > 0 || before.deficits.sparseGround > 0)) {
+      const message = `当前灰盒有 ${Math.round(before.unassignedFraction * 100)}% 可用地距物件超过 2 米，按物件占地估算约 ${Math.round(before.sparseGroundFraction * 100)}% 的可用地仍然稀疏。`;
       discovery.suggestion.diagnostics = [...(discovery.suggestion.diagnostics ?? []),
         { code: 'scene.unassigned-ground', severity: 'warning', message, repaired: false }];
       options.onProgress?.({ phase: 'replanning', label: message });
@@ -1372,6 +1414,7 @@ function executeMapCodePlanInternal(
 
   const placements: PlacementIntent[] = [];
   const sceneOperations: MapOperation[] = [];
+  const routeOperations = new Map<MapOperation, string>();
   const renderPromptSuggestions: string[] = [];
   const requirements = new Map<string, CodeAssetRequirement>();
   const unresolvedAssetIds = new Set<string>();
@@ -1465,18 +1508,18 @@ function executeMapCodePlanInternal(
     const points = codePointArray(input.points, 'invalid_map_code_route_points').slice(0, MAX_MAP_GUIDE_POINTS);
     if (points.length < 2) throw new Error('invalid_map_code_route_points');
     const width = clampFinite(input.width ?? 1.5, 0.2, Math.min(map.box.size[0], map.box.size[2]));
-    emitSceneOperation({
-      type: 'guide.upsert',
-      guide: {
-        id,
-        name: cleanText(input.name ?? id, 80),
-        points,
-        curve: input.curve === 'catmull-rom' ? 'catmull-rom' : 'polyline',
-        closed: input.closed === true && points.length >= 3,
-        width,
-        tags: normalizeAssetTags(['route', 'circulation', ...(input.tags ?? [])]) ?? ['route', 'circulation']
-      }
-    });
+    const guide: MapGuide = {
+      id,
+      name: cleanText(input.name ?? id, 80),
+      points,
+      curve: input.curve === 'catmull-rom' ? 'catmull-rom' : 'polyline',
+      closed: input.closed === true && points.length >= 3,
+      width,
+      tags: normalizeAssetTags(['route', 'circulation', ...(input.tags ?? [])]) ?? ['route', 'circulation']
+    };
+    const guideOperation: MapOperation = { type: 'guide.upsert', guide };
+    emitSceneOperation(guideOperation);
+    routeOperations.set(guideOperation, id);
     if (input.groupId && designSemantics.groups.some((group) => group.id === input.groupId)) {
       designSemantics = {
         ...designSemantics,
@@ -1494,17 +1537,20 @@ function executeMapCodePlanInternal(
       const surface = normalizeCodeTerrainSurface(input.surface ?? (
         material === 'default' ? 'paving' : terrainSurfaceForRecipe(material)
       )) ?? 'paving';
-      emitSceneOperation({
+      const surfaceOperation: MapOperation = {
         type: 'terrain.surface',
         ...normalizeCodeSurfaceParams({
           surface,
           material,
-          region: { kind: 'path', points, width },
+          // Terrain path regions keep up to 64 points, including the end of a closed or curved guide.
+          region: { kind: 'path', points: mapGuidePolyline(guide, 64), width },
           intensity: input.intensity ?? 1,
           zoneId: `code:route:${id}`,
           clearNatural: true
         }, `route:${id}`)
-      });
+      };
+      emitSceneOperation(surfaceOperation);
+      routeOperations.set(surfaceOperation, id);
     }
     return id;
   };
@@ -3870,7 +3916,10 @@ function executeMapCodePlanInternal(
       }
     }
     if (reviewGround && footprints.length >= 20 && footprints.length >= placed.length * 0.8) {
-      measurePlacement = referenceCount => measureOutdoorDraft(preview, footprints, referenceCount);
+      measurePlacement = referenceCount => {
+        const placement = measureOutdoorDraft(preview, footprints, referenceCount);
+        return placement && { ...placement, circulation: measureOutdoorDraftCirculation(preview, footprints) };
+      };
     }
     validated.codePlan.footprintMix = mix;
     validated.codePlan.density = {
@@ -3889,6 +3938,7 @@ function executeMapCodePlanInternal(
   validated.operations = boundedOperations;
   return {
     measurePlacement,
+    routeOperations,
     suggestion: unresolvedAssetIds.size === 0 ? validated : {
       ...validated,
       diagnostics: [...(validated.diagnostics ?? []), {
@@ -4219,6 +4269,47 @@ function compactRefineObjectContext(map: EditableMap, refinableIds: ReadonlySet<
     locked: object.locked,
     refinable: refinableIds.has(object.id)
   }));
+}
+
+function existingOutdoorLayoutContext(map: EditableMap, assets: readonly MapAsset[]): string {
+  if (map.sceneMode !== 'outdoor' || map.world || map.box.size[0] * map.box.size[2] < 400) return '';
+  const visible = map.objects.filter(object => object.visible && object.assetId && !object.foundation);
+  if (visible.length < 20) return '';
+  const byId = new Map([...assets, ...(map.assets ?? [])].map(asset => [asset.id, asset]));
+  const bounds = new Map<string, Aabb>();
+  const transforms = getObjectWorldTransforms(map);
+  const footprints: DraftFootprint[] = [];
+  for (const object of visible) {
+    if (object.parentId) continue;
+    const asset = byId.get(object.assetId!);
+    if (!asset) continue;
+    const world = transforms.get(object.id)!;
+    const [x, y, z] = world.position;
+    if (Math.abs(y - sampleTerrainHeight(map, x, z)) > map.playerHeight) continue;
+    const box = bounds.get(asset.id) ?? calculateModelVisualBounds(asset.modelJson);
+    bounds.set(asset.id, box);
+    footprints.push({ x, z, width: Math.abs(world.scale[0]) * (box.max[0] - box.min[0]),
+      depth: Math.abs(world.scale[2]) * (box.max[2] - box.min[2]), yaw: world.rotation[1],
+      name: object.name || asset.name, structure: object.locked });
+  }
+  if (footprints.length < 20 || footprints.length < visible.length * 0.8) return '';
+  const ground = measureOutdoorDraft(map, footprints, footprints.length);
+  if (!ground) return '';
+  const walk = measureOutdoorDraftCirculation(map, footprints);
+  const facts = {
+    usableAreaM2: ground.usableAreaM2, sparseGroundFraction: ground.sparseGroundFraction,
+    sparseAreas: ground.sparseAreas.slice(0, 3), gaps: ground.gaps.slice(0, 3), mix: ground.mix,
+    circulation: walk && {
+      routeCount: walk.routeCount, spawnConnected: walk.spawnConnected, missingRoutePlan: walk.missingRoutePlan,
+      entryHeading: walk.entryHeading, spawnFacesAway: walk.spawnFacesAway, firstDecision: walk.firstDecision,
+      openingExcessMeters: walk.openingExcessMeters, hasReturnLoop: walk.hasReturnLoop,
+      unreachableCount: walk.unreachableCount,
+      unreachable: walk.unreachableDestinations.slice(0, 4).map(d => ({ kind: d.kind, name: d.name.slice(0, 48), x: d.x, z: d.z })),
+      disconnectedRoutes: walk.disconnectedRoutes.slice(0, 4).map(id => id.slice(0, 80))
+    }
+  };
+  const compact = JSON.stringify(facts, (_, value) => typeof value === 'number' ? Math.round(value * 100) / 100 : value);
+  return `Measured existing outdoor layout (metres; approximate). Use only findings relevant to the requested edit. sparseAreas and gaps give square centres and side lengths on usable ground. Connect the arrival, meaningful choices and work entrances when improving circulation. Shape bare edges with activities and their supporting objects; preserve deliberate clearings, access and unrelated areas.\n${compact}`;
 }
 
 function mapRefineSpatialSummary(map: EditableMap) {
@@ -4586,7 +4677,7 @@ function applyLocalCodeRepair(code: string, response: string, allowUnchanged = f
   return next;
 }
 
-function preservesPlacementSetting(before: CodeExecutionResult, after: CodeExecutionResult): boolean {
+function preservesPlacementSetting(before: CodeExecutionResult, after: CodeExecutionResult, betterRoute: boolean, correctedHeading: boolean): boolean {
   const requirements = new Map(after.requirements.map(item => [item.key, item]));
   if (!before.requirements.every(item => {
     const next = requirements.get(item.key);
@@ -4599,16 +4690,31 @@ function preservesPlacementSetting(before: CodeExecutionResult, after: CodeExecu
       ? [[op.object.id, JSON.stringify([op.object.assetId, op.object.name, op.object.designGroupId, op.object.transform?.position])] as const] : []));
     const serialize = (value: unknown) => JSON.stringify(value, (_key, v) => typeof v === 'string' ? ids.get(v) ?? v : v);
     const foundations = new Map<string, number>();
-    for (const op of result.suggestion.operations) {
-      if (op.type !== 'object.add' || !op.object.foundation) continue;
-      const key = serialize(op);
-      foundations.set(key, (foundations.get(key) ?? 0) + 1);
-    }
-    return { environment: serialize(result.suggestion.operations.filter(op => op.type !== 'object.add')), foundations };
+    const routes = new Map<string, number>();
+    const environment = result.suggestion.operations.filter(op => {
+      if (op.type === 'object.add') {
+        if (op.object.foundation) {
+          const key = serialize(op);
+          foundations.set(key, (foundations.get(key) ?? 0) + 1);
+        }
+        return false;
+      }
+      // Only api.route's own guide and paint can change shape after a verified connectivity gain.
+      const id = betterRoute && result.routeOperations?.get(op);
+      if (id && (op.type === 'guide.upsert' || op.type === 'terrain.surface')) {
+        const key = op.type === 'guide.upsert' ? serialize([id, op.type, op.guide.name, op.guide.tags])
+          : serialize([id, op.type, op.surface, op.material, op.intensity]);
+        routes.set(key, (routes.get(key) ?? 0) + 1);
+        return false;
+      }
+      return true;
+    }).map(op => op.type === 'reference.set' && correctedHeading ? { ...op, yaw: undefined } : op);
+    return { environment: serialize(environment), foundations, routes };
   };
   const previous = setting(before), revised = setting(after);
   return previous.environment === revised.environment
     && [...previous.foundations].every(([key, count]) => (revised.foundations.get(key) ?? 0) >= count)
+    && [...previous.routes].every(([key, count]) => (revised.routes.get(key) ?? 0) >= count)
     && !after.issues.some(issue => !issue.repaired && !before.issues.some(previous => previous.key === issue.key && !previous.repaired))
     && !after.suggestion.diagnostics?.some(issue => !issue.repaired && issue.severity === 'error'
       && !before.suggestion.diagnostics?.some(previous => previous.code === issue.code && !previous.repaired));

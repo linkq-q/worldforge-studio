@@ -5,6 +5,9 @@ import { terrainSlopeDegrees } from '../shared/mapTerrainAnalysis';
 import { waterBoundaryPoints } from '../shared/mapWater';
 import type { VisualZoneRegion } from '../shared/visualDirection';
 
+const UNASSIGNED_ALLOWANCE = 0.15;
+const SPARSE_GROUND_ALLOWANCE = 0.26;
+
 export interface DraftFootprint {
   x: number;
   z: number;
@@ -21,7 +24,7 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
   const step = Math.max(0.5, width / 128, depth / 128);
   const cols = Math.ceil(width / step), rows = Math.ceil(depth / step);
   const cells = rows * cols;
-  const occupied = new Uint32Array(cells), nearModel = new Uint8Array(cells);
+  const occupied = new Uint32Array(cells), nearModel = new Uint8Array(cells), nearFootprint = new Uint8Array(cells);
   const mediumReach = new Uint8Array(cells), corridor = new Uint8Array(cells);
   const anchors: DraftFootprint[] = [];
   const familyArea = new Map<string, number>();
@@ -29,7 +32,7 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
   let outside = 0;
   // Oversized or extremely dense scenes keep their original preview.
   let remainingSamples = 3_000_000;
-  function sampleRect(x: number, z: number, w: number, d: number, yaw: number, visit: (index: number) => void, margin = 0) {
+  function sampleRect(x: number, z: number, w: number, d: number, yaw: number, visit: (index: number, distanceSquared: number) => void, margin = 0) {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const rx = (w * Math.abs(c) + d * Math.abs(s)) / 2 + margin;
     const rz = (w * Math.abs(s) + d * Math.abs(c)) / 2 + margin;
@@ -44,7 +47,8 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
         const dx = (ix + 0.5) * step - width / 2 - x, dz = (iz + 0.5) * step - depth / 2 - z;
         const edgeX = Math.max(0, Math.abs(c * dx - s * dz) - w / 2);
         const edgeZ = Math.max(0, Math.abs(s * dx + c * dz) - d / 2);
-        if (edgeX * edgeX + edgeZ * edgeZ <= margin * margin) visit(iz * cols + ix);
+        const distanceSquared = edgeX * edgeX + edgeZ * edgeZ;
+        if (distanceSquared <= margin * margin) visit(iz * cols + ix, distanceSquared);
       }
     }
     return Math.abs(x) + rx > width / 2 + 0.01 || Math.abs(z) + rz > depth / 2 + 0.01;
@@ -56,7 +60,11 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
     mix[tier]++;
     familyArea.set(model.name, Math.max(area, familyArea.get(model.name) ?? 0));
     if (sampleRect(x, z, w, d, yaw, i => { occupied[i]++; })) outside++;
-    sampleRect(x, z, w, d, yaw, i => { nearModel[i] = 1; }, 2);
+    // Small props should not claim the same two-metre band as a building or a tree.
+    sampleRect(x, z, w, d, yaw, (i, distanceSquared) => {
+      nearModel[i] = 1;
+      if (distanceSquared <= area / 4) nearFootprint[i] = 1;
+    }, 2);
     if (tier === 'medium') sampleRect(x, z, w, d, yaw, i => { mediumReach[i] = 1; }, 3);
     if (tier === 'large' && model.structure) {
       anchors.push(model);
@@ -91,16 +99,19 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
     else reserves.push({ kind: 'polygon', points: waterBoundaryPoints(water) });
   }
   if (cells * reserves.reduce((sum, r) => sum + (r.kind === 'circle' ? 1 : r.points.length), 0) > remainingSamples) return;
-  const blocked = new Uint8Array(cells), gapsMask = new Uint8Array(cells);
-  let covered = 0, empty = 0, stacked = 0, usable = 0, unassigned = 0;
+  const blocked = new Uint8Array(cells), gapsMask = new Uint8Array(cells), usableMask = new Uint8Array(cells);
+  const sparseMask = new Uint8Array(cells);
+  let covered = 0, empty = 0, stacked = 0, usable = 0, unassigned = 0, sparse = 0;
   for (let i = 0; i < cells; i++) {
     const x = (i % cols + 0.5) * step - width / 2, z = (Math.floor(i / cols) + 0.5) * step - depth / 2;
     const reserved = corridor[i] || reserves.some(region => regionContains(region, x, z))
       || (oceanLevel !== -Infinity && sampleTerrainHeight(map, x, z) <= oceanLevel + 0.02)
       || terrainSlopeDegrees(map, x, z) > 25;
     if (!reserved) {
+      usableMask[i] = 1;
       usable++;
       if (!nearModel[i]) { gapsMask[i] = 1; unassigned++; }
+      if (!nearFootprint[i]) { sparseMask[i] = 1; sparse++; }
     }
     if (occupied[i]) covered++;
     if (!nearModel[i]) empty++;
@@ -116,16 +127,20 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
   }
   const gaps = largestEmptySquares(gapsMask, cols, rows, step, width, depth);
   const unassignedFraction = usable ? unassigned / usable : 0;
+  const sparseGroundFraction = usable ? sparse / usable : 0;
+  const sparseAreas = largestEmptySquares(sparseMask, cols, rows, step, width, depth);
   const deficits = {
     large: Math.max(0, Math.floor(width * depth * 5 / 3600) - mix.large),
     medium: Math.max(0, Math.ceil(referenceCount / 5) - mix.medium),
     small: Number(!mix.small),
     isolated: isolated.length,
-    open: Math.max(0, unassignedFraction - 0.15),
-    largestGap: Math.max(0, (gaps[0]?.side ?? 0) - 5)
+    open: Math.max(0, unassignedFraction - UNASSIGNED_ALLOWANCE),
+    largestGap: Math.max(0, (gaps[0]?.side ?? 0) - 5),
+    sparseGround: Math.max(0, sparseGroundFraction - SPARSE_GROUND_ALLOWANCE)
   };
   return { mix, deficits, coverage: covered / cells, openFraction: empty / cells, outside, stacked, blocked,
-    unassignedFraction, gaps, familyArea, isolatedAnchors: isolated.slice(0, 8) };
+    unassignedFraction, gaps, usableAreaM2: usable * step * step, sparseGroundFraction, sparseAreas,
+    familyArea, isolatedAnchors: isolated.slice(0, 8), usableMask, nearModel, nearFootprint };
 }
 
 /** Find a few disjoint empty squares. Each DP entry is the largest square ending at that cell. */
@@ -150,18 +165,43 @@ function largestEmptySquares(mask: Uint8Array, cols: number, rows: number, step:
 
 export type OutdoorDraftMeasurement = NonNullable<ReturnType<typeof measureOutdoorDraft>>;
 
-export function improvesOutdoorDraft(before: OutdoorDraftMeasurement, after: OutdoorDraftMeasurement): boolean {
-  // A different size mix alone cannot compensate for a still-empty yard or field edge.
-  if (before.deficits.open - after.deficits.open + 1e-9 < Math.min(0.04, before.deficits.open * 0.5)) return false;
-  if (!before.deficits.open && before.deficits.largestGap > 0 && after.deficits.largestGap >= before.deficits.largestGap) return false;
+export function improvesOutdoorDraft(before: OutdoorDraftMeasurement, after: OutdoorDraftMeasurement, routeImproved = false): boolean {
   if (after.outside > before.outside || after.stacked > before.stacked
     || after.blocked.some((blocked, i) => blocked > before.blocked[i])
-    || after.coverage < Math.min(0.30, before.coverage)) return false;
+    || (!routeImproved && after.coverage < Math.min(0.30, before.coverage))
+    || before.usableAreaM2 - after.usableAreaM2 > Math.max(4, before.usableAreaM2 * 0.08)) return false;
   for (const [family, area] of before.familyArea) {
     const revisedArea = after.familyArea.get(family);
     if (revisedArea === undefined || revisedArea > area * 1.5) return false;
   }
+  const deficits = { ...after.deficits };
+  if (before.usableMask.some((usable, i) => usable !== after.usableMask[i])) {
+    // Widening a road removes ground from the denominator. Require actual object
+    // coverage on the previous usable ground before attributing a gain to placement.
+    let usable = 0, empty = 0, sparse = 0;
+    for (let i = 0; i < before.usableMask.length; i++) {
+      if (!before.usableMask[i]) continue;
+      usable++;
+      if (!after.nearModel[i]) empty++;
+      if (!after.nearFootprint[i]) sparse++;
+    }
+    if (usable) {
+      deficits.open = Math.max(deficits.open, empty / usable - UNASSIGNED_ALLOWANCE);
+      deficits.sparseGround = Math.max(deficits.sparseGround, sparse / usable - SPARSE_GROUND_ALLOWANCE);
+    }
+    if (!routeImproved && !before.nearModel.some((covered, i) => covered !== after.nearModel[i])
+      && !before.nearFootprint.some((covered, i) => covered !== after.nearFootprint[i])) return false;
+  }
   const keys = Object.keys(before.deficits) as (keyof typeof before.deficits)[];
-  return keys.every(key => after.deficits[key] <= before.deficits[key])
-    && keys.some(key => after.deficits[key] < before.deficits[key]);
+  if (routeImproved) {
+    if (after.coverage + 0.005 < before.coverage || after.openFraction > before.openFraction + 0.005) return false;
+    return keys.every(key => {
+      const tolerance = key === 'largestGap' ? 0.5 : key === 'open' || key === 'sparseGround' ? 0.005 : 0;
+      return deficits[key] <= before.deficits[key] + tolerance;
+    });
+  }
+  if (before.deficits.open - deficits.open + 1e-9 < Math.min(0.04, before.deficits.open * 0.5)
+    || before.deficits.sparseGround - deficits.sparseGround + 1e-9 < Math.min(0.02, before.deficits.sparseGround * 0.35)) return false;
+  if (!before.deficits.open && before.deficits.largestGap > 0 && deficits.largestGap >= before.deficits.largestGap) return false;
+  return keys.every(key => deficits[key] <= before.deficits[key]) && keys.some(key => deficits[key] < before.deficits[key]);
 }

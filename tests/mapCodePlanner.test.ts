@@ -9,6 +9,7 @@ import {
 } from '../src/server/mapCodePlanner';
 import { applyMapOperations, type CodePlanAssetReadyPayload, type CodePlanPreviewPayload } from '../src/shared/mapOperations';
 import { isPointInsideWaterBody } from '../src/shared/mapWater';
+import { mapGuidePolyline } from '../src/shared/mapGuide';
 import {
   MAX_MAP_CODE_LENGTH,
   MAX_MAP_CODE_SCENE_OPERATIONS,
@@ -17,6 +18,44 @@ import {
 } from '../src/shared/mapLimits';
 
 describe('map code planner', () => {
+  it('can join a disconnected destination in the normal graybox review while retaining the map settings', async () => {
+    const map = createEmptyMap('码头', 'disconnected-workshop', [30, 12, 30]);
+    const code = `function plan(api) {
+      api.spawn([-10,-13],0);
+      api.route({id:'entry',points:[[-10,-12],[-10,12]],width:1.4});
+      api.route({id:'shop-approach',points:[[-5,8],[6,8],[6,6]],width:1.4});
+      const shed=api.requireAsset({key:'shed',name:'修理棚',role:'structure',dimensions:[6,3,6],prompt:'repair shed'});
+      const crate=api.requireAsset({key:'crate',name:'工具箱',role:'environment',dimensions:[1,1,1],prompt:'tool crate'});
+      api.place({assetId:api.asset(shed),position:[6,2]});
+      for(let i=0;i<45;i++) api.place({assetId:api.asset(crate),position:[-4+i%9*1.8,-12+Math.floor(i/9)*1.5]});
+    }`;
+    const old = '[[-5,8],[6,8],[6,6]]';
+    const connect = { old, new: '[[-10,8],[-5,8],[6,8],[6,6]]' };
+    async function review(edits: {old: string; new: string}[]) {
+      const messages: string[] = [];
+      const result = await generateMapCodeSuggestion('有码头修理棚和工具堆场，玩家从入口走到棚门', map, [], {
+        scope: 'scene', promptMode: 'main', objectsPer100m2: 5, discoveryOnly: true,
+        fetchImpl: async (_url, init) => {
+          messages.push(JSON.parse(String(init?.body)).messages.at(-1).content);
+          return new Response(JSON.stringify({ ok: true, content: messages.length === 1
+            ? code : JSON.stringify({ edits: messages.length === 2 ? edits : [] }) }));
+        }
+      });
+      return { result, messages };
+    }
+    const {result, messages} = await review([connect]);
+    expect(messages[1]).toContain('shop-approach');
+    expect(result.codePlan?.code).toBe(code.replace(old, connect.new));
+    expect((await review([])).result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'scene.circulation-incomplete', repaired: false
+    }));
+    const entry = 'api.spawn([-10,-13],0)';
+    const faceInward = { old: entry, new: 'api.spawn([-10,-13],180)' };
+    expect((await review([faceInward])).result.codePlan?.code).toBe(code.replace(entry, faceInward.new));
+    // Keep the start position even when the new path reaches more destinations.
+    expect((await review([connect, {old: entry, new: 'api.spawn([0,8],180)'}])).result.codePlan?.code).toBe(code);
+  });
+
   it('rebalances a count-complete outdoor work yard before approval, retaining only a usable layout', async () => {
     const map = createEmptyMap('船坞', 'work-yard', [30, 12, 30]);
     const code = `function plan(api) {
@@ -2920,17 +2959,20 @@ describe('map code planner', () => {
     expect(suggestion.codePlan?.functions).toEqual(expect.arrayContaining(['design', 'place', 'sceneIntent']));
   });
 
-  it('compiles circulation into both an editable guide and real paving', () => {
+  it('paves the full curved route including its return to the start', () => {
     const map = createEmptyMap();
     const suggestion = executeMapCodePlan(`function plan(api) {
-      api.route({id:'garden-walk',name:'园路',points:[[-10,-8],[-4,0],[4,3],[10,8]],curve:'catmull-rom',width:2,surface:'paving'});
+      api.route({id:'garden-walk',name:'园路',points:[[-10,-8],[-4,0],[4,3],[10,8]],curve:'catmull-rom',closed:true,width:2,surface:'paving'});
     }`, map);
     const applied = applyMapOperations(map, suggestion.operations);
 
     expect(applied.guides).toEqual([expect.objectContaining({ id: 'garden-walk', curve: 'catmull-rom', width: 2 })]);
-    expect(suggestion.operations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'terrain.surface', surface: 'paving' })
-    ]));
+    const paving = suggestion.operations.find(op => op.type === 'terrain.surface');
+    expect(paving?.region.kind).toBe('path');
+    if (paving?.region.kind !== 'path') throw new Error('Missing garden path');
+    expect(paving.region.points).toEqual(mapGuidePolyline(applied.guides[0], 64));
+    expect(paving.region.points.length).toBeGreaterThan(applied.guides[0].points.length);
+    expect(paving.region.points.at(-1)).toEqual(paving.region.points[0]);
     expect(suggestion.codePlan?.functions).toContain('route');
   });
 
