@@ -44,6 +44,8 @@ export function updateAgentProgress(list: AgentProgressEvent[], event: AgentProg
 export function humanizeAgentError(error: unknown): string {
   if (error instanceof Error && error.name === 'AbortError') return '【用户取消】本次规划已中断，没有内容应用到地图。';
   const message = error instanceof Error ? error.message : String(error || 'unknown_error');
+  const gatewayStatus = /^chat_http_(502|503|504)$/.exec(message);
+  if (gatewayStatus) return `【模型网关暂不可用】上游模型服务返回 HTTP ${gatewayStatus[1]}。地图已保留，可稍后用同一描述重试。`;
   if (mapCodeReplayToken(message)) {
     return '【场景布局重放超时】3D 资产已经生成并保存，但最终布局尚未应用。可直接点击“重新重放布局”，不会再次生成资产。';
   }

@@ -402,6 +402,16 @@ describe('model API adapter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
+  it('reports a plain-text gateway failure with its HTTP status on the primary planning endpoint', async () => {
+    const fetchImpl = vi.fn(async () => new Response('Bad Gateway', {status: 502}));
+    const onProgress = vi.fn();
+    await expect(llmChat([{role: 'user', content: 'plan a farm'}], {
+      fetchImpl, onProgress, maxAttempts: 1, reasoningLogPath: false
+    })).rejects.toThrow('chat_http_502');
+    expect(fetchImpl).toHaveBeenCalledWith('https://voxelstudio.site/api/chat', expect.anything());
+    expect(onProgress).not.toHaveBeenCalledWith(expect.objectContaining({detail: '本次使用兼容 JSON 响应'}));
+  });
+
   it('can disable transport retries for a paid single-call workflow', async () => {
     const fetchImpl = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
 

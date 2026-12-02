@@ -21,7 +21,7 @@ export const DEFAULT_INPUT: InputState = {
   pitch: 0
 };
 
-export const MODEL_API_BASE = 'https://voxel-studio-backend.zeabur.app';
+export const MODEL_API_BASE = 'https://voxelstudio.site';
 export const MODEL_PROVIDERS = ['fireworks', 'glm', 'gpt', 'deepseek'] as const;
 export type ModelProvider = typeof MODEL_PROVIDERS[number];
 export const CHAT_PROVIDER_OPTIONS = [

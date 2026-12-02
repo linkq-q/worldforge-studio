@@ -337,11 +337,12 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
       response = await fetcher(url, init);
       const streaming = String(response.headers.get('content-type')).includes('text/event-stream');
       trace('chat.headers', { attempt, status: response.status, contentType: response.headers.get('content-type'), elapsedMs: Date.now() - attemptStartedAt });
-      options.onProgress?.({
+      if (response.ok) options.onProgress?.({
         phase: 'consulting',
         label: streaming ? '上游模型流已连接' : '上游未返回流式日志',
         detail: streaming ? '等待推理摘要' : '本次使用兼容 JSON 响应'
       });
+      else options.onProgress?.({ phase: 'consulting', label: `模型服务返回 HTTP ${response.status}` });
       data = await readChatApiResponse(response, options.onProgress, (type, value) => trace(`chat.${type}`, { attempt, value }));
       trace('chat.response', { attempt, status: response.status, elapsedMs: Date.now() - attemptStartedAt, response: data });
       if (reasoningLogPath) {
@@ -408,7 +409,13 @@ async function readChatApiResponse(
   if (!String(response.headers.get('content-type')).includes('text/event-stream')) {
     const raw = await response.text();
     observe?.('raw-json', { raw });
-    const data = JSON.parse(raw) as ChatApiResponse;
+    let data: ChatApiResponse;
+    try {
+      data = JSON.parse(raw) as ChatApiResponse;
+    } catch (error) {
+      if (!response.ok) return { ok: false, error: `chat_http_${response.status}` };
+      throw error;
+    }
     const reasoning = data.reasoning?.trim();
     if (reasoning) onProgress?.({
       phase: 'consulting',

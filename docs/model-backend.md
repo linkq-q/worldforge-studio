@@ -17,7 +17,7 @@
 
 ---
 1. 快速开始
-const API = 'https://voxel-studio-backend.zeabur.app';
+const API = 'https://voxelstudio.site';
 
 // 生成一个模型
 const resp = await fetch(`${API}/api/generate/model`, {
@@ -767,7 +767,7 @@ POST /api/chat
 最小化的前端应用
 import * as THREE from 'three';
 
-const API = 'https://voxel-studio-backend.zeabur.app';
+const API = 'https://voxelstudio.site';
 
 // 1. 加载 runtime（THREE 注入）
 const mod = await import(`${API}/api/templates/module.js`);
