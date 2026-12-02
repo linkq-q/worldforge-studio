@@ -1,3 +1,4 @@
+import { MAP_AI_MAX_NEW_ASSETS } from '../shared/mapPlanning';
 import { readdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -37,7 +38,7 @@ export function validateExperimentConfig(value: ExperimentConfig): ExperimentCon
     || !Array.isArray(value.size) || value.size.length !== 3 || value.size.some(size => !Number.isFinite(size) || size < 3 || size > 512)
     || !['outdoor', 'indoor'].includes(value.sceneMode)
     || !MODEL_GENERATION_MODES.some(mode => mode.key === value.assetGenerationMode)
-    || !integer(value.minNewAssets, 0, 64) || !integer(value.maxNewAssets, value.minNewAssets, 64)
+    || !integer(value.minNewAssets, 0, MAP_AI_MAX_NEW_ASSETS) || !integer(value.maxNewAssets, value.minNewAssets, MAP_AI_MAX_NEW_ASSETS)
     || normalizeMapCodePromptMode(value.promptMode) !== value.promptMode
     || !['first-pass', 'repair'].includes(value.revisionMode)
     || !['diagnose', 'repair'].includes(value.spatialPolicy)) throw new Error('invalid_experiment_config');
