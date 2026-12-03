@@ -105,6 +105,8 @@ import { runAssetGenerationPool, type AssetTaskReporter } from './assetGeneratio
 import type { AssetGenerationRequest } from './mapAi';
 import { validateMapSuggestion } from './mapSuggestionValidation';
 import { llmChat } from './modelApi';
+import { CLUSTER_API_PROMPT, solveCluster, type ClusterInput } from './mapCluster';
+import { formatManduckGameplay, measureManduckGameplay } from '../shared/manduckGameplay';
 import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
 import { measureOutdoorDraft, improvesOutdoorDraft, type DraftFootprint, type OutdoorDraftMeasurement } from './outdoorDraftPlacement';
@@ -142,7 +144,7 @@ const MINIMAL_MAP_CODE_API_KEYS = [
 const MAIN_MAP_CODE_API_KEYS = [
   'seed', 'bounds', 'terrain', 'modifyTerrain', 'sculptTerrain', 'rampTerrain',
   'surface', 'water', 'route', 'grass', 'environmentSample', 'sampleProbabilityField',
-  'requireAsset', 'asset', 'place', 'foundation', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
+  'requireAsset', 'asset', 'place', 'cluster', 'foundation', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
 ] as const;
 const URBAN_LAYOUT_CONTRACT = `Urban morphology: api.urbanLayout({id?,pattern:'grid'|'radial'|'branching'|'organic',center?:[x,z],size?:[width,depth],rotation?:degrees,region?:[[x,z],...],blockSize?:number|[width,depth],roadWidth?,arterialWidth?,irregularity?:0..1,parcelWidth?,parcelDepth?,setback?,rings?,spokes?,seed?}) returns geometry only: roads {id,points,width,kind,closed}, blocks {id,points,center}, parcels {id,blockId,roadId,center,width,depth,rotationY,front,points}. region is convex; compose connected districts for concave sites. Use api.seed plus district offsets, never a constant seed. No terrain, roads or buildings are emitted automatically.
 For settlements, city ruins or network-and-cell analogies, plan streets/blocks/parcels before landmarks. Briefly comment era/state, morphology, boundary and frontage. A city name asks for urban fabric. Choose grid for planned alignment, radial for hubs, branching for subdivision, organic for inherited irregular fabric and three-way junctions. Include organic/branching fabric unless a uniform planned grid was requested; modern architecture alone does not imply grids. Follow river bends and develop both banks. A circuit maps traces to roads, components to parcels. Bounded custom code can express other topology.
@@ -190,6 +192,8 @@ type CodeAssetRole = 'structure' | 'environment' | 'functional' | 'decor';
 type CodeSceneIntent = 'natural' | 'authored';
 
 export interface MapCodePlannerOptions extends MapRefineScope {
+  gameplayProfile?: 'manduck' | 'generic';
+  levelDesign?: string;
   apiBase?: string;
   provider?: ChatProvider;
   fetchImpl?: typeof fetch;
@@ -591,6 +595,7 @@ interface CodeAssetRequirementInput {
 }
 
 interface CodeExecutionOptions {
+  levelDesign?: string;
   objectsPer100m2?: number;
   /** Standalone historical scripts only; newly generated code never enables this. */
   legacyApis?: boolean;
@@ -629,6 +634,7 @@ interface CodeExecutionIssue {
 }
 
 interface MapCodeReplayContext {
+  levelDesign?: string;
   objectsPer100m2?: number;
   legacyApis?: boolean;
   refineScope?: MapRefineScope;
@@ -713,7 +719,36 @@ export async function generateMapCodeSuggestion(
   const requestMode = options.mode ?? 'generate';
   const density = requestMode === 'generate' && map.sceneMode === 'outdoor' && options.scope === 'scene'
     ? options.objectsPer100m2 : undefined;
-  options = { ...options, objectsPer100m2: density };
+  const manduck = options.gameplayProfile === 'manduck' && requestMode === 'generate'
+    && options.scope === 'scene' && options.promptMode === 'main' && options.revisionMode !== 'first-pass'
+    && !options.systemPromptOverride && !options.legacyApis && !map.world && map.sceneMode !== 'mixed';
+  const assetRange = normalizeMapAiNewAssetRange(options.minNewAssets, options.maxNewAssets);
+  let levelDesign: string | undefined;
+  if (manduck && options.approvedCode) {
+    levelDesign = options.levelDesign?.trim().slice(0, 2000);
+  } else if (manduck) {
+    options.onProgress?.({ phase: 'planning', label: '正在策划伪装物组、追逐路线和场景主次' });
+    const size = map.room?.size && map.sceneMode === 'indoor' ? map.room.size : map.box.size;
+    const design = await llmChat([
+      { role: 'system', content: [
+        '你是曼德鸭躲猫猫游戏关卡策划。只写一个可执行的空间设计方案，中文纯文本，约 350 字，不输出代码或备选方案。',
+        '围绕用户主题组织视觉地标、活动区及邻接关系。按给定尺度和预算分配锚点、中件与重复小件，说明哪些组团适合围合或围绕中心布置。',
+        '同时设计伪装和追逃。标明有使用理由的同类物件组、能阻断眼高视线的实体、出生朝向和第一次选择、可绕回的近路与故意暴露的空地。说明玩家从哪绕到哪。避免仅用十字路和均分地块。',
+        map.sceneMode === 'indoor' ? '固定单房间内按家具、门口、桌面和过道安排，保持入口畅通。' : '让建筑正背面、地形与路口形成可读的路径，保留工作区和必要通行空间。'
+      ].join('\n') },
+      { role: 'user', content: JSON.stringify({
+        theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
+        mode: map.sceneMode, width: size[0], height: size[1], depth: size[2], seed: map.seed,
+        newAssetRange: assetRange, reuse: !!options.reuseExistingAssets,
+        minimumInstances: density === undefined ? undefined : draftDensityMinimum(map.box.size, density)
+      }) }
+    ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.45,
+      maxTokens: 1000, maxAttempts: 1, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
+      signal: options.signal, onProgress: options.onProgress });
+    levelDesign = design.trim().slice(0, 2000);
+    if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
+  }
+  options = { ...options, objectsPer100m2: density, levelDesign };
   const refineScope: MapRefineScope | undefined = requestMode === 'refine'
     ? { targetVisualZoneId: options.targetVisualZoneId, targetRegionId: options.targetRegionId } : undefined;
   const scopePrompt = refineScope ? describeMapRefineScope(map, refineScope) : '';
@@ -725,7 +760,6 @@ export async function generateMapCodeSuggestion(
         ? 'AI 正在编排完整室内布局'
         : options.scope === 'scene' ? 'AI 正在编写完整场景 Code' : 'AI 正在编写程序化环境规划代码'
   });
-  const assetRange = normalizeMapAiNewAssetRange(options.minNewAssets, options.maxNewAssets);
   const maxNewAssets = assetRange.max;
   const reusableIds = options.reusableAssetIds ? new Set(options.reusableAssetIds) : null;
   const reusableAssets = requestMode === 'refine'
@@ -747,7 +781,7 @@ export async function generateMapCodeSuggestion(
     prompt,
     options.refinableObjectIds,
     options.promptMode
-  ) + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
+  ) + (manduck ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
 Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.` : '');
   const focalPreference = options.focusPrompt?.trim().slice(0, 300);
   const userPromptMaxChars = clampInteger(
@@ -757,6 +791,7 @@ Outdoors, paint broad ground with api.surface before narrower paths with api.rou
   );
   const userPrompt = [
     prompt.trim().slice(0, userPromptMaxChars),
+    levelDesign ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
     density === undefined ? '' : [
       `Place at least ${draftDensityMinimum(map.box.size, density)} individually editable, visible model instances over this ${map.box.size[0]} x ${map.box.size[2]} metre map (${density} per 100 square metres on average). Grass layers, surfaces, roads, foundations and empty markers do not count.`,
       'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
@@ -843,6 +878,7 @@ Outdoors, paint broad ground with api.surface before narrower paths with api.rou
         circulation: circulation && { ...circulation, destinations: undefined,
           unreachableDestinations: circulation.unreachableDestinations.slice(0, 12),
           disconnectedRoutes: circulation.disconnectedRoutes.slice(0, 12) },
+        gameplay: discovery.suggestion.codePlan?.gameplayReview,
         isolatedAnchors: before.isolatedAnchors };
       try {
         const reply = await llmChat([
@@ -1039,6 +1075,7 @@ Outdoors, paint broad ground with api.surface before narrower paths with api.rou
   });
   const failedTasks = tasks.filter((_task, index) => generatedResults[index] === null);
   const replayContext: Omit<MapCodeReplayContext, 'expiresAt'> = {
+    levelDesign,
     objectsPer100m2: density,
     mapId: map.id,
     mapVersion: map.version,
@@ -1134,6 +1171,7 @@ async function adaptMapCodeToGeneratedAssets(
     }), true);
     if (candidateCode === code) return { code, discovery };
     const candidateDiscovery = runMapCodePlan(candidateCode, map, assets, {
+      levelDesign: options.levelDesign,
       objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
       mode: 'discovery',
@@ -1167,6 +1205,7 @@ async function adaptMapCodeToGeneratedAssets(
       )].join(',')}`);
     }
     const candidateFinal = runMapCodePlan(candidateCode, map, assets, {
+      levelDesign: options.levelDesign,
       objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
       mode: 'final',
@@ -1278,6 +1317,7 @@ function executeFinalMapCodeReplay(
   executionTimeoutMs: number
 ): MapAiSuggestion {
   return runMapCodePlan(context.code, context.planningMap, context.assets, {
+    levelDesign: context.levelDesign,
     objectsPer100m2: context.objectsPer100m2,
     refineScope: context.refineScope,
     mode: 'final',
@@ -2904,6 +2944,14 @@ function executeMapCodePlanInternal(
       record('place');
       return emitPlacement(input);
     },
+    cluster(input: ClusterInput): string[] {
+      record('cluster');
+      const layout = solveCluster(input, currentEnvironmentMap(), spatialAabbs(), pointSegmentDistance2);
+      return layout.map(({ x, z, rotationY }, i) => {
+        const { name, assetId, dimensions } = input.items[i];
+        return emitPlacement({ name, assetId, dimensions, position: [x, z], rotationY, groupId: input.groupId });
+      });
+    },
     foundation(input: FoundationInput): string {
       record('foundation');
       if (!input || typeof input !== 'object') throw new Error('invalid_map_code_foundation');
@@ -3887,6 +3935,21 @@ function executeMapCodePlanInternal(
         repair: repairSpatialIssues
       }) : undefined;
   const validated = validation?.suggestion ?? candidate;
+  if (options.levelDesign && validated.codePlan) {
+    validated.codePlan.levelDesign = options.levelDesign;
+    const dimensions = new Map<string, Point3>();
+    if (mode === 'discovery') {
+      for (const req of requirements.values()) {
+        if (!req.dimensions) continue;
+        for (let i = 0; i < req.variants; i++) dimensions.set(codeAssetPlaceholder(req.key, i), req.dimensions);
+      }
+    }
+    const gameplay = measureManduckGameplay(validation?.previewMap ?? planningMap, dimensions, fitToDimensionsObjectIds);
+    if (gameplay) {
+      validated.codePlan.gameplayReview = formatManduckGameplay(gameplay);
+      recordGenerationTrace('map.gameplay-review', { mode, gameplay });
+    }
+  }
   let measurePlacement: CodeExecutionResult['measurePlacement'];
   if (options.objectsPer100m2 !== undefined && validated.codePlan) {
     const preview = validation?.previewMap ?? planningMap;
@@ -4811,6 +4874,7 @@ function runFirstPassMapCodeDiscovery(
 ): { code: string; discovery: CodeExecutionResult; repairAttempts: number } {
   try {
     const discovery = runMapCodePlan(code, map, assets, {
+      levelDesign: options.levelDesign,
       objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
       mode: 'discovery',
@@ -4858,6 +4922,7 @@ async function discoverMapCodeWithRepairs(
   while (true) {
     try {
       const discovery = runMapCodePlan(code, map, assets, {
+        levelDesign: options.levelDesign,
         objectsPer100m2: options.objectsPer100m2,
         refineScope: options.mode === 'refine' ? options : undefined,
         mode: 'discovery',

@@ -755,6 +755,8 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
       objectsPer100m2?: number;
       approvedCompositionPlan?: SceneCompositionPlan;
       approvedCode?: string;
+      gameplayProfile?: 'manduck' | 'generic';
+      levelDesign?: string;
       sceneAgent?: boolean;
       focusPrompt?: string;
       paletteId?: string;
@@ -863,6 +865,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
             maxNewAssets: body.maxNewAssets,
             focusPrompt: body.focusPrompt,
             codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
+            gameplayProfile: body.gameplayProfile,
             objectsPer100m2: body.objectsPer100m2,
             codeRevisionMode: body.codeRevisionMode === 'first-pass' ? 'first-pass' : 'repair',
             codeSpatialPolicy: body.codeSpatialPolicy === 'repair' ? 'repair' : 'diagnose',
@@ -914,6 +917,8 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
           baseTerrainOnly: parts[4] === 'refine' && body.baseTerrainOnly === true,
           approvedCompositionPlan: body.approvedCompositionPlan,
           approvedCode: body.approvedCode,
+          gameplayProfile: body.gameplayProfile,
+          levelDesign: typeof body.levelDesign === 'string' ? body.levelDesign : undefined,
           sceneAgent: body.sceneAgent === true,
           focusPrompt: body.focusPrompt,
           codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),

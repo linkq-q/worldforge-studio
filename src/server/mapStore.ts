@@ -1251,6 +1251,8 @@ function normalizeMapAiTransactionMetadata(value: unknown): MapAiTransactionMeta
     } } : {}),
     ...(code && codePlan ? { codePlan: {
       code,
+      ...(codePlan.levelDesign ? { levelDesign: cleanText(codePlan.levelDesign, 2000) } : {}),
+      ...(codePlan.gameplayReview ? { gameplayReview: cleanText(codePlan.gameplayReview, 600) } : {}),
       placementCount: boundedInteger(codePlan.placementCount, 0, MAX_MAP_CODE_PLACEMENTS),
       functions: Array.isArray(codePlan.functions)
         ? codePlan.functions.slice(0, 100).map((item) => cleanText(item, 80)).filter(Boolean)

@@ -98,6 +98,8 @@ export interface MapAiOptions {
   focusPrompt?: string;
   /** Select the standard planner contract or the outdoor 12-API minimal contract. */
   codePromptMode?: MapCodePromptMode;
+  gameplayProfile?: 'manduck' | 'generic';
+  levelDesign?: string;
   /** Keep the first executable program or allow LLM repair and asset-aware adjustment. */
   codeRevisionMode?: MapCodeRevisionMode;
   /** Apply deterministic spatial repairs or report their lint findings only. */

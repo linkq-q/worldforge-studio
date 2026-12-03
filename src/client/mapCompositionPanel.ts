@@ -178,6 +178,14 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '�
     .filter((issue) => (issue.code === 'asset.generation-degraded' || issue.code === 'asset.unplaced') && !issue.repaired);
   return `
     ${renderDraftDensity(suggestion, stage)}
+    ${codePlan.levelDesign || codePlan.gameplayReview ? `
+      <details class="inspector-disclosure compact">
+        <summary><span><b>曼德鸭关卡策划</b><small>伪装躲藏与追逐摆脱</small></span></summary>
+        <div class="inspector-body">
+          ${codePlan.levelDesign ? `<p>${escapeHtml(codePlan.levelDesign).replace(/\n/g, '<br>')}</p>` : ''}
+          ${codePlan.gameplayReview ? `<p><b>${stage} · 玩法估算</b><br>${escapeHtml(codePlan.gameplayReview).replace(/\n/g, '<br>')}</p>` : ''}
+        </div>
+      </details>` : ''}
     ${failedAssetIssues.length > 0 ? `
       <div class="map-composition-quality map-composition-quality-warning">
         <div><b>部分资产待修复</b><span>${failedAssetIssues.map((issue) => escapeHtml(issue.message)).join(' · ')}</span></div>

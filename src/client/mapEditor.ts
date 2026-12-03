@@ -515,6 +515,7 @@ class MapEditor {
   private mapAiAssetProvider: ModelProvider | '' = '';
   private mapAiPaletteId = '';
   private mapAiCodePromptMode: MapCodePromptMode = 'main';
+  private mapAiGameplayProfile: 'manduck' | 'generic' = 'manduck';
   private mapAiCodeRevisionMode: MapCodeRevisionMode = 'repair';
   private mapAiCodeSpatialPolicy: MapCodeSpatialPolicy = 'diagnose';
   private mapAiUseSceneAgent = true;
@@ -1455,6 +1456,7 @@ class MapEditor {
           this.mapAiProvider = plan.options.provider ?? 'gpt';
           this.mapAiAssetProvider = plan.options.assetProvider ?? '';
           this.mapAiCodePromptMode = normalizeMapCodePromptMode(plan.options.codePromptMode);
+          this.mapAiGameplayProfile = plan.options.gameplayProfile ?? 'generic';
           this.mapAiCodeRevisionMode = plan.options.codeRevisionMode ?? 'repair';
           this.mapAiCodeSpatialPolicy = plan.options.codeSpatialPolicy ?? 'diagnose';
           this.pendingCodeSuggestion = plan.suggestion;
@@ -1830,6 +1832,11 @@ class MapEditor {
     this.updateToolbarState();
   }
 
+  private gameplayProfile(map: EditableMap): 'manduck' | 'generic' | undefined {
+    if (map.world || this.mapAiCodePromptMode !== 'main' || this.mapAiCodeRevisionMode === 'first-pass') return;
+    if (map.sceneMode === 'indoor' || (map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent)) return this.mapAiGameplayProfile;
+  }
+
   private renderMapAiPanel(): void {
     const host = this.app.querySelector<HTMLElement>('#map-ai-panel');
     const layoutHost = this.app.querySelector<HTMLElement>('#map-layout-panel');
@@ -1861,7 +1868,7 @@ class MapEditor {
       || !compositionAvailable || Boolean(this.pendingCompositionPlan || this.pendingCodeSuggestion);
     const refinementBlocked = generationBlocked || !hasRefinableMapContent(map);
     const mapAiOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="map-ai"]')?.open ?? true;
-    const advancedOpen = host.querySelector<HTMLDetailsElement>('.map-ai-advanced')?.open ?? false;
+    const advancedOpen = host.querySelector('#map-ai-code-prompt-mode')?.closest('details')?.open ?? false;
     const layoutHtml = map.sceneMode === 'indoor' ? '' : this.renderMapLayoutHtml(map);
     if (layoutHost) layoutHost.innerHTML = layoutHtml;
     host.innerHTML = `
@@ -1870,6 +1877,15 @@ class MapEditor {
         <section class="editor-section inspector-body map-ai">
         <label for="map-ai-prompt">场景描述</label>
         <textarea id="map-ai-prompt" rows="2" maxlength="1200" placeholder="${map.sceneMode === 'indoor' ? '例如：一间 1980 年代的教室' : '例如：一片树林里散布着许多小木屋'}" ${this.state.busy || this.pendingCompositionPlan || this.pendingCodeSuggestion ? 'disabled' : ''}>${escapeHtml(this.mapAiPrompt)}</textarea>
+        ${compositionAvailable && this.gameplayProfile(map) ? `
+          <label class="field compact"><span>关卡策划</span>
+            <select id="map-ai-gameplay-profile" ${this.state.busy || this.pendingCodeSuggestion || suggestion ? 'disabled' : ''}>
+              <option value="manduck" ${this.mapAiGameplayProfile === 'manduck' ? 'selected' : ''}>曼德鸭 · 躲藏与追逃</option>
+              <option value="generic" ${this.mapAiGameplayProfile === 'generic' ? 'selected' : ''}>通用场景</option>
+            </select>
+          </label>
+          <p class="empty inspector-note">${this.mapAiGameplayProfile === 'manduck' ? '生成单份方案，额外调用一次规划模型。' : '直接生成场景，无额外策划调用。'}</p>
+        ` : ''}
         ${map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent && compositionAvailable ? `
           <label class="field compact"><span>初始物件密度</span>
             <select id="map-ai-draft-density" ${this.state.busy || this.pendingCodeSuggestion || suggestion ? 'disabled' : ''}>
@@ -2118,9 +2134,15 @@ class MapEditor {
     });
     host.querySelector<HTMLSelectElement>('#map-ai-code-prompt-mode')?.addEventListener('change', (event) => {
       this.mapAiCodePromptMode = normalizeMapCodePromptMode((event.target as HTMLSelectElement).value);
+      this.renderMapAiPanel();
+    });
+    host.querySelector<HTMLSelectElement>('#map-ai-gameplay-profile')?.addEventListener('change', (event) => {
+      this.mapAiGameplayProfile = (event.target as HTMLSelectElement).value === 'manduck' ? 'manduck' : 'generic';
+      this.renderMapAiPanel();
     });
     host.querySelector<HTMLSelectElement>('#map-ai-code-revision-mode')?.addEventListener('change', (event) => {
       this.mapAiCodeRevisionMode = (event.target as HTMLSelectElement).value === 'first-pass' ? 'first-pass' : 'repair';
+      this.renderMapAiPanel();
     });
     host.querySelector<HTMLSelectElement>('#map-ai-code-spatial-policy')?.addEventListener('change', (event) => {
       this.mapAiCodeSpatialPolicy = (event.target as HTMLSelectElement).value === 'repair' ? 'repair' : 'diagnose';
@@ -2809,6 +2831,7 @@ class MapEditor {
           assetLibraryId: this.activeAssetLibraryId,
           paletteId: this.mapAiPaletteId,
           codePromptMode: this.mapAiCodePromptMode,
+          gameplayProfile: this.gameplayProfile(map),
           codeRevisionMode: this.mapAiCodeRevisionMode,
           codeSpatialPolicy: this.mapAiCodeSpatialPolicy,
           provider: this.mapAiProvider,
@@ -3077,6 +3100,7 @@ class MapEditor {
             codeRevisionMode: this.mapAiCodeRevisionMode,
             codeSpatialPolicy: this.mapAiCodeSpatialPolicy,
             objectsPer100m2: map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent ? this.mapAiDraftDensity : undefined,
+            gameplayProfile: this.gameplayProfile(map),
             planOnly: true
           }),
           signal: controller.signal
@@ -3171,6 +3195,8 @@ class MapEditor {
             baseTerrainOnly: mode === 'refine' && this.mapAiBaseTerrainOnly,
             approvedCompositionPlan,
             approvedCode,
+            gameplayProfile: mode === 'generate' ? this.gameplayProfile(map) : undefined,
+            levelDesign: approvedCode && this.gameplayProfile(map) === 'manduck' ? this.pendingCodeSuggestion?.codePlan?.levelDesign : undefined,
             objectsPer100m2: mode === 'generate' && map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent
               ? (approvedCode ? this.pendingCodeSuggestion?.codePlan?.density?.per100m2 : this.mapAiDraftDensity)
               : undefined,

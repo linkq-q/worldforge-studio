@@ -11,6 +11,19 @@ import type { MapAiSuggestion } from '../src/shared/mapOperations';
 import { createEmptyMap } from '../src/shared/map';
 
 describe('map composition preview panel', () => {
+  it('shows the saved level design and escaped gameplay estimates in approval and preview', () => {
+    const suggestion: MapAiSuggestion = {
+      summary: '农庄', operations: [], renderPromptSuggestions: [], generatedAssets: [],
+      codePlan: { code: 'function plan(api) {}', functions: [], placementCount: 0,
+        levelDesign: '谷仓 <转角>\n错开小路', gameplayReview: '可视距离 < 10 m' }
+    };
+    for (const html of [renderMapCodePlanApproval(suggestion, 'outdoor', 'saved'), renderMapCodePlanSummary(suggestion)]) {
+      expect(html).toContain('谷仓 &lt;转角&gt;');
+      expect(html).toContain('错开小路');
+      expect(html).toContain('可视距离 &lt; 10 m');
+    }
+  });
+
   it('renders an indoor Code approval without invoking the old director plan', () => {
     const html = renderMapCodePlanApproval({
       summary: '教室功能布局', operations: [], renderPromptSuggestions: [], generatedAssets: [],

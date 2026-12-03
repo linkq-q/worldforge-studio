@@ -1,0 +1,61 @@
+import { expect, it, vi } from 'vitest';
+import { createEmptyMap } from '../src/shared/map';
+import { runMapAgent } from '../src/server/mapAi';
+
+const brief = '麦仓与晾晒架错位围合，田埂回到入口，木箱成组供伪装。';
+const code = `function plan(api) {
+  const box=api.requireAsset({key:'box',name:'木箱',role:'environment',dimensions:[1,1,1],prompt:'wood crate'});
+  api.cluster({center:[0,2],radius:4,passage:1,formation:'cluster',
+    items:Array.from({length:3},()=>({assetId:api.asset(box),dimensions:[1,1,1]}))});
+}`;
+function setup() {
+  const map = createEmptyMap('农庄', 'test-farm', [60,16,60]);
+  const calls: { messages: {content:string}[]; maxTokens:number }[] = [];
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    calls.push(body);
+    return Response.json({ ok:true, content: body.messages[0].content.includes('关卡策划。只写') ? brief : code });
+  };
+  const options = {
+    gameplayProfile:'manduck' as const, sceneAgent:true, codePromptMode:'main' as const,
+    discoveryOnly:true, createAsset:vi.fn(), fetchImpl
+  };
+  return {map,calls,options};
+}
+
+it.each(['indoor','outdoor'] as const)('plans a single %s level before code and reuses it after approval', async sceneMode => {
+  const {calls,options} = setup();
+  const map = createEmptyMap('丰收日','draft',[26,5.2,18],'voxel',sceneMode);
+  const draft = await runMapAgent('丰收日',map,[],options);
+  expect(calls).toHaveLength(2);
+  expect(calls[0].maxTokens).toBeLessThanOrEqual(1200);
+  expect(calls[0].messages[1].content).toContain('丰收日');
+  expect(calls[0].messages[1].content).toContain(sceneMode);
+  expect(calls[1].messages[1].content).toContain(brief);
+  expect(calls[1].messages[0].content).toContain('api.cluster');
+  expect(draft.codePlan?.levelDesign).toBe(brief);
+  expect(draft.codePlan?.gameplayReview).toBeTruthy();
+  expect(options.createAsset).not.toHaveBeenCalled();
+  options.createAsset.mockResolvedValue({
+    id: 'asset-box', name: '木箱', prompt: 'wood crate', tags: [], mode: 'voxel', createdAt: 1, updatedAt: 1,
+    modelJson: {}, colliderPlan: { version: 1, boxes: [], sourceMeshCount: 0, candidateCount: 0, fallbackUsed: true }
+  });
+  const replay = await runMapAgent('丰收日',map,[],{
+    ...options,discoveryOnly:false,approvedCode:draft.codePlan!.code,levelDesign:draft.codePlan!.levelDesign
+  });
+  expect(replay.codePlan?.levelDesign).toBe(brief);
+  expect(replay.codePlan?.gameplayReview).toContain('3 件');
+  expect(replay.operations.filter(op => op.type === 'object.add' && op.object.assetId === 'asset-box')).toHaveLength(3);
+  expect(calls).toHaveLength(2);
+  expect(options.createAsset).toHaveBeenCalledTimes(1);
+});
+
+it('leaves generic and raw evaluations on the original single call', async () => {
+  for (const override of [{gameplayProfile:'generic' as const},{codeRevisionMode:'first-pass' as const}]) {
+    const {map,calls,options} = setup();
+    const draft = await runMapAgent('丰收日',map,[],{...options,...override});
+    expect(calls).toHaveLength(1);
+    expect(draft.codePlan?.levelDesign).toBeUndefined();
+    expect(draft.codePlan?.gameplayReview).toBeUndefined();
+  }
+});

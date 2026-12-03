@@ -30,6 +30,7 @@ export interface BrowserMapPlan {
     assetLibraryId: string;
     paletteId: string;
     codePromptMode?: MapCodePromptMode;
+    gameplayProfile?: 'manduck' | 'generic';
     codeRevisionMode?: MapCodeRevisionMode;
     codeSpatialPolicy?: MapCodeSpatialPolicy;
     provider?: ChatProvider;
