@@ -1,4 +1,5 @@
 import type { MapCatalog } from '../shared/experiments';
+import { isPerimeterId, perimeterRequest, perimeterStyle, syncPerimeter } from '../shared/manduckPerimeter';
 import * as THREE from 'three';
 import { serverHttpBase } from './serverEndpoint';
 import { bindMandalaMaterialPanel, withMandalaMaterial, type MaterialPanelState } from './mandalaMaterialPanel';
@@ -1884,7 +1885,7 @@ class MapEditor {
               <option value="generic" ${this.mapAiGameplayProfile === 'generic' ? 'selected' : ''}>通用场景</option>
             </select>
           </label>
-          <p class="empty inspector-note">${this.mapAiGameplayProfile === 'manduck' ? '生成单份方案，额外调用一次规划模型。' : '直接生成场景，无额外策划调用。'}</p>
+          <p class="empty inspector-note">${this.mapAiGameplayProfile === 'manduck' ? '生成单份方案，额外调用一次规划模型。' + (map.sceneMode === 'outdoor' ? '确认后另生成一个主题围栏单体，整圈不计入密度。' : '') : '直接生成场景，无额外策划调用。'}</p>
         ` : ''}
         ${map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent && compositionAvailable ? `
           <label class="field compact"><span>初始物件密度</span>
@@ -3934,7 +3935,8 @@ class MapEditor {
           <small>${water.type}</small>
         </div>
       `).join('')}
-      ${renderObjectTree(map.objects, null, this.selectedObjectIds)}
+      ${map.perimeter ? '<div class="hierarchy-row"><span>外围栏</span><small>整圈锁定</small></div>' : ''}
+      ${renderObjectTree(map.objects.filter(o => !isPerimeterId(o.id)), null, this.selectedObjectIds)}
     `;
     if (this.mapAiPreviewMap) return;
     host.querySelectorAll<HTMLButtonElement>('[data-room-surface]').forEach((button) => {
@@ -3960,6 +3962,47 @@ class MapEditor {
     });
   }
 
+  private async changePerimeter(host: HTMLElement, generate: boolean): Promise<void> {
+    const map = this.state.map;
+    if (!map?.perimeter || this.state.busy || this.mapAiPreviewMap) return;
+    const height = host.querySelector<HTMLInputElement>('#perimeter-height')!;
+    if (!height.reportValidity()) return;
+    const meters = height.valueAsNumber;
+    const theme = host.querySelector<HTMLInputElement>('#perimeter-theme')!.value.trim();
+    if (generate && !theme) {
+      host.querySelector<HTMLInputElement>('#perimeter-theme')!.focus();
+      return;
+    }
+    if (this.state.dirty) {
+      this.state.message = '请先保存场内编辑，再修改外围栏';
+      this.updateToolbarState();
+      return;
+    }
+    let style = { ...map.perimeter, height: meters };
+    if (generate) {
+      this.setBusy(true, '正在生成一个围栏单体…');
+      try {
+        const { asset } = await editorFetch<{asset: MapAsset}>('/api/editor/assets/generate', {
+          method: 'POST', body: JSON.stringify({ ...perimeterRequest(theme, map.assetGenerationMode),
+            provider: this.mapAiAssetProvider || undefined })
+        });
+        this.rememberHydratedAsset(asset);
+        style = perimeterStyle(asset, meters);
+      } catch (error) {
+        this.state.message = '围栏生成失败，保留原款式。' + (error instanceof Error ? error.message : String(error));
+        return;
+      } finally {
+        this.setBusy(false);
+      }
+    }
+    if (this.state.map !== map || this.state.dirty || this.mapAiPreviewMap) return;
+    this.mapAiSuggestion = {
+      summary: generate ? '更换整圈围栏款式' : '调整外围栏高度',
+      operations: [{ type: 'perimeter.set', style }], generatedAssets: [], renderPromptSuggestions: []
+    };
+    await this.applyMapAiPreview();
+  }
+
   private renderMapInspector(): void {
     const host = this.app.querySelector<HTMLElement>('#map-inspector');
     if (!host) return;
@@ -3974,6 +4017,8 @@ class MapEditor {
       return;
     }
     const mapSettingsOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="map-settings"]')?.open ?? false;
+    const perimeterOpen = host.querySelector<HTMLDetailsElement>('#perimeter-panel')?.open ?? false;
+    const perimeterTheme = host.querySelector<HTMLInputElement>('#perimeter-theme')?.value ?? '';
     const roomSettingsOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="room-settings"]')?.open ?? Boolean(map.room);
     const interiorFinishesOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="interior-finishes"]')?.open ?? Boolean(map.room);
     const lightingOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="scene-lighting"]')?.open ?? Boolean(map.room);
@@ -4063,6 +4108,17 @@ class MapEditor {
           </section>
         </details>
       ` : ''}
+      ${map.perimeter ? `
+        <details class="inspector-disclosure" id="perimeter-panel" ${perimeterOpen ? 'open' : ''}>
+          <summary><span><b>曼德鸭外围栏</b><small>${map.objects.filter(o => isPerimeterId(o.id)).length} 段 · 整圈换款</small></span></summary>
+          <section class="editor-section inspector-body">
+            <label class="field compact">外观高度（米）<input id="perimeter-height" type="number" required min="0.1" max="${map.box.size[1]}" step="any" value="${map.perimeter.height}"></label>
+            <button class="secondary" id="perimeter-resize">仅调整高度</button>
+            <label>单体款式<input id="perimeter-theme" maxlength="500" value="${escapeHtml(perimeterTheme)}" placeholder="例如，爬满藤蔓的木栅栏"></label>
+            <button id="perimeter-replace">生成一个单体并替换整圈</button>
+            <p class="empty inspector-note">更改会保存为一次可撤销操作。地图通行边界固定，调高度不生成模型。</p>
+          </section>
+        </details>` : ''}
       ${renderInteriorFinishPanel(map, interiorFinishesOpen)}
       ${this.renderSceneLightingPanel(map, lightingOpen)}
       <details class="inspector-disclosure" data-inspector-section="visual-semantics" ${visualSemanticsOpen ? 'open' : ''}>
@@ -4175,6 +4231,8 @@ class MapEditor {
       ${this.state.tool === 'grass' ? renderGrassEditorPanel(map, this.grassEditorState) : ''}
     `;
     this.bindSceneLightingPanel(host);
+    host.querySelector('#perimeter-resize')?.addEventListener('click', () => void this.changePerimeter(host, false));
+    host.querySelector('#perimeter-replace')?.addEventListener('click', () => void this.changePerimeter(host, true));
     if (map.world) host.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-vector="box-size"], [data-map-scene-mode]').forEach(input => {
       input.disabled = true;
       input.title = '连续世界的尺寸由世界规划决定';
@@ -4209,6 +4267,7 @@ class MapEditor {
       void this.previewSceneNormalization();
     });
     bindVectorInputs(host, 'box-size', map.box.size, () => {
+      syncPerimeter(map);
       if (map.room) map.room = normalizeMapRoom(map.room, map.box.size, map.room);
       this.markDirty();
       void this.refreshScene();
@@ -4669,7 +4728,7 @@ class MapEditor {
           <span>父级</span>
           <select data-parent>
             <option value="">无</option>
-            ${map.objects.filter((item) => item.id !== object.id && (
+            ${map.objects.filter((item) => !isPerimeterId(item.id) && item.id !== object.id && (
               item.id === object.parentId || canReparentMapObject(map, object.id, item.id)
             )).map((item) => `<option value="${item.id}" ${object.parentId === item.id ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}
           </select>
@@ -7061,6 +7120,11 @@ class MapEditor {
   }
 
   private selectObject(objectId: string | null, additive = false): void {
+    if (isPerimeterId(objectId)) {
+      this.state.message = '外围栏已锁定，请在地图面板的「曼德鸭外围栏」里修改整圈款式';
+      this.updateToolbarState();
+      return;
+    }
     if (additive && objectId && this.state.map?.objects.some((object) => object.id === objectId)) {
       if (this.selectedObjectIds.has(objectId)) this.selectedObjectIds.delete(objectId);
       else this.selectedObjectIds.add(objectId);

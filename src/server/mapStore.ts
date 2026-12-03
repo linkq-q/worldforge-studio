@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
+import { isPerimeterId, perimeterStyle } from '../shared/manduckPerimeter';
 import path from 'node:path';
 import {
   addPaintStroke,
@@ -289,9 +290,14 @@ export class MapStore {
   }
 
   async replaceMap(id: string, map: EditableMap): Promise<EditableMap> {
+    return this.saveReplacement(id, map, false);
+  }
+
+  private async saveReplacement(id: string, map: EditableMap, transaction: boolean): Promise<EditableMap> {
     const existing = await this.loadMap(id);
     return this.saveMap({
       ...map,
+      perimeter: transaction ? map.perimeter : existing.perimeter ?? map.perimeter,
       id: existing.id,
       createdAt: existing.createdAt,
       version: existing.version
@@ -400,7 +406,7 @@ export class MapStore {
       }
       await this.requireOperationAssets(request.operations);
       const next = applyMapOperations(before, request.operations);
-      const map = await this.replaceMap(mapId, next);
+      const map = await this.saveReplacement(mapId, next, true);
       const transaction: MapTransactionSummary = {
         id: createId('tx'),
         label: cleanLabel(request.label),
@@ -422,7 +428,7 @@ export class MapStore {
       const undo = await this.readUndoTransaction(mapId);
       if (!undo) throw new Error('nothing_to_undo');
       const current = await this.loadMap(mapId);
-      const map = await this.replaceMap(mapId, undo.map);
+      const map = await this.saveReplacement(mapId, undo.map, true);
       await atomicWriteJson(this.redoPath(mapId), {
         summary: undo.summary,
         map: normalizeMap({ ...current, assets: undefined })
@@ -436,7 +442,7 @@ export class MapStore {
       const redo = await this.readTransactionSnapshot(this.redoPath(mapId));
       if (!redo) throw new Error('nothing_to_redo');
       const current = await this.loadMap(mapId);
-      const map = await this.replaceMap(mapId, redo.map);
+      const map = await this.saveReplacement(mapId, redo.map, true);
       await atomicWriteJson(this.undoPath(mapId), {
         summary: redo.summary,
         map: normalizeMap({ ...current, assets: undefined })
@@ -468,6 +474,7 @@ export class MapStore {
   }
 
   async addObject(mapId: string, input: Partial<MapObject>): Promise<EditableMap> {
+    if (isPerimeterId(input.id) || isPerimeterId(input.parentId)) throw new Error('perimeter_locked');
     const map = await this.loadMap(mapId);
     await this.requireKnownAsset(input.assetId ?? null);
     const object = {
@@ -485,6 +492,7 @@ export class MapStore {
   }
 
   async patchObject(mapId: string, objectId: string, patch: Omit<Partial<MapObject>, 'transform'> & { transform?: Partial<Transform3D> }): Promise<EditableMap> {
+    if (isPerimeterId(objectId) || isPerimeterId(patch.parentId)) throw new Error('perimeter_locked');
     const map = await this.loadMap(mapId);
     if ('assetId' in patch) await this.requireKnownAsset(patch.assetId ?? null);
     const object = map.objects.find((item) => item.id === objectId);
@@ -507,6 +515,7 @@ export class MapStore {
   }
 
   async deleteObject(mapId: string, objectId: string): Promise<EditableMap> {
+    if (isPerimeterId(objectId)) throw new Error('perimeter_locked');
     const map = await this.loadMap(mapId);
     map.objects = map.objects
       .filter((object) => object.id !== objectId)
@@ -542,6 +551,10 @@ export class MapStore {
   private async requireOperationAssets(operations: readonly MapOperation[]): Promise<void> {
     const ids = new Set<string>();
     for (const operation of operations) {
+      if (operation.type === 'perimeter.set') {
+        const asset = await this.loadAsset(operation.style.assetId);
+        operation.style = perimeterStyle(asset, operation.style.height);
+      }
       if (operation.type === 'object.add' && operation.object.assetId) ids.add(operation.object.assetId);
       if (operation.type === 'object.update' && operation.patch.assetId) ids.add(operation.patch.assetId);
       if (operation.type === 'world.set') for (const binding of operation.world?.assets ?? []) ids.add(binding.assetId);

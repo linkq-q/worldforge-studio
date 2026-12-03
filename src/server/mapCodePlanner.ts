@@ -107,6 +107,7 @@ import { validateMapSuggestion } from './mapSuggestionValidation';
 import { llmChat } from './modelApi';
 import { CLUSTER_API_PROMPT, solveCluster, type ClusterInput } from './mapCluster';
 import { formatManduckGameplay, measureManduckGameplay } from '../shared/manduckGameplay';
+import { isPerimeterId, perimeterRequest, perimeterStyle } from '../shared/manduckPerimeter';
 import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
 import { measureOutdoorDraft, improvesOutdoorDraft, type DraftFootprint, type OutdoorDraftMeasurement } from './outdoorDraftPlacement';
@@ -634,6 +635,7 @@ interface CodeExecutionIssue {
 }
 
 interface MapCodeReplayContext {
+  perimeterAsset?: MapAsset;
   levelDesign?: string;
   objectsPer100m2?: number;
   legacyApis?: boolean;
@@ -791,6 +793,7 @@ Outdoors, paint broad ground with api.surface before narrower paths with api.rou
   );
   const userPrompt = [
     prompt.trim().slice(0, userPromptMaxChars),
+    manduck && map.sceneMode === 'outdoor' ? 'The engine will enclose all four outer edges with a dedicated thematic fence outside your asset and density quotas. Do not request perimeter modules or duplicate this ring. Keep its strip clear and leave space for the player inside it.' : '',
     levelDesign ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
     density === undefined ? '' : [
       `Place at least ${draftDensityMinimum(map.box.size, density)} individually editable, visible model instances over this ${map.box.size[0]} x ${map.box.size[2]} metre map (${density} per 100 square metres on average). Grass layers, surfaces, roads, foundations and empty markers do not count.`,
@@ -974,9 +977,15 @@ Outdoors, paint broad ground with api.surface before narrower paths with api.rou
   if (checked && checked.count < checked.minimum && options.revisionMode !== 'first-pass') {
     throw new Error(`草稿密度不足，实际 ${checked.count} / ${checked.minimum} 件。请重新规划后再生成资产。`);
   }
+  let perimeterAsset: MapAsset | undefined;
+  if (manduck && map.sceneMode === 'outdoor' && !discovery.suggestion.blocked) {
+    if (!options.createAsset) throw new Error('map_code_asset_generation_unavailable');
+    options.onProgress?.({ phase: 'generating-asset', label: '正在生成一段主题围栏，自动铺满四边' });
+    perimeterAsset = await options.createAsset(perimeterRequest(prompt, map.assetGenerationMode), () => {});
+  }
   if (discovery.requirements.length === 0) {
-    options.onProgress?.({ phase: 'complete', label: `${map.sceneMode === 'indoor' ? '室内规划' : 'Code 规划'}已完成，未请求新资产` });
-    return withCodePlanDetails(discovery.suggestion, discovery.requirements, execution.repairAttempts);
+    options.onProgress?.({ phase: 'complete', label: '场景规划已完成' });
+    return withPerimeter(withCodePlanDetails(discovery.suggestion, discovery.requirements, execution.repairAttempts), perimeterAsset);
   }
   if (!options.createAsset) throw new Error('map_code_asset_generation_unavailable');
 
@@ -1075,6 +1084,7 @@ Outdoors, paint broad ground with api.surface before narrower paths with api.rou
   });
   const failedTasks = tasks.filter((_task, index) => generatedResults[index] === null);
   const replayContext: Omit<MapCodeReplayContext, 'expiresAt'> = {
+    perimeterAsset,
     levelDesign,
     objectsPer100m2: density,
     mapId: map.id,
@@ -1333,6 +1343,15 @@ function executeFinalMapCodeReplay(
   }).suggestion;
 }
 
+function withPerimeter(suggestion: MapAiSuggestion, asset?: MapAsset): MapAiSuggestion {
+  if (!asset) return suggestion;
+  return {
+    ...suggestion,
+    operations: [...suggestion.operations, { type: 'perimeter.set', style: perimeterStyle(asset) }],
+    generatedAssets: [...suggestion.generatedAssets, { id: asset.id, name: asset.name }]
+  };
+}
+
 function completeGeneratedMapCodeSuggestion(
   map: EditableMap,
   final: MapAiSuggestion,
@@ -1352,7 +1371,7 @@ function completeGeneratedMapCodeSuggestion(
   )));
   const unplacedGeneratedAssets = context.generatedAssets.filter((asset) => !placedAssetIds.has(asset.id));
   const finalProgramIssues = findAuthoredSceneProgramIssues(map, final);
-  return withCodePlanDetails({
+  return withPerimeter(withCodePlanDetails({
     ...final,
     generatedAssets: context.generatedAssets.map((asset) => ({ id: asset.id, name: asset.name })),
     diagnostics: [
@@ -1371,7 +1390,7 @@ function completeGeneratedMapCodeSuggestion(
       }] : []),
       ...sceneProgramDiagnostics(finalProgramIssues)
     ]
-  }, context.requirements, context.repairAttempts);
+  }, context.requirements, context.repairAttempts), context.perimeterAsset);
 }
 
 function rememberMapCodeReplay(context: Omit<MapCodeReplayContext, 'expiresAt'>): string {
@@ -3955,7 +3974,7 @@ function executeMapCodePlanInternal(
     const preview = validation?.previewMap ?? planningMap;
     const countable = new Set((preview.assets ?? []).map(asset => asset.id));
     const modelFootprints = new Map<string, [number, number]>();
-    const visible = preview.objects.filter(object => object.visible && object.assetId && !object.foundation);
+    const visible = preview.objects.filter(object => object.visible && object.assetId && !object.foundation && !isPerimeterId(object.id));
     const used = new Set(visible.map(object => object.assetId));
     for (const asset of preview.assets ?? []) {
       if (!used.has(asset.id)) continue;

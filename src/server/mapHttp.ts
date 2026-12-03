@@ -1070,6 +1070,7 @@ async function handleEditorAssets(req: Req, res: Res, store: MapStore, parts: st
   }
   if (req.method === 'POST' && parts[3] === 'generate') {
     const body = await readJson<{
+      provider?: ModelProvider;
       prompt?: string;
       name?: string;
       tags?: string[];
@@ -1083,12 +1084,13 @@ async function handleEditorAssets(req: Req, res: Res, store: MapStore, parts: st
     const colorPalette = body.paletteId ? await store.loadColorPalette(body.paletteId) : null;
     const generationPrompt = colorPalette
       ? `${prompt}\nChoose matching finishes for ${colorPalette.name}. ${paletteGenerationBrief(colorPalette, prompt)}` : prompt;
-    const generatedModelJson = await generateModel(generationPrompt, { mode });
+    if (body.provider !== undefined && !isModelProvider(body.provider)) throw new HttpError(400, 'asset_provider_unavailable');
+    const generatedModelJson = await generateModel(generationPrompt, { mode, providers: body.provider ? [body.provider] : undefined });
     const modelJson = colorPalette
       ? applyPaletteToModelJson(generatedModelJson, colorPalette)
       : generatedModelJson;
     const asset = await store.saveAsset({ prompt, name: body.name, tags: body.tags, light: body.light, modelJson, mode,
-      ...(currentCodexRun() ? { provider: 'deepseek' as const } : {}) });
+      ...(body.provider ? { provider: body.provider } : currentCodexRun() ? { provider: 'deepseek' as const } : {}) });
     sendJson(res, 201, { asset });
     return;
   }

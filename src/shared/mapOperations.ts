@@ -1,3 +1,4 @@
+import { isPerimeterId, type PerimeterStyle } from './manduckPerimeter';
 import {
   applyTerrainBrushInPlace,
   applyTerrainRampInPlace,
@@ -187,6 +188,7 @@ export type MapWaterBodyInput = Omit<Partial<MapWaterBody>, 'points'> & {
 export type MapWaterBodyPatch = Omit<Partial<MapWaterBody>, 'id'>;
 
 export type MapOperation =
+  | { type: 'perimeter.set'; style: PerimeterStyle }
   | { type: 'world.set'; world: WorldMapState }
   | { type: 'map.update'; name?: string; size?: Vec3; colors?: Partial<MapBoxColors>; lighting?: Pick<MapLighting, 'pointLightBudget'>; playerHeight?: number; playerRadius?: number; worldScaleProfile?: WorldScaleProfile; renderPromptSuggestions?: string[]; visualSemantics?: MapVisualSemantics; designSemantics?: MapDesignSemantics; layout?: MapLayout }
   | { type: 'room.set'; room: Partial<MapRoom> }
@@ -484,7 +486,12 @@ export function applyMapOperations(map: EditableMap, operations: readonly MapOpe
         }
         next.guides = next.guides.filter((item) => item.id !== operation.guideId);
         break;
+      case 'perimeter.set':
+        if (!operation.style || next.sceneMode !== 'outdoor' || next.world) throw new Error('invalid_perimeter');
+        next.perimeter = operation.style;
+        break;
       case 'object.add': {
+        if (isPerimeterId(operation.object?.id) || isPerimeterId(operation.object?.parentId)) throw new Error('perimeter_locked');
         if (!operation.object || typeof operation.object !== 'object') throw new Error('invalid_object');
         const base = createMapObject(operation.object.name, operation.object.assetId ?? null);
         const object: MapObject = {
@@ -499,6 +506,7 @@ export function applyMapOperations(map: EditableMap, operations: readonly MapOpe
         break;
       }
       case 'object.update': {
+        if (isPerimeterId(operation.objectId) || isPerimeterId(operation.patch?.parentId)) throw new Error('perimeter_locked');
         if (!operation.objectId || !operation.patch || typeof operation.patch !== 'object') throw new Error('invalid_object_patch');
         const object = next.objects.find((item) => item.id === operation.objectId);
         if (!object) throw new Error('object_not_found');
@@ -510,6 +518,7 @@ export function applyMapOperations(map: EditableMap, operations: readonly MapOpe
         break;
       }
       case 'object.remove':
+        if (isPerimeterId(operation.objectId)) throw new Error('perimeter_locked');
         if (!operation.objectId || !next.objects.some((item) => item.id === operation.objectId)) throw new Error('object_not_found');
         next.objects = next.objects
           .filter((item) => item.id !== operation.objectId)

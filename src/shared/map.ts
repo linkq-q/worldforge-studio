@@ -1,3 +1,4 @@
+import { syncPerimeter, type PerimeterStyle } from './manduckPerimeter';
 import {
   MAP_ASSET_COLLIDER_PROFILE,
   buildModelColliderPlan,
@@ -250,6 +251,7 @@ export interface MapObject {
 }
 
 export interface EditableMap {
+  perimeter?: PerimeterStyle;
   id: string;
   name: string;
   seed: number;
@@ -835,6 +837,10 @@ export function normalizeMap(input: Partial<EditableMap>): EditableMap {
     assets: Array.isArray(input.assets) ? input.assets.map(normalizeAsset) : undefined,
     collisionBake: normalizeMapCollisionBake(input.collisionBake)
   };
+  if (input.perimeter) {
+    map.perimeter = input.perimeter;
+    syncPerimeter(map);
+  }
   return map;
 }
 
@@ -986,6 +992,7 @@ export function reassignRegionGenerationOwnersInPlace(map: EditableMap): void {
 }
 
 export function snapTerrainObjectsInPlace(map: EditableMap): void {
+  syncPerimeter(map);
   for (const object of map.objects) {
     const heightMode = object.heightMode ?? (object.assetId ? 'terrain' : 'fixed');
     if (heightMode !== 'terrain' || object.parentId) continue;

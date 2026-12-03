@@ -36,10 +36,10 @@ it.each(['indoor','outdoor'] as const)('plans a single %s level before code and 
   expect(draft.codePlan?.levelDesign).toBe(brief);
   expect(draft.codePlan?.gameplayReview).toBeTruthy();
   expect(options.createAsset).not.toHaveBeenCalled();
-  options.createAsset.mockResolvedValue({
-    id: 'asset-box', name: '木箱', prompt: 'wood crate', tags: [], mode: 'voxel', createdAt: 1, updatedAt: 1,
+  options.createAsset.mockImplementation(async request => ({
+    id: request.tags?.includes('manduck-perimeter') ? 'asset-wall' : 'asset-box', name: request.name, prompt: 'wood crate', tags: [], mode: 'voxel', createdAt: 1, updatedAt: 1,
     modelJson: {}, colliderPlan: { version: 1, boxes: [], sourceMeshCount: 0, candidateCount: 0, fallbackUsed: true }
-  });
+  }));
   const replay = await runMapAgent('丰收日',map,[],{
     ...options,discoveryOnly:false,approvedCode:draft.codePlan!.code,levelDesign:draft.codePlan!.levelDesign
   });
@@ -47,7 +47,9 @@ it.each(['indoor','outdoor'] as const)('plans a single %s level before code and 
   expect(replay.codePlan?.gameplayReview).toContain('3 件');
   expect(replay.operations.filter(op => op.type === 'object.add' && op.object.assetId === 'asset-box')).toHaveLength(3);
   expect(calls).toHaveLength(2);
-  expect(options.createAsset).toHaveBeenCalledTimes(1);
+  expect(options.createAsset).toHaveBeenCalledTimes(sceneMode === 'outdoor' ? 2 : 1);
+  expect(replay.operations.filter(op=>op.type==='perimeter.set')).toHaveLength(sceneMode === 'outdoor' ? 1 : 0);
+  expect(replay.codePlan?.placementCount).toBe(3);
 });
 
 it('leaves generic and raw evaluations on the original single call', async () => {

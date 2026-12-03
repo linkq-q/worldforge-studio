@@ -24,6 +24,10 @@ it.each(['generic', 'manduck'])('links a %s suggestion, its visual review and sa
   })));
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = String(input);
+    if (manduck && url === `${MODEL_API_BASE}/api/generate/model`) {
+      const modelJson = { format: 2, nodes: [{ id: 'wall', mesh: { type:'box', params:{ width:6, height:2, depth:0.4 } } }] };
+      return Promise.resolve(new Response('data: ' + JSON.stringify({ done:true, modelJson }) + '\n\n'));
+    }
     if (url === `${MODEL_API_BASE}/api/chat`) return upstream();
     if (url.startsWith('http://127.0.0.1:')) return nativeFetch(input, init);
     throw new Error(`unexpected external request: ${url}`);
@@ -52,6 +56,7 @@ it.each(['generic', 'manduck'])('links a %s suggestion, its visual review and sa
     });
     expect(generated.status).toBe(200);
     const { suggestion } = await generated.json();
+    expect(suggestion.operations.filter((op: {type:string})=>op.type==='perimeter.set')).toHaveLength(manduck ? 1 : 0);
     expect(suggestion.codePlan.levelDesign).toBe(manduck ? design : undefined);
     const generationId = suggestion.generationTraceId;
     expect(generationId).toBe(generated.headers.get('X-WorldForge-Trace-Id'));
@@ -67,11 +72,26 @@ it.each(['generic', 'manduck'])('links a %s suggestion, its visual review and sa
       ai: { prompt: '简单草地', generationTraceId: generationId, codePlan: suggestion.codePlan }
     });
     expect(saved.status).toBe(200);
-    const savedAi = (await saved.json()).transaction.ai;
+    const receipt = await saved.json();
+    const savedAi = receipt.transaction.ai;
     expect(savedAi.generationTraceId).toBe(generationId);
     if (manduck) {
+      expect(receipt.map.perimeter.assetId).toBe(suggestion.generatedAssets[0].id);
+      expect(receipt.map.objects.filter((o: {locked:boolean})=>o.locked).length).toBeGreaterThan(0);
       expect(savedAi.codePlan.levelDesign).toBe(design);
       expect(savedAi.codePlan.gameplayReview).toContain('眼高');
+      const loaded = await store.loadMap(map.id);
+      expect(loaded.objects).toEqual(receipt.map.objects);
+      const resized = await store.commitTransaction(map.id, {source:'manual',label:'换高度',
+        operations:[{type:'perimeter.set',style:{...loaded.perimeter!,height:1.2}}]});
+      expect(resized.map.perimeter?.height).toBe(1.2);
+      expect((await store.undoTransaction(map.id)).map.perimeter?.height).toBe(2.4);
+      expect((await store.redoTransaction(map.id)).map.perimeter?.height).toBe(1.2);
+      const fresh = await store.loadMap(map.id);
+      const direct = await store.replaceMap(map.id, {...fresh, perimeter: undefined, objects: []});
+      expect(direct.perimeter).toEqual(fresh.perimeter);
+      expect(direct.objects.length).toBeGreaterThan(0);
+      await expect(store.addObject(map.id, { parentId: direct.objects[0].id })).rejects.toThrow('perimeter_locked');
     }
     await Promise.all(pending);
     expect(upstream).toHaveBeenCalledTimes(manduck ? 3 : 2);

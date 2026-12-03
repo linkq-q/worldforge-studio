@@ -3,6 +3,7 @@ import {
   getSpawnPoints, sampleTerrainHeight, type EditableMap
 } from './map';
 import type { Vec3 } from './protocol';
+import { isPerimeterId } from './manduckPerimeter';
 
 type Probe = { x: number; z: number; meanMeters: number; longestMeters: number; toward: [number, number] };
 export interface ManduckGameplay {
@@ -69,7 +70,7 @@ export function measureManduckGameplay(
   let visibleModels = 0, nearbySameAsset = 0;
   const peerRadiusMeters = round(height * 3);
   for (const o of objects) {
-    if (!o.visible || !o.assetId || o.foundation) continue;
+    if (!o.visible || !o.assetId || o.foundation || isPerimeterId(o.id)) continue;
     const peers = families.get(o.assetId) ?? [];
     peers.push(world.get(o.id)!.position);
     families.set(o.assetId, peers);
