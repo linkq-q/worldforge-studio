@@ -9,6 +9,7 @@ import type { MapScatterQuality } from './mapScatter';
 import { normalizeMapAssetLight, type MapAssetLight, type MapAssetSizeClass } from './mapAssetMetadata';
 import { isCeilingMountedSemantic } from './indoorScale';
 import { normalizeInteriorArtDirection, type InteriorArtDirection } from './interiorArtDirection';
+import { getMandalaMaterial } from './mandalaMaterials';
 import {
   inferGrassPreset,
   normalizeGrassPreset,
@@ -114,6 +115,7 @@ export interface SceneCompositionZone {
     layout?: TerrainCliffLayout;
     access?: TerrainAccessMode;
     surface?: TerrainSurfaceKind;
+    materialId?: string;
     amplitude?: number;
     softness?: number;
     direction?: number;
@@ -1106,6 +1108,7 @@ function normalizeZone(
         ? terrainInput.access as TerrainAccessMode
         : modifier ? 'walkable' : undefined,
       surface,
+      ...(surface && getMandalaMaterial(terrainInput.materialId) ? { materialId: String(terrainInput.materialId) } : {}),
       amplitude: modifier
         ? clamp(finiteNumber(terrainInput.amplitude, map.box.size[1] * 0.3), 0.05, map.box.size[1] - 0.05)
         : undefined,

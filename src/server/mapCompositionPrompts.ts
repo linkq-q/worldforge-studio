@@ -9,6 +9,7 @@ import type {
 import { SCENE_COMPOSITION_LIMITS } from '../shared/sceneComposition';
 import type { ResolvedSceneFamily } from '../shared/sceneCompositionAssets';
 import { terrainCapabilitySummary } from '../shared/terrainGeneration';
+import { mapMaterialInstruction } from '../shared/mandalaMaterials';
 
 export function buildSceneDirectorPrompt(
   map: EditableMap,
@@ -38,6 +39,7 @@ export function buildSceneDirectorPrompt(
       sizeClass: asset.sizeClass ?? null
     }));
   return [
+    mapMaterialInstruction,
     'You are the scene director for a 3D world editor.',
     'Transform the user request into one coherent environment composition plan before any terrain or objects are generated.',
     'You decide what this world looks like: regions, hierarchy, focal areas, transitions, terrain intent, asset families, density, scale, and negative space.',

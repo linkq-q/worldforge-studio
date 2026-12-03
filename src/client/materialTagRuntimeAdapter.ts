@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyAuthoredMaterial, authoredMaterialLayers } from './authoredMaterials';
 import materialTagVocabulary from '@voxel-studio/render-runtime/model/material-tags-v1.json';
 import type { RuntimeIndex } from '@voxel-studio/render-runtime';
 import {
@@ -152,10 +153,11 @@ export class WorldForgeMaterialTagRuntime {
         object.userData.nodeId = globalPartId;
         object.userData.partId = rawPartId;
         let applied = false;
-        if (entry.effectPackage?.materialLayers?.length) {
+        const materialLayers = authoredMaterialLayers(entry.effectPackage?.materialLayers ?? [], object.userData.authoredMaterialId);
+        if (materialLayers.length) {
           const appliedEffect = this.slotManager.applyPackage(
             { object, partId: globalPartId, nodeId: globalPartId },
-            entry.effectPackage as Record<string, unknown>,
+            { ...entry.effectPackage, materialLayers },
             {
               runtime: this.effectRuntime,
               geometryFamily: geometryFamily(entry.part),
@@ -182,6 +184,15 @@ export class WorldForgeMaterialTagRuntime {
         if (applied) result.appliedParts += 1;
       }
     }
+    // Effect routing may have replaced a glass material or cloned a fallback model.
+    for (const root of modelRoots) root.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh && mesh.userData.authoredMaterialId) {
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          applyAuthoredMaterial(material, mesh.userData.authoredMaterialId);
+        }
+      }
+    });
     this.waterRuntime?.finalize();
 
     for (const batch of this.getBatchMeshes()) this.effectTargets.add(batch);

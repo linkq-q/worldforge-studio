@@ -848,6 +848,22 @@ describe('map code planner', () => {
     }`, map, [asset], { scope:'scene', executionTimeoutMs:100 })).not.toThrow();
   });
 
+  it('keeps authored farm ground and route finishes together after an outdoor draft is reloaded', () => {
+    const map = createEmptyMap('牧场', 'outdoor-finishes', [24, 8, 24]);
+    const plan = executeMapCodePlan(`function plan(api) {
+      api.terrain('plain');
+      api.surface({id:'pasture', surface:'grass', materialId:'mandala-farm-grass-fine',
+        region:{kind:'polygon',points:[[-12,-12],[12,-12],[12,12],[-12,12]]}});
+      api.route({id:'path',points:[[-11,0],[1,3],[10,1]],width:2,surface:'soil',
+        material:'compacted-earth',materialId:'mandala-farm-earth'});
+    }`, map);
+    const saved = JSON.parse(JSON.stringify(applyMapOperations(map, plan.operations)));
+    expect(saved.visualSemantics.zones).toEqual(expect.arrayContaining([
+      expect.objectContaining({materialId:'mandala-farm-grass-fine', region: expect.objectContaining({kind:'polygon'})}),
+      expect.objectContaining({materialId:'mandala-farm-earth', region: expect.objectContaining({kind:'path'})})
+    ]));
+  });
+
   it('gives indoor maps one room-native Code Composer contract', () => {
     const map = createEmptyMap('Classroom', 'indoor-code-prompt', [12, 4, 9], 'voxel', 'indoor', [12, 4, 9]);
     const prompt = buildMapCodePlannerSystemPrompt(map, [], 3, 8, 'scene');
@@ -855,6 +871,7 @@ describe('map code planner', () => {
     expect(prompt).toContain("WorldForge Studio's procedural indoor-scene planner");
     expect(prompt).toContain('single author of the complete indoor layout');
     expect(prompt).toContain('api.roomPoint(localX,localZ,height?)');
+    expect(prompt).toContain('api.roomFinishes(');
     expect(prompt).toContain('api.wallFrame(wall,offset?,bottom?,inset?)');
     expect(prompt).toContain('api.ceilingPoint(localX,localZ,objectHeight?,drop?)');
     expect(prompt).toContain("api.opening({id,kind:'door'|'window'");
@@ -872,6 +889,7 @@ describe('map code planner', () => {
     const map = createEmptyMap('Classroom', 'indoor-code-execution', [12, 4, 9], 'voxel', 'indoor', [12, 4, 9]);
     const suggestion = executeMapCodePlan(`function plan(api) {
       const frame = api.wallFrame('north', 0, 1.1, 0.02);
+      api.roomFinishes({surfaces:{north:{recipe:'wallpaper.geometric', materialId:'mandala-room-day-leaf'}}});
       const door = api.opening({ id: 'door-main', kind: 'door', wall: 'south', offset: 3, width: 1.2, height: 2.1 });
       api.place({ name: 'desk', role: 'functional', position: api.roomPoint(0, 1, 0), dimensions: [1.2, 0.75, 0.6], facing: { direction: [0, -1] } });
       api.place({ name: 'board', role: 'functional', position: frame.point, dimensions: [3, 1.4, 0.12], facing: { direction: frame.inward } });
@@ -894,6 +912,7 @@ describe('map code planner', () => {
     expect(placements[3].object.transform?.position?.[1]).toBeCloseTo(3.44);
     const applied = applyMapOperations(map, suggestion.operations);
     const appliedDoor = applied.objects.find((object) => object.roomOpeningId === 'door-main');
+    expect(applied.interiorArtDirection?.surfaces.north.materialId).toBe('mandala-room-day-leaf');
     expect(appliedDoor?.transform.position[2]).toBeGreaterThan(4);
     expect(suggestion.codePlan?.functions).toEqual(expect.arrayContaining([
       'ceilingPoint', 'opening', 'place', 'roomPoint', 'wallFrame'
@@ -1604,6 +1623,7 @@ describe('map code planner', () => {
       api.surface({
         id: 'garden-ground',
         surface: 'packed earth',
+        materialId: 'mandala-farm-earth',
         region: { kind: 'polygon', points: [[-42,-42],[42,-42],[42,40],[-42,40]] },
         intensity: 0.65
       });
@@ -1617,7 +1637,7 @@ describe('map code planner', () => {
 
     expect(suggestion.operations).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'terrain.modify', modifier: 'basin' }),
-      expect.objectContaining({ type: 'terrain.surface', surface: 'soil', intensity: 0.65 }),
+      expect.objectContaining({ type: 'terrain.surface', surface: 'soil', materialId: 'mandala-farm-earth', intensity: 0.65 }),
       expect.objectContaining({ type: 'terrain.surface', surface: 'paving', material: 'concrete' })
     ]));
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createGlassDrawPool } from './mapGlassQuality';
 import { RenderStyleManager } from '@voxel-studio/render-runtime';
 import { configureSunLight, configureOutdoorSunLight } from './lighting';
 import { OutdoorAtmosphereRuntime } from './outdoorAtmosphereRuntime';
@@ -114,6 +115,7 @@ export class RenderSceneRuntime {
   readonly sunTarget = new THREE.Object3D();
   /** Meshes the runtime style manager is allowed to restyle. */
   readonly meshRegistry = new Map<string, THREE.Mesh>();
+  private drawWithSharedGlass = createGlassDrawPool([]);
   readonly styleManager: RenderStyleManager;
   readonly adapter: RenderRuntimeAdapter;
   readonly hdriSky: HdriSkyController;
@@ -229,6 +231,7 @@ export class RenderSceneRuntime {
     this.unsubscribeContentChanges = null;
     this.volumetricLight?.clear();
     this.meshRegistry.clear();
+    this.drawWithSharedGlass = createGlassDrawPool([]);
     this.adapter.setSceneRoots(
       rendered?.group ?? null,
       rendered?.modelsRoot ?? null,
@@ -289,7 +292,7 @@ export class RenderSceneRuntime {
       ? cameraWaterSurfaceLevel(this.map, this.camera.position.x, this.camera.position.z)
       : null;
     this.adapter.tick(deltaTime, elapsedSeconds, waterLevel);
-    this.adapter.render();
+    this.drawWithSharedGlass(() => this.adapter.render());
   }
 
   interact(position: Vec3, elapsedSeconds: number, waterBodyId: string | null): void {
@@ -353,6 +356,7 @@ export class RenderSceneRuntime {
       for (const material of materials) material.needsUpdate = true;
     }
     this.captureWeatherBase(scheme);
+    this.drawWithSharedGlass = createGlassDrawPool(this.meshRegistry.values());
     this.syncAtmosphereFx();
   }
 
@@ -375,6 +379,7 @@ export class RenderSceneRuntime {
     this.setAtmosphereFxQuality(this.adaptiveQuality);
     this.weather?.setQuality(this.adaptiveQuality);
     this.rendered?.setLightingQuality(this.adaptiveQuality);
+    this.drawWithSharedGlass = createGlassDrawPool(this.meshRegistry.values());
     const ratioScale = 0.74 + this.adaptiveQuality * 0.26;
     this.renderer.setPixelRatio(Math.max(0.85, this.basePixelRatio * ratioScale));
     if (this.width > 0 && this.height > 0) this.setSize(this.width, this.height);
@@ -410,6 +415,7 @@ export class RenderSceneRuntime {
       const mesh = object as THREE.Mesh;
       if (mesh.isMesh && object.userData.editorHelper !== true) this.meshRegistry.set(mesh.uuid, mesh);
     });
+    this.drawWithSharedGlass = createGlassDrawPool(this.meshRegistry.values());
   }
 
   private queueContentRefresh(rendered: RenderedMap): void {

@@ -72,7 +72,7 @@ import {
   type ProjectExportPlan
 } from './projectExport';
 import type { ProjectExportProfile } from '../shared/projectExport';
-import { applyPaletteToModelJson, normalizeColorPalette, type ColorPalette } from '../shared/colorPalette';
+import { applyPaletteToModelJson, normalizeColorPalette, paletteGenerationBrief, type ColorPalette } from '../shared/colorPalette';
 import { worldCapabilitySummary } from '../shared/worldCapabilities';
 import { WorldAgentRunManager } from './worldAgentRuns';
 import { generationTraceId, recordGenerationTrace, withGenerationTrace } from './generationTrace';
@@ -1076,7 +1076,9 @@ async function handleEditorAssets(req: Req, res: Res, store: MapStore, parts: st
     if (!prompt) throw new HttpError(400, 'missing_prompt');
     const mode = normalizeModelGenerationMode(body.mode);
     const colorPalette = body.paletteId ? await store.loadColorPalette(body.paletteId) : null;
-    const generatedModelJson = await generateModel(prompt, { mode });
+    const generationPrompt = colorPalette
+      ? `${prompt}\nChoose matching finishes for ${colorPalette.name}. ${paletteGenerationBrief(colorPalette, prompt)}` : prompt;
+    const generatedModelJson = await generateModel(generationPrompt, { mode });
     const modelJson = colorPalette
       ? applyPaletteToModelJson(generatedModelJson, colorPalette)
       : generatedModelJson;

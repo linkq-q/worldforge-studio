@@ -1,7 +1,8 @@
 import type { EditableMap, MapAsset } from '../shared/map';
 import type { ModelProvider, AgentProgressEvent } from '../shared/protocol';
 import type { ColorPalette } from '../shared/colorPalette';
-import { applyPaletteToModelJson } from '../shared/colorPalette';
+import { applyPaletteToModelJson, paletteGenerationBrief } from '../shared/colorPalette';
+import { materialCatalogBrief } from '../shared/mandalaMaterials';
 import { generateModel, mountModel, replayModel } from './modelApi';
 import { generateMapAssetWithRetry } from './mapAssetGenerationRetry';
 import { recordGenerationTrace } from './generationTrace';
@@ -12,7 +13,9 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
   const seededModelSources = new Map<string, Promise<unknown>>();
   return async (request, report) => {
     recordGenerationTrace('asset.request', request);
-    const generationPrompt = request.prompt;
+    const generationPrompt = colorPalette
+      ? `${request.prompt}\nChoose matching finishes for ${colorPalette.name}. ${paletteGenerationBrief(colorPalette, request.prompt)}`
+      : request.prompt;
     const retryOptions = {
       attempts: 3,
       signal,
@@ -29,7 +32,8 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
       if (!primary) throw new Error('map_asset_generation_failed:mount_source_missing');
       report({ status: 'running', detail: '通过现有 Mount 接口添加固定配件（一次装配请求）' });
       recordGenerationTrace('asset.mount.request', { sourceAssetId: primary.id, name: request.name });
-      generatedModelJson = await mountModel(primary.modelJson, request.prompt, request.prompt, {
+      const accessory = `${generationPrompt}\nWhile building the accessory, put a catalog-material tag with the matching ID on each applicable part. Omit unmatched finishes. ${materialCatalogBrief}`;
+      generatedModelJson = await mountModel(primary.modelJson, accessory, request.prompt, {
         providers: [modelProvider], signal
       });
     } else if (seededFamily) {

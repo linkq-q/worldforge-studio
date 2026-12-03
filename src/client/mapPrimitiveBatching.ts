@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { getMandalaMaterial } from '../shared/mandalaMaterials';
+import { applyAuthoredMaterial, authoredMaterialLayers } from './authoredMaterials';
 import {
   AIPrimitiveBatcher,
   RuntimeIndex
@@ -142,6 +144,7 @@ export async function buildMapPrimitiveBatches(
     onBatchMaterialReady: (material, source, baseRecipe, mesh) => {
       applyCoplanarDepthLayer(material, source);
       applyBaseRecipe(material, baseRecipe, mesh, effectRuntime, surfaceBindings);
+      applyAuthoredMaterial(material, baseRecipe?.materialId);
     }
   });
   batcher.resetScene(root);
@@ -339,6 +342,11 @@ async function prepareTemplate(
     else delete part.materialTagRequiresRuntimeStandalone;
   }
   for (const part of parts) {
+    const finish = getMandalaMaterial(part.mesh?.material.materialId);
+    if (finish) {
+      const recipe = part.materialTagBaseRecipe ?? {};
+      part.materialTagBaseRecipe = { ...recipe, materialId: finish.id, key: `${recipe.key ?? 'default'}:finish=${finish.id}` };
+    }
     const layer = part.mesh?.material.coplanarDepthLayer;
     if (typeof layer !== 'number' || layer <= 0) continue;
     const recipe = part.materialTagBaseRecipe ?? {};
@@ -485,7 +493,7 @@ function applyBaseRecipe(
   if (!recipe) return;
   material.userData.worldforgeBaseMaterialTagRecipe = recipe;
   const effectPackage = recipe.effectPackage as { materialLayers?: Array<{ type: string; params?: Record<string, unknown> }> } | undefined;
-  const layers = effectPackage?.materialLayers ?? [];
+  const layers = authoredMaterialLayers(effectPackage?.materialLayers ?? [], recipe.materialId);
   if (layers.length) {
     effectRuntime.applyToMaterial(material, {
       schemaVersion: '1.0',

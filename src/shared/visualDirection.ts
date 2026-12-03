@@ -1,3 +1,4 @@
+import { getMandalaMaterial } from './mandalaMaterials';
 export const VISUAL_DIRECTION_VERSION = 1 as const;
 
 export const CONTRAST_MODES = ['bright-cartoon', 'colored-shadow', 'dramatic'] as const;
@@ -49,6 +50,7 @@ export interface VisualDirection {
 }
 
 export interface SceneVisualZone {
+  materialId?: string;
   id: string;
   tags: VisualZoneTag[];
   center: [number, number];
@@ -251,6 +253,7 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     radius: numberValue(raw.radius, 8, 0.5, 512),
     intensity: numberValue(raw.intensity, 1, 0, 1),
     ...(material && material !== 'default' ? { material } : {}),
+    ...(getMandalaMaterial(raw.materialId) ? { materialId: String(raw.materialId) } : {}),
     ...(region ? { region } : {}),
     ...(Object.keys(locks).length > 0 ? { locks } : {})
   };

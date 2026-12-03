@@ -40,12 +40,18 @@ describe('interior art direction', () => {
       type: 'interior.art-direction.set',
       artDirection: {
         summary: 'quiet blue room', palette: ['#234567', '#abcdef'], decorDensity: 0.5,
-        surfaces: { floor: { recipe: 'tile.ceramic' } } as never
+        surfaces: { floor: { recipe: 'tile.ceramic', materialId: 'mandala-room-day-floor' },
+          east: { recipe: 'plaster.soft', materialId: 'unknown-future-material' } },
+        rugs: [{ id: 'rug', materialId: 'mandala-alchemy-rug-embroidery', shape: 'rectangle',
+          center: [0, 0], size: [0.4, 0.4], rotation: 0, pattern: 'woven', palette: [], seed: 1 }]
       }
     }]);
 
     expect(result.interiorArtDirection?.summary).toBe('quiet blue room');
     expect(result.interiorArtDirection?.surfaces.floor.recipe).toBe('tile.ceramic');
+    expect(result.interiorArtDirection?.surfaces.floor.materialId).toBe('mandala-room-day-floor');
+    expect(result.interiorArtDirection?.surfaces.east.materialId).toBeUndefined();
+    expect(result.interiorArtDirection?.rugs[0].materialId).toBe('mandala-alchemy-rug-embroidery');
     expect(normalizeMap(result).interiorArtDirection).toEqual(result.interiorArtDirection);
     expect(() => applyMapOperations(createEmptyMap(), [{
       type: 'interior.art-direction.set', artDirection: { summary: 'invalid outdoors' }

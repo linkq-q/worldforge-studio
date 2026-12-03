@@ -1,4 +1,5 @@
 import type { RoomSurface } from './map';
+import { getMandalaMaterial } from './mandalaMaterials';
 
 export const INTERIOR_SURFACE_RECIPES = [
   'paint.solid',
@@ -17,6 +18,7 @@ export const INTERIOR_SURFACE_RECIPES = [
 export type InteriorSurfaceRecipe = typeof INTERIOR_SURFACE_RECIPES[number];
 
 export interface SurfaceFinishRecipe {
+  materialId?: string;
   recipe: InteriorSurfaceRecipe;
   seed: number;
   scale: number;
@@ -28,6 +30,7 @@ export interface SurfaceFinishRecipe {
 }
 
 export interface ProceduralRug {
+  materialId?: string;
   id: string;
   shape: 'rectangle' | 'round' | 'runner';
   center: [number, number];
@@ -146,6 +149,7 @@ export function normalizeInteriorArtDirection(
             : 'border';
           return [{
             id: cleanText(raw.id, `rug-${index + 1}`, 80),
+            ...(getMandalaMaterial(raw.materialId) ? {materialId: raw.materialId} : {}),
             shape,
             center: normalizePair(raw.center, [0, 0], -1, 1),
             size: normalizePair(raw.size, shape === 'runner' ? [0.3, 0.75] : [0.55, 0.42], 0.12, 0.9),
@@ -219,15 +223,17 @@ function normalizeSurfaceFinish(
   const recipe = INTERIOR_SURFACE_RECIPES.includes(value?.recipe as InteriorSurfaceRecipe)
     ? value!.recipe as InteriorSurfaceRecipe
     : fallback;
+  const catalog = getMandalaMaterial(value?.materialId);
   return {
     recipe,
+    ...(catalog ? { materialId: catalog.id } : {}),
     seed: Math.trunc(clampNumber(value?.seed, seed, 0, 0xffffffff)) >>> 0,
     scale: clampNumber(value?.scale, defaultScale(recipe), 0.08, 3),
     rotation: value?.rotation === 90 ? 90 : 0,
     palette: normalizePalette(value?.palette, palette),
     jointWidth: clampNumber(value?.jointWidth, 0.018, 0, 0.12),
     variation: clampNumber(value?.variation, 0.12, 0, 0.35),
-    roughness: clampNumber(value?.roughness, defaultRoughness(recipe), 0.2, 1)
+    roughness: clampNumber(value?.roughness, catalog?.roughness ?? defaultRoughness(recipe), 0.2, 1)
   };
 }
 

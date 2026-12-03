@@ -1,3 +1,4 @@
+import { getMandalaMaterial } from './mandalaMaterials';
 import { thermalErodeInPlace, carveDrainageInPlace } from './terrainErosion';
 import {
   TERRAIN_MIN_HEIGHT,
@@ -79,6 +80,7 @@ export interface TerrainRefinementParams {
 }
 
 export interface TerrainSurfaceParams {
+  materialId?: string;
   surface: TerrainSurfaceKind;
   material?: TerrainSurfaceRecipe;
   region: TerrainRegion;
@@ -194,6 +196,7 @@ export function normalizeTerrainSurfaceParams(value: unknown, map: EditableMap):
   return {
     surface,
     ...(material !== 'default' ? { material } : {}),
+    ...(getMandalaMaterial(input.materialId) ? { materialId: String(input.materialId) } : {}),
     region,
     intensity: clamp(finiteNumber(input.intensity, 1), 0.05, 1),
     zoneId: cleanZoneId(input.zoneId, surfaceZoneId(surface, region)),
@@ -538,6 +541,7 @@ export function applyTerrainSurfaceInPlace(map: EditableMap, value: unknown): Te
     radius: bounds.radius,
     intensity: params.intensity,
     ...(params.material ? { material: params.material } : {}),
+    ...(params.materialId ? { materialId: params.materialId } : {}),
     region: params.region
   };
   const existing = map.visualSemantics.zones.findIndex((item) => item.id === zone.id);

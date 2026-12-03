@@ -22,3 +22,37 @@ const materialById = new Map(MANDALA_MATERIALS.map(material => [material.id, mat
 export function getMandalaMaterial(id: unknown): MandalaMaterial | undefined {
   return typeof id === 'string' ? materialById.get(id) : undefined;
 }
+
+export const materialCatalogBrief = MANDALA_MATERIALS.map(m => `${m.id}=${m.name}`).join(', ');
+export const mapMaterialInstruction = `Use the full shared material catalog while composing the map. Source scenes are provenance only. Reuse suitable finishes across indoor and outdoor settings.
+Assign materialId beside the native recipe on each matching ground area, path, room surface and rug. Specify intended finishes per part in asset prompts (e.g. shed boards, masonry, roof tiles, hardware). Leave unmatched surfaces unassigned.
+Catalog: ${materialCatalogBrief}`;
+
+/** Resolve the model author's selection while node IDs, group ancestry and physical tags are still present. */
+export function bindGeneratedMaterialIds(model: unknown): unknown {
+  type Node = { id: string; parent?: string; tags?: Array<{tag?: string; value?: unknown}>; mesh?: {material?: Record<string, unknown>} };
+  const nodes = (model as {nodes?: Node[]} | null)?.nodes;
+  if (!Array.isArray(nodes)) return model;
+  const byId = new Map(nodes.filter(node => node && typeof node.id === 'string').map(node => [node.id, node]));
+  let changed = false;
+  const result = nodes.map(node => {
+    if (!node?.mesh) return node;
+    let current: Node | undefined = node;
+    let id: string | undefined;
+    const seen = new Set<Node>();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      const tags = Array.isArray(current.tags) ? current.tags : [];
+      const selected = tags.find(t => t?.tag === 'catalog-material');
+      if (selected) { id = getMandalaMaterial(selected.value)?.id; break; }
+      if (current === node && getMandalaMaterial(node.mesh.material?.materialId)) break;
+      if (tags.some(t => t?.tag === 'base' || t?.tag === 'water')) break;
+      current = current.parent ? byId.get(current.parent) : undefined;
+    }
+    const material = node.mesh.material;
+    if (!id || id === material?.materialId) return node;
+    changed = true;
+    return { ...node, mesh: { ...node.mesh, material: { ...material, materialId: id } } };
+  });
+  return changed ? { ...model as object, nodes: result } : model;
+}

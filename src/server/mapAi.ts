@@ -1,3 +1,4 @@
+import { mapMaterialInstruction } from '../shared/mandalaMaterials';
 import {
   applyMapOperations,
   type CodePlanAssetReadyPayload,
@@ -1360,6 +1361,7 @@ function buildSystemPrompt(
       ];
   return [
     ...baseTerrainInstructions,
+    mapMaterialInstruction,
     ...roomInstructions,
     ...refineInstructions,
     ...assetReuseInstructions,

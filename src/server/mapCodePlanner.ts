@@ -1,4 +1,6 @@
 import vm from 'node:vm';
+import { mapMaterialInstruction } from '../shared/mandalaMaterials';
+import { normalizeInteriorArtDirection, type InteriorArtDirectionInput } from '../shared/interiorArtDirection';
 import {
   createId,
   createMapObject,
@@ -318,6 +320,7 @@ interface BridgeInput {
 }
 
 interface RouteInput {
+  materialId?: string;
   id: string;
   name?: string;
   points: Point2[];
@@ -339,6 +342,7 @@ interface RouteNetworkInput {
 }
 
 interface StreetGridInput {
+  materialId?: string;
   id: string;
   region: Point2[];
   direction?: number;
@@ -743,7 +747,8 @@ export async function generateMapCodeSuggestion(
     prompt,
     options.refinableObjectIds,
     options.promptMode
-  );
+  ) + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
+Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.` : '');
   const focalPreference = options.focusPrompt?.trim().slice(0, 300);
   const userPromptMaxChars = clampInteger(
     options.userPromptMaxChars ?? DEFAULT_USER_PROMPT_MAX_CHARS,
@@ -1542,6 +1547,7 @@ function executeMapCodePlanInternal(
         ...normalizeCodeSurfaceParams({
           surface,
           material,
+          materialId: input.materialId,
           // Terrain path regions keep up to 64 points, including the end of a closed or curved guide.
           region: { kind: 'path', points: mapGuidePolyline(guide, 64), width },
           intensity: input.intensity ?? 1,
@@ -1683,6 +1689,17 @@ function executeMapCodePlanInternal(
       return createUrbanLayout(options as UrbanLayoutOptions, getMapBounds(map), map.seed);
     },
     room: indoorRoom ? Object.freeze({ ...indoorRoom, openings: Object.freeze([...roomOpenings]) }) : null,
+    roomFinishes(input: InteriorArtDirectionInput): void {
+      record('roomFinishes');
+      requireIndoorRoom(indoorRoom);
+      const current = map.interiorArtDirection;
+      const artDirection = normalizeInteriorArtDirection({
+        ...current,
+        surfaces: { ...current?.surfaces, ...input.surfaces },
+        rugs: input.rugs ?? current?.rugs
+      }, map.seed);
+      if (artDirection) emitSceneOperation({ type: 'interior.art-direction.set', artDirection });
+    },
     roomPoint(localX: number, localZ: number, height = 0): Point3 {
       record('roomPoint');
       const room = requireIndoorRoom(indoorRoom);
@@ -1994,6 +2011,7 @@ function executeMapCodePlanInternal(
       const params = normalizeCodeSurfaceParams({
         surface,
         material: form?.material,
+        materialId: form?.materialId,
         region: codeTerrainRegion(region),
         intensity,
         zoneId: `code:${cleanId(surfaceId, 'surface')}`,
@@ -2119,6 +2137,7 @@ function executeMapCodePlanInternal(
         width: street.width,
         surface: input.surface,
         material: input.material,
+        materialId: input.materialId,
         intensity: input.intensity,
         tags: street.tags
       }));
@@ -4375,6 +4394,7 @@ Region objects use kind, never type, and must be exactly {kind:'circle',center:[
 Ground objects should use position:[x,z], for example [-21,20] means x=-21,z=20 and samples terrain Y. In [x,y,z], y is vertical height, not z; terrain accepts only boolean true or false, never 'ground'. Use terrain:true with [x,0,z] only when you need an explicit terrain-relative Y offset.
 
 ${CODE_ASSET_PROMPT_CONTRACT}
+
 Declare ${minNewAssets}..${maxNewAssets} requireAsset families and place every declared variant at least once. Each asset prompt describes one standalone reusable object and follows this orientation contract: Y+ up, Z+ front/entrance, X+ right. Keep all coordinates inside the map bounds and return the complete function plan(api).`;
 }
 
@@ -4425,6 +4445,7 @@ The sandbox exposes exactly these 20 keys; write your own other helpers:
 
 Use one object for surface, for example api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its actual ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); use {waterId:stream} in later observations and bridges. Keep display names separate from IDs and reuse returned IDs instead of rewriting them.
 ${CODE_ASSET_PROMPT_CONTRACT}
+
 Declare ${minNewAssets}..${maxNewAssets} useful asset families and place every declared variant at least once. Asset prompts describe one standalone reusable object in English, with Y+ up, Z+ front/entrance and X+ right; names are short Simplified Chinese. Keep every placement inside bounds. Do not invent API names or asset IDs. Return the function only.`;
 }
 
@@ -4479,6 +4500,7 @@ export function buildMapCodePlannerSystemPrompt(
   return `You are WorldForge Studio's procedural environment planner.${scopeContract}${terrainAdaptiveContract}${compositionContract}${densityContract}
 ${CODE_ASSET_LIGHT_CONTRACT}
 ${CODE_ASSET_PROMPT_CONTRACT}
+
 ${CODE_ACTIVITY_CONTRACT()}
 
 ## Output contract
@@ -4572,6 +4594,7 @@ function buildIndoorMapCodePlannerSystemPrompt(
   return `You are WorldForge Studio's procedural indoor-scene planner.${refineContext}
 ${CODE_ASSET_LIGHT_CONTRACT}
 ${CODE_ASSET_PROMPT_CONTRACT}
+
 ${CODE_ACTIVITY_CONTRACT(true)}
 
 ## Output contract
@@ -4583,8 +4606,8 @@ Use api. on every WorldForge call and emit at least one placement or requested r
 This is one standalone parameterized room. Its size is user-owned and must not be changed by Code.
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
-Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme, wallpaper, floor finish, carpet or rug finish.
-The room shell and interior finishes remain owned by existing map systems. Generate furniture, fixtures, doors, windows, wall-mounted objects, ceiling-mounted objects and their functional relationships.
+Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
+When generating a room call api.roomFinishes({surfaces:{floor:{recipe:'wood.plank',materialId:'mandala-room-day-floor'},north:{recipe:'wallpaper.geometric',materialId:'mandala-room-day-leaf'}},rugs:[]}) once with your own matching finishes. Surface keys are north, south, east, west, floor and ceiling. Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
 ## Indoor coordinate API

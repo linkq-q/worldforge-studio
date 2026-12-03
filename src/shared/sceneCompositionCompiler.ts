@@ -453,6 +453,7 @@ function compileZoneTerrain(map: EditableMap, plan: SceneCompositionPlan): MapOp
       operations.push({
         type: 'terrain.surface',
         surface: zone.terrain.surface,
+        ...(zone.terrain.materialId ? { materialId: zone.terrain.materialId } : {}),
         region: terrainRegion,
         intensity: 1,
         zoneId: `composition-surface-${zone.id}`

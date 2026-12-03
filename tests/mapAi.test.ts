@@ -129,6 +129,7 @@ describe('map AI adapter', () => {
 
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(composerRequest.messages[0].content).toContain('Unified scene ownership');
+    expect(composerRequest.messages[0].content).toContain('mandala-farm-grass-fine');
     expect(composerRequest.messages[0].content).toContain('For scenes with multiple functional areas');
     expect(composerRequest.messages[0].content).not.toContain('api.design');
     expect(composerRequest.messages[1].content).toBe('Create a compact ceremonial arena');

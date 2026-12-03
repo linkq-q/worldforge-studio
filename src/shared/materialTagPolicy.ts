@@ -35,7 +35,8 @@ export function isMaterialTagEnabled(value: unknown, policy: MapMaterialTagPolic
 }
 
 export function filterMaterialTags(tags: unknown, policy: MapMaterialTagPolicy): unknown[] {
-  return Array.isArray(tags) ? tags.filter((tag) => isMaterialTagEnabled(tag, policy)) : [];
+  // Catalog selections are already persisted on the mesh. Only physical tags go to the effect compiler.
+  return Array.isArray(tags) ? tags.filter(tag => materialTagSelector(tag) !== 'catalog-material' && isMaterialTagEnabled(tag, policy)) : [];
 }
 
 function normalizeMaterialTagSelector(value: unknown): string | null {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { MANDALA_MATERIALS } from '../src/shared/mandalaMaterials';
 import {
   ChatPartialResponseError,
   generateModel,
@@ -516,11 +517,30 @@ describe('model API adapter', () => {
     const vocabulary = JSON.parse(body).materialTags;
     expect(vocabulary.version).toBe('material-tags-v1');
     expect(vocabulary.tags.base.values).toContain('fabric');
+    expect(vocabulary.tags['catalog-material'].values).toEqual(MANDALA_MATERIALS.map(m => m.id));
     expect(vocabulary.tags.base.variantEnum).toContain('red-white-vertical');
     expect(vocabulary.tags.base.runtime).toBeUndefined();
     expect(vocabulary.tags.base.sim).toBeUndefined();
     expect(vocabulary.tags.poison).toBeUndefined();
     expect(body.length).toBeLessThan(10_000);
+  });
+
+  it('persists authored finishes per part without guessing a finish for missing surfaces', async () => {
+    const finish = 'mandala-alchemy-floorboards';
+    const nodes = [
+      { id: 'deck', tags: [{tag: 'catalog-material', value: finish}] },
+      { id: 'boards', parent: 'deck', mesh: {type: 'box', material: {color: 123}} },
+      { id: 'brass', parent: 'deck', tags: [{tag:'catalog-material', value:'mandala-alchemy-gold'}], mesh: {type:'box'} },
+      { id: 'water', parent:'deck', tags: [{tag:'water', value:'pool'}], mesh: {type:'box'} },
+      { id: 'slide', tags: [{tag:'catalog-material', value:'unknown-plastic'}], mesh: {type:'box'} }
+    ];
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('data: '+JSON.stringify({stage:'result', done:true, modelJson:{nodes}})+'\n\n'));
+    const result = await generateModel('deck with waterslide', {fetchImpl, providers:['gpt']});
+    expect(result).toEqual({nodes: [nodes[0],
+      {...nodes[1], mesh:{type:'box', material:{color:123, materialId:finish}}},
+      {...nodes[2], mesh:{type:'box', material:{materialId:'mandala-alchemy-gold'}}},
+      nodes[3], nodes[4]
+    ]});
   });
 
   it('lifts dark inherited foliage colors without changing bark colors', async () => {

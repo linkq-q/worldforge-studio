@@ -324,6 +324,7 @@ describe('RenderSceneRuntime sizing', () => {
     const outdoorShadows = { clear: vi.fn(), apply: vi.fn() };
     const runtime = Object.assign(Object.create(RenderSceneRuntime.prototype), targets, {
       renderer: { shadowMap: { type: THREE.PCFSoftShadowMap } },
+      meshRegistry: new Map(),
       rendered: { ...rendered, group, modelsRoot },
       adapter: { ...adapter, applyOutdoorLighting: vi.fn() },
       outdoorMaterials: { clear: vi.fn(), apply: vi.fn() },
@@ -405,6 +406,7 @@ describe('RenderSceneRuntime sizing', () => {
       renderer,
       adapter,
       atmosphereFx: { setQuality: vi.fn() },
+      meshRegistry: new Map(),
       rendered: { setLightingQuality: vi.fn(), setSandFlowStrength: vi.fn() },
       camera: { aspect: 1, updateProjectionMatrix: vi.fn() },
       basePixelRatio: 2,
@@ -505,6 +507,7 @@ describe('rain water ripples', () => {
         render: vi.fn()
       },
       rainRippleBudget: 1,
+      drawWithSharedGlass: (draw: () => void) => draw(),
       rainRippleSequence: 0
     }) as RenderSceneRuntime;
 

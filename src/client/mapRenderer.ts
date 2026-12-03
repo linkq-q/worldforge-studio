@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
+import { createGlassQualityControl } from './mapGlassQuality';
 import { mapOceanCoast, sampleCoastGrid, type CoastGrid, type OceanCoastField } from '../shared/oceanCoast';
 import {
   getMapPlayerMetrics,
@@ -235,6 +237,19 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   root.add(modelsRoot);
   const pickables: THREE.Object3D[] = [];
   const assets = new Map((map.assets ?? []).map((asset) => [asset.id, asset]));
+  const finishIds = new Set([
+    ...map.visualSemantics.zones.map(zone => zone.materialId),
+    ...ROOM_SURFACES.map(side => activeInteriorSurfaceFinish(map.interiorArtDirection, side)?.materialId),
+    ...activeInteriorRugs(map.interiorArtDirection).map(rug => rug.materialId)
+  ].filter((id): id is string => Boolean(id)));
+  for (const assetId of new Set(map.objects.filter(o => o.visible && o.assetId).map(o => o.assetId!))) {
+    const model = assets.get(assetId)?.modelJson as {nodes?: Array<{mesh?: {material?: {materialId?: string}}}>} | undefined;
+    if (Array.isArray(model?.nodes)) for (const node of model.nodes) {
+      const id = node?.mesh?.material?.materialId;
+      if (id) finishIds.add(id);
+    }
+  }
+  if (finishIds.size) await Promise.all([...finishIds].map(id => loadAuthoredImage(id)?.catch(error => console.warn('表面纹理加载失败', id, error))));
   const roomShell = buildRoomShell(map);
   if (roomShell) modelsRoot.add(roomShell.group);
   const proceduralRugs = buildProceduralRugs(map);
@@ -354,6 +369,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   );
   modelsRoot.add(instancing.root);
   await populateObjectVisuals(map, assets, objectGroups, instancing.handledObjectIds);
+  const setGlassQuality = createGlassQualityControl(modelsRoot);
   const objectVisualFinishedAt = performance.now();
   if (options.motionAdapter) {
     for (const object of map.objects) {
@@ -501,7 +517,11 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     },
     setRoomWallDisplayMode: (mode, camera) => roomShell?.setDisplayMode(mode, camera),
     setLightingTimeOfDay: (value) => { artTimeOfDay = value; localLights.setTimeOfDay(value); },
-    setLightingQuality: (value) => { artQuality = value; localLights.setQuality(value); },
+    setLightingQuality: (value) => {
+      artQuality = value;
+      localLights.setQuality(value);
+      setGlassQuality(value);
+    },
     setLightingSoloObjectId: (value) => localLights.setSoloObjectId(value),
     setLightingHelpersVisible: (visible) => { lightHelpers.group.visible = visible; },
     interactGrass: (position, elapsedSeconds) => grass?.interact(position, elapsedSeconds),
@@ -584,7 +604,7 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
     const finish = activeInteriorSurfaceFinish(map.interiorArtDirection, segment.surface);
     const glass = finish?.recipe === 'glass.panel';
     const parameters = {
-      color: map.box.colors[segment.surface], map: createSurfaceTexture(map, segment.surface, segment),
+      color: finish?.materialId ? '#ffffff' : map.box.colors[segment.surface], map: createSurfaceTexture(map, segment.surface, segment),
       roughness: finish?.roughness ?? 0.82, metalness: 0, side: THREE.DoubleSide,
       // Keep dark indoor shells readable without flattening the authored light pools.
       emissive: segment.surface === 'floor' ? '#2b211d' : '#101519',
@@ -677,6 +697,8 @@ function applyTerrainGrassTint(
   grassColor.lerp(rootColor, 0.58);
   const color = new THREE.Color();
   const terrainColor = createTerrainColorSampler(map, palette, Boolean(surfaceWeight), surfaceWeight);
+  const coverage = authoredTerrainCoverage.get((mesh.material as THREE.MeshStandardMaterial).map?.image);
+  const white = new THREE.Color(0xffffff);
   const sampleColor = (x: number, y: number, z: number): THREE.Color => {
     const base = terrainColor(x, y, z, geometry.userData.oceanCoast ? y : undefined);
     color.setRGB(base[0], base[1], base[2]);
@@ -685,6 +707,13 @@ function applyTerrainGrassTint(
       const density = grassDensity > 0 ? grassDensity * grassSurfaceCoverage(map, x, z) : 0;
       const transition = density * density * (3 - 2 * density);
       color.lerp(grassColor, transition * style.groundTintStrength);
+    }
+    if (coverage) {
+      const u = Math.floor((x / map.box.size[0] + 0.5) * coverage.width);
+      const v = Math.floor((0.5 - z / map.box.size[2]) * coverage.height);
+      if (u >= 0 && u < coverage.width && v >= 0 && v < coverage.height) {
+        color.lerp(white, coverage.data[(v * coverage.width + u) * 4 + 3] / 255);
+      }
     }
     return color;
   };
@@ -758,7 +787,7 @@ function buildRoadMaterialBodies(map: EditableMap, style = DEFAULT_RUNTIME_TERRA
   const instances = new Map<string, THREE.Matrix4[]>();
   const transform = new THREE.Object3D();
   for (const zone of map.visualSemantics.zones) {
-    if (zone.region?.kind !== 'path' || !zone.material || placed > 4500) continue;
+    if (zone.materialId || zone.region?.kind !== 'path' || !zone.material || placed > 4500) continue;
     const recipe = detail[zone.material];
     if (!recipe) continue;
     const matrices = instances.get(zone.material) ?? [];
@@ -864,7 +893,7 @@ function buildRoadSurfaceOverlays(
   for (const zone of map.visualSemantics.zones) {
     const runtime = zone as RuntimeRoadZone;
     const isBrick = zone.material === 'brick-paver';
-    if ((!isBrick && !runtime.forceRoadOverlay) || !zone.material || zone.material === 'default'
+    if (zone.materialId || (!isBrick && !runtime.forceRoadOverlay) || !zone.material || zone.material === 'default'
       || zone.region?.kind !== 'path' || zone.region.points.length < 2) continue;
     if (isBrick) textures ??= createBrickRoadOverlayTextures(style);
     const points = zone.region.points;
@@ -2309,6 +2338,9 @@ function cloneAssetVisual(template: THREE.Group): THREE.Group {
     mesh.material = Array.isArray(mesh.material)
       ? mesh.material.map((material) => material.clone())
       : mesh.material.clone();
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      applyAuthoredMaterial(material, mesh.userData.authoredMaterialId);
+    }
   });
   return clone;
 }
@@ -2346,7 +2378,7 @@ function applyRoomShellPalette(roomShell: RoomShellRender, map: EditableMap, pal
         previous.dispose();
       }
       // The texture already contains palette colors; tinting it again changes them.
-      material.color.set(palette ? '#FFFFFF' : map.box.colors[surface]);
+      material.color.set(palette || activeInteriorSurfaceFinish(map.interiorArtDirection, surface)?.materialId ? '#FFFFFF' : map.box.colors[surface]);
       material.needsUpdate = true;
     });
   }
@@ -3167,11 +3199,17 @@ function createSurfaceTexture(
       drawSemanticTerrainSurface(ctx, map, canvas.width, canvas.height, terrainStyle);
       drawProceduralTerrainDetail(ctx, map, terrainStyle, canvas.width, canvas.height, surfaceWeight);
       drawTerrainRecipeDetails(ctx, map, canvas.width, canvas.height, 'color', terrainStyle);
+      drawAuthoredTerrainFinishes(ctx, map, textureSize);
     }
     const finish = surface !== 'terrain'
       ? activeInteriorSurfaceFinish(map.interiorArtDirection, surface as RoomSurface)
       : undefined;
     if (finish) drawSurfaceFinish(ctx, finish, surfaceDimensions(map, surface as RoomSurface), canvas.width, canvas.height);
+    if (finish?.materialId) {
+      const [w, h] = surfaceDimensions(map, surface as RoomSurface);
+      const pattern = authoredPattern(ctx, finish.materialId, [textureSize / w, textureSize / h]);
+      if (pattern) { ctx.fillStyle = pattern; ctx.fillRect(0, 0, textureSize, textureSize); }
+    }
     if (surface !== 'terrain' || !surfaceWeight) drawSubtleGrid(ctx, canvas.width, canvas.height);
     for (const stroke of map.paintStrokes) {
       if (stroke.surface !== surface && !(surface === 'terrain' && stroke.surface === 'floor')) continue;
@@ -3341,7 +3379,7 @@ function buildProceduralRugs(map: EditableMap): THREE.Group | null {
       ? new THREE.CircleGeometry(Math.min(width, depth) / 2, 40)
       : new THREE.PlaneGeometry(width, depth);
     const material = new THREE.MeshStandardMaterial({
-      map: createRugTexture(rug), roughness: 0.96, metalness: 0, side: THREE.DoubleSide
+      map: createRugTexture(rug, width, depth), roughness: 0.96, metalness: 0, side: THREE.DoubleSide
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `proceduralRug:${rug.id}`;
@@ -3359,7 +3397,7 @@ function buildProceduralRugs(map: EditableMap): THREE.Group | null {
   return group;
 }
 
-function createRugTexture(rug: ProceduralRug): THREE.CanvasTexture {
+function createRugTexture(rug: ProceduralRug, width: number, depth: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 384;
   canvas.height = 256;
@@ -3391,6 +3429,8 @@ function createRugTexture(rug: ProceduralRug): THREE.CanvasTexture {
       }
       ctx.globalAlpha = 1;
     }
+    const pattern = authoredPattern(ctx, rug.materialId, [canvas.width / width, canvas.height / depth]);
+    if (pattern) { ctx.fillStyle = pattern; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -3496,6 +3536,36 @@ const TERRAIN_BUMP_COLORS: Record<TerrainDetailSurface, string> = {
 
 function streamedSoilOverlayOwnsPaint(zone: SceneVisualZone): boolean {
   return Boolean((zone as RuntimeRoadZone).clipRoadToTerrain && zone.material === 'compacted-earth');
+}
+
+const authoredTerrainCoverage = new WeakMap<HTMLCanvasElement, ImageData>();
+
+function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: EditableMap, size: number): void {
+  const first = map.visualSemantics.zones.findIndex(z => z.materialId);
+  if (first < 0) return;
+  const layer = document.createElement('canvas'), mask = document.createElement('canvas');
+  for (const canvas of [layer, mask]) canvas.width = canvas.height = size;
+  const composite = layer.getContext('2d'), brush = mask.getContext('2d');
+  if (!composite || !brush) return;
+  for (const zone of map.visualSemantics.zones.slice(first)) {
+    if (!zone.materialId && !zone.tags.some(t => ['soil','grass','rocky','paving','sand','snow'].includes(t))) continue;
+    brush.clearRect(0, 0, size, size);
+    drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
+    const pattern = authoredPattern(brush, zone.materialId, [size / map.box.size[0], size / map.box.size[2]]);
+    if (pattern) {
+      brush.globalCompositeOperation = 'source-in';
+      brush.fillStyle = pattern;
+      brush.fillRect(0, 0, size, size);
+      brush.globalCompositeOperation = 'source-over';
+    }
+    composite.globalCompositeOperation = pattern ? 'source-over' : 'destination-out';
+    composite.drawImage(mask, 0, 0);
+  }
+  ctx.drawImage(layer, 0, 0);
+  // A catalog tile has its own albedo. Neutralize the native terrain tint under the same painted mask.
+  mask.width = mask.height = Math.min(256, size);
+  brush.drawImage(layer, 0, 0, mask.width, mask.height);
+  authoredTerrainCoverage.set(ctx.canvas, brush.getImageData(0, 0, mask.width, mask.height));
 }
 
 function drawSemanticTerrainSurface(

@@ -895,6 +895,25 @@ describe('structured map water rendering', () => {
     rendered.dispose();
   });
 
+  it('keeps different generated finishes in separate batches before any render scheme is applied', async () => {
+    const map = createEmptyMap('materials', 'generated-finishes');
+    const ids = ['mandala-alchemy-floorboards', 'mandala-alchemy-gold'];
+    map.assets = [{
+      id: 'bench', name: 'bench', prompt: 'bench', mode: 'voxel', createdAt: 1, updatedAt: 1,
+      colliderPlan: {version: 1, boxes: [], sourceMeshCount: 2, candidateCount: 2, fallbackUsed: false},
+      modelJson: {nodes: ids.map((materialId, i) => ({
+        id: 'part-' + i, transform: {pos: [0, i * 2, 0]},
+        mesh: {type: 'box', params: {width: 1, height: 1, depth: 1}, material: {materialId}}
+      }))}
+    }];
+    map.objects = [createTestObject('a', 'bench'), createTestObject('b', 'bench')];
+    const rendered = await buildEditableMapGroup(map);
+    const materials = rendered.getRuntimeBatchMeshes().map(mesh => (mesh as THREE.Mesh).material as THREE.Material);
+    expect(materials.map(m => m.userData.worldforgeBaseMaterialTagRecipe.materialId).sort()).toEqual(ids);
+    for (const m of materials) expect(m.customProgramCacheKey()).toContain('wf-finish-');
+    rendered.dispose();
+  });
+
   it('instances four safe copies and keeps editable object transform bindings', async () => {
     const map = createEmptyMap('dense', 'map-instanced-assets');
     const now = Date.now();

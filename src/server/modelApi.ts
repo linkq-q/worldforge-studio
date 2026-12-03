@@ -12,6 +12,7 @@ import {
 import materialTagVocabulary from '@voxel-studio/render-runtime/model/material-tags-v1.json';
 import type { ModelGenerationMode } from '../shared/modelGenerationMode';
 import { enforceReadableFoliageColors } from '../shared/modelColorPolicy';
+import { bindGeneratedMaterialIds, MANDALA_MATERIALS, materialCatalogBrief } from '../shared/mandalaMaterials';
 import { generationTraceId, recordGenerationTrace } from './generationTrace';
 import { currentCodexRun, requestCodexCompletion } from './codexBridge';
 
@@ -169,7 +170,7 @@ export async function mountModel(primary: unknown, secondary: unknown, descripti
   if (!response.ok || !data.ok || !Array.isArray(data.modelJson?.nodes) || !data.modelJson.nodes.length) {
     throw new Error(`map_asset_generation_failed:mount:${data.error ?? response.status}`);
   }
-  return data.modelJson;
+  return bindGeneratedMaterialIds(data.modelJson);
 }
 
 export async function generateModel(description: string, options: ModelApiOptions = {}): Promise<unknown> {
@@ -211,7 +212,7 @@ export async function generateModel(description: string, options: ModelApiOption
         errors.push(`${provider}: ${parsed.error}`);
         continue;
       }
-      if (parsed.modelJson) return enforceReadableFoliageColors(parsed.modelJson);
+      if (parsed.modelJson) return bindGeneratedMaterialIds(enforceReadableFoliageColors(parsed.modelJson));
       errors.push(`${provider}: 未返回模型数据`);
     } catch (error) {
       recordGenerationTrace('model.error', { requestId, elapsedMs: Date.now() - started, error });
@@ -241,7 +242,7 @@ export async function replayModel(
     const raw = await response.text();
     recordGenerationTrace('model.response', { requestId, status: response.status, elapsedMs: Date.now() - started, raw });
     const json = JSON.parse(raw) as { ok?: boolean; modelJson?: unknown; error?: string };
-    if (response.ok && json.ok && json.modelJson) return enforceReadableFoliageColors(json.modelJson);
+    if (response.ok && json.ok && json.modelJson) return bindGeneratedMaterialIds(enforceReadableFoliageColors(json.modelJson));
     throw new Error(json.error ?? `HTTP ${response.status}`);
   } catch (error) {
     recordGenerationTrace('model.error', { requestId, elapsedMs: Date.now() - started, error });
@@ -274,7 +275,7 @@ export async function refineModel(modelJson: unknown, description: string, optio
       const raw = await resp.text();
       recordGenerationTrace('model.response', { requestId, status: resp.status, elapsedMs: Date.now() - started, raw });
       const json = JSON.parse(raw) as { ok?: boolean; modelJson?: unknown; error?: string };
-      if (resp.ok && json.ok && json.modelJson) return enforceReadableFoliageColors(json.modelJson);
+      if (resp.ok && json.ok && json.modelJson) return bindGeneratedMaterialIds(enforceReadableFoliageColors(json.modelJson));
       errors.push(`${provider}: ${json.error ?? `HTTP ${resp.status}`}`);
     } catch (error) {
       recordGenerationTrace('model.error', { requestId, elapsedMs: Date.now() - started, error });
@@ -623,6 +624,9 @@ function compactMaterialTagVocabulary(value: unknown): unknown {
         .map((field) => [field, source[field]]));
       return [name, compact];
     }));
-  return { version: vocabulary.version, tags };
+  return { version: vocabulary.version, tags: { ...tags, 'catalog-material': {
+    mode: 'enum', status: 'implemented', inherits: true, values: MANDALA_MATERIALS.map(m => m.id),
+    description: `Assign a fitting finish alongside each part's physical base tag. Reuse indoor and outdoor sources freely by surface and color. Group only identical surfaces. Omit if unmatched. ${materialCatalogBrief}`
+  } } };
 }
 

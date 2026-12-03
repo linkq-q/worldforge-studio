@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyAuthoredMaterial } from './authoredMaterials';
 import { enforceReadableFoliageColors } from '../shared/modelColorPolicy';
 import { MODEL_API_BASE } from '../shared/protocol';
 import { resolveModelZFighting } from './modelZFighting';
@@ -61,6 +62,7 @@ interface ModelNode {
     params?: Record<string, unknown>;
     color?: number;
     material?: {
+      materialId?: string;
       color?: number;
       roughness?: number;
       metalness?: number;
@@ -105,6 +107,7 @@ export async function buildModelGroupWithNodes(modelJson: unknown, runtimeOverri
       : new THREE.Group();
     object.name = node.id;
     object.userData.nodeId = node.id;
+    if (node.mesh?.material?.materialId) object.userData.authoredMaterialId = node.mesh.material.materialId;
     if (Array.isArray(node.tags)) object.userData.materialTags = structuredClone(node.tags);
     const transform = node.transform ?? {};
     const pos = transform.pos ?? [0, 0, 0];
@@ -388,6 +391,7 @@ function makeMaterial(mesh: NonNullable<ModelNode['mesh']>): THREE.MeshStandardM
     side: zeroThickness ? THREE.DoubleSide : THREE.FrontSide
   });
   if (mat.coplanarDepthLayer !== undefined) material.userData.coplanarDepthLayer = mat.coplanarDepthLayer;
+  applyAuthoredMaterial(material, mat.materialId);
   return material;
 }
 
