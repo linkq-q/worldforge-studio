@@ -4,11 +4,28 @@ import materialTagVocabulary from '@voxel-studio/render-runtime/model/material-t
 import { RuntimeIndex } from '@voxel-studio/render-runtime';
 import { compileModelMaterialTags } from '@voxel-studio/render-runtime/effects';
 import { WorldForgeMaterialTagRuntime } from '../src/client/materialTagRuntimeAdapter';
+import { applyAuthoredMaterial, authoredMaterialLayers } from '../src/client/authoredMaterials';
 import { buildMapPrimitiveBatches } from '../src/client/mapPrimitiveBatching';
 import { normalizeMaterialTagPolicy, type MapMaterialTagPolicy } from '../src/shared/materialTagPolicy';
 import type { MapAsset } from '../src/shared/map';
 
 describe('WorldForge material tag runtime', () => {
+  it.each([undefined, 'red-white-vertical', 'red-white-horizontal', 'blue-white-vertical', 'red-white-checker'])(
+    'renders %s fabric without forcing red stripes over model colors', variant => {
+      const model = {name: 'canvas', parts: [{id: 'cloth', isGroup: false, mesh: {type: 'box'},
+        tags: [{tag: 'base', value: 'fabric', variant}]}]};
+      const layers = compileModelMaterialTags(model, materialTagVocabulary).byPartId.get('cloth')!.effectPackage!.materialLayers!;
+      const material = new THREE.MeshStandardMaterial({color: 0x84997d});
+      applyAuthoredMaterial(material, 'mandala-farm-fabric');
+      const keep = variant === 'blue-white-vertical' || variant === 'red-white-checker';
+      const filtered = authoredMaterialLayers(layers, 'mandala-farm-fabric', material);
+      expect(filtered).toHaveLength(keep ? 1 : 0);
+      expect(material.customProgramCacheKey().includes('wf-canvas')).toBe(!keep);
+      expect(material.color.getHex()).toBe(0x84997d);
+      material.dispose();
+    }
+  );
+
   it('uses hybrid glass for small voxel containers and physical transmission for large panes', () => {
     const scene = new THREE.Scene();
     const modelsRoot = new THREE.Group();

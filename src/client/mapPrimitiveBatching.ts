@@ -493,7 +493,7 @@ function applyBaseRecipe(
   if (!recipe) return;
   material.userData.worldforgeBaseMaterialTagRecipe = recipe;
   const effectPackage = recipe.effectPackage as { materialLayers?: Array<{ type: string; params?: Record<string, unknown> }> } | undefined;
-  const layers = authoredMaterialLayers(effectPackage?.materialLayers ?? [], recipe.materialId);
+  const layers = authoredMaterialLayers(effectPackage?.materialLayers ?? [], recipe.materialId, material);
   if (layers.length) {
     effectRuntime.applyToMaterial(material, {
       schemaVersion: '1.0',

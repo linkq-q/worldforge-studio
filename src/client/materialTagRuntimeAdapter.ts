@@ -153,7 +153,7 @@ export class WorldForgeMaterialTagRuntime {
         object.userData.nodeId = globalPartId;
         object.userData.partId = rawPartId;
         let applied = false;
-        const materialLayers = authoredMaterialLayers(entry.effectPackage?.materialLayers ?? [], object.userData.authoredMaterialId);
+        const materialLayers = authoredMaterialLayers(entry.effectPackage?.materialLayers ?? [], object.userData.authoredMaterialId, (object as THREE.Mesh).material);
         if (materialLayers.length) {
           const appliedEffect = this.slotManager.applyPackage(
             { object, partId: globalPartId, nodeId: globalPartId },

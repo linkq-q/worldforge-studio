@@ -32,11 +32,38 @@ export function authoredPattern(ctx: CanvasRenderingContext2D, id: string | unde
 
 const textures = new Map<string, {texture: THREE.Texture; ready: {value: boolean}; users: number}>();
 
-/** A baked pattern already includes the wood grain or masonry texture. Keep other effects. */
-export function authoredMaterialLayers<T>(layers: T[], id: unknown): T[] {
+/** Resolve the compiled layer too, so inherited and unqualified fabric tags match explicit stripes. */
+export function authoredMaterialLayers<T>(layers: T[], id: unknown, target: THREE.Material | THREE.Material[]): T[] {
   const recipe = getMandalaMaterial(id);
-  if (!recipe || recipe.method === '原模型基色') return layers;
-  return layers.filter(layer => (layer as {type?: string} | null)?.type !== 'Triplanar');
+  return layers.filter(layer => {
+    const effect = layer as {type?: string; params?: {pattern?: number; colorLo?: number[]}} | null;
+    if (effect?.type !== 'Triplanar') return true;
+    if (recipe && recipe.method !== '原模型基色') return false;
+    const { pattern, colorLo } = effect.params ?? {};
+    // Voxel fabric presets 7/8 are vertical/horizontal. Keep checks and other stripe colors.
+    if ((pattern !== 7 && pattern !== 8) || !colorLo ||
+        colorLo[0] !== 0.78 || colorLo[1] !== 0.035 || colorLo[2] !== 0.025) return true;
+    if (!recipe || recipe.category === '织物') {
+      for (const material of Array.isArray(target) ? target : [target]) applyCanvasFinish(material);
+    }
+    return false;
+  });
+}
+
+function applyCanvasFinish(material: THREE.Material): void {
+  if (!(material instanceof THREE.MeshStandardMaterial)) return;
+  // Use the finish slot so a catalog swatch cannot flatten the original panel and trim colors.
+  addMaterialShaderPatch(material, 'wf-authored-finish', shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 wfCanvasUv;')
+      .replace('#include <project_vertex>', 'wfCanvasUv = uv;\n#include <project_vertex>');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 wfCanvasUv;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 thread = wfCanvasUv * 72.0;
+        vec2 fade = 1.0 - smoothstep(vec2(0.12), vec2(0.45), fwidth(thread));
+        diffuseColor.rgb *= 0.98 + 0.028 * dot(sin(thread * 6.283185), fade);`);
+  }, { order: 800, cacheKey: () => 'wf-canvas' });
 }
 
 /** Apply one shared texture per catalog ID. No instance masks or per-object render rules. */
