@@ -9,7 +9,7 @@ describe('Scene Code API contracts', () => {
       createEmptyMap(), [], 0, 16, 'scene', 'generate', '热带雨林神庙遗迹', [], 'main'
     );
     expect(prompt).toContain('slope (degrees: 0 flat, 30 steep)');
-    expect(prompt).toContain('maxPoints is only an upper bound');
+    expect(prompt).toContain('maxPoints is a ceiling');
   });
 
   it('preserves surface options in both object and named-object calls', () => {
@@ -131,7 +131,7 @@ describe('Scene Code API contracts', () => {
   it('asks for focused asset descriptions and rejects empty descriptions before any paid call', async () => {
     for (const mode of ['main', 'minimal', 'standard'] as const) {
       expect(buildMapCodePlannerSystemPrompt(createEmptyMap(), [], 0, 16, 'scene', 'generate', '', [], mode))
-        .toContain('Keep asset descriptions focused');
+        .toContain('Asset descriptions cover identity');
     }
     const fetchImpl = vi.fn();
     const createAsset = vi.fn();

@@ -265,8 +265,39 @@ describe('urban road, block and parcel geometry', () => {
     expect(() => createUrbanLayout({}, { ...bounds, minX: -1e308, maxX: 1e308 })).toThrow('invalid_urban_layout');
     expect(() => createUrbanLayout({ roadWidth: Infinity }, bounds)).toThrow('invalid_urban_layout');
     expect(() => createUrbanLayout({ pattern: 'anything' as never }, bounds)).toThrow('invalid_urban_layout');
+    expect(() => createUrbanLayout({ pattern: 'compound', facing: 'sideways' as never }, bounds)).toThrow('invalid_urban_layout');
     expect(() => createUrbanLayout({}, { ...bounds, minX: 90 })).toThrow('invalid_urban_layout');
     expect(() => createUrbanLayout({ region: [[0, 0], [10, 0], [4, 4], [10, 10], [0, 10]] }, bounds)).toThrow('invalid_urban_layout_region');
     expect(() => createUrbanLayout({ region: [[0, 0], [1, 1], [2, 2]] }, bounds)).toThrow('invalid_urban_layout_region');
+  });
+
+  it('rings compound parcels around an open court inside one perimeter lane', () => {
+    const compound = (options: UrbanLayoutOptions = {}) => createUrbanLayout({
+      size: [34, 30], roadWidth: 3, arterialWidth: 3.5, parcelWidth: 8, parcelDepth: 5, setback: 0.5,
+      ...options, pattern: 'compound'
+    }, bounds, 7);
+    const layout = compound();
+    expect(compound()).toEqual(layout);
+    expect(layout.roads).toHaveLength(1);
+    expect(layout.roads[0].closed).toBe(true);
+    expect(layout.blocks).toHaveLength(1);
+    expect(layout.parcels.length).toBeGreaterThanOrEqual(6);
+    expect(layout.court?.length).toBeGreaterThanOrEqual(3);
+    for (const parcel of layout.parcels) {
+      for (const point of parcel.points) {
+        for (let index = 0; index < layout.blocks[0].points.length; index++) {
+          expect(cross(layout.blocks[0].points[index], layout.blocks[0].points[(index + 1) % layout.blocks[0].points.length], point)).toBeGreaterThanOrEqual(-1e-5);
+        }
+      }
+      expect(overlaps(parcel.points, layout.court!)).toBe(false);
+    }
+    const [cx, cz] = layout.blocks[0].center;
+    for (const facing of ['outward', 'inward'] as const) {
+      for (const parcel of compound({ facing }).parcels) {
+        const forward: Point = [Math.sin(parcel.rotationY), Math.cos(parcel.rotationY)];
+        const towardCourt = (cx - parcel.center[0]) * forward[0] + (cz - parcel.center[1]) * forward[1];
+        expect(facing === 'inward' ? towardCourt : -towardCourt).toBeGreaterThan(0);
+      }
+    }
   });
 });

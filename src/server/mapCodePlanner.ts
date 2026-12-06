@@ -1,5 +1,6 @@
 import vm from 'node:vm';
-import { mapMaterialInstruction } from '../shared/mandalaMaterials';
+import { getMandalaMaterial, mapMaterialInstruction } from '../shared/mandalaMaterials';
+import { pointInPolygon } from '../shared/mapLayout';
 import { normalizeInteriorArtDirection, type InteriorArtDirectionInput } from '../shared/interiorArtDirection';
 import {
   createId,
@@ -131,7 +132,7 @@ const MAX_GRASS_FIELD_RESOLUTION = 64;
 const MAX_LAYOUT_ITEMS = 64;
 const MAX_LAYOUT_ITERATIONS = 512;
 const MAX_SPATIAL_QUERIES = 128;
-const CODE_ASSET_PROMPT_CONTRACT = 'Keep asset descriptions focused on identity, structure, openings, joining faces, proportions, orientation and useful detail. Use enough text to specify the object; omit repeated boilerplate and unrelated scene layout. Asset descriptions are preserved in full without a per-asset character limit.';
+const CODE_ASSET_PROMPT_CONTRACT = 'Asset descriptions cover identity, structure, openings, joining faces, proportions, orientation and useful detail; omit boilerplate and unrelated layout. They are kept in full, with no per-asset limit.';
 const REFINE_ASSET_CATALOG_LIMIT = 64;
 const EXECUTION_REPAIR_MAX_TOKENS = 8_000;
 const ASSET_SEMANTIC_SNAPSHOT_MAX_CHARS = 900;
@@ -148,11 +149,11 @@ const MAIN_MAP_CODE_API_KEYS = [
   'surface', 'water', 'route', 'grass', 'environmentSample', 'sampleProbabilityField',
   'requireAsset', 'asset', 'place', 'cluster', 'foundation', 'ramp', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
 ] as const;
-const URBAN_LAYOUT_CONTRACT = `Urban morphology: api.urbanLayout({id?,pattern:'grid'|'radial'|'branching'|'organic',center?:[x,z],size?:[width,depth],rotation?:degrees,region?:[[x,z],...],blockSize?:number|[width,depth],roadWidth?,arterialWidth?,irregularity?:0..1,parcelWidth?,parcelDepth?,setback?,rings?,spokes?,seed?}) returns geometry only: roads {id,points,width,kind,closed}, blocks {id,points,center}, parcels {id,blockId,roadId,center,width,depth,rotationY,front,points}. region is convex; compose connected districts for concave sites. Use api.seed plus district offsets, never a constant seed. No terrain, roads or buildings are emitted automatically.
-For settlements, city ruins or network-and-cell analogies, plan streets/blocks/parcels before landmarks. Briefly comment era/state, morphology, boundary and frontage. A city name asks for urban fabric. Choose grid for planned alignment, radial for hubs, branching for subdivision, organic for inherited irregular fabric and three-way junctions. Include organic/branching fabric unless a uniform planned grid was requested; modern architecture alone does not imply grids. Follow river bends and develop both banks. A circuit maps traces to roads, components to parcels. Bounded custom code can express other topology.
-Design connected fabric, not isolated boxes with perimeter roads. Sample terrain and water before choosing district sites. Prefer one organic site with a terrain-shaped convex region; vary families within shared streets. For compact fabric use 2–3m local streets beside 6–8m frontages, few 3–5m main streets and 0.3–0.6m setbacks. Budget block depth: blockSize - roadWidth - 2*setback; two frontage rows need about twice parcelDepth. Inspect parcels and adjust dimensions instead of discarding most lots. Fill frontage; reserve explicit parks, landmarks and alleys. Judge density by building footprint/usable land, not counts of foundations, columns or trees. Fit complete building families close to parcel dimensions. Keep landmarks proportionate.
-Emit roads once via api.route({...road,surface:'paving',material:chosenRoadMaterial}), choosing a supported material. Keep polylines/widths and at most 96 total guides (organic:26 blocks/80 roads per call). Include connecting roads before allocating buildings; later routes must avoid occupied footprints. Do not overlay parallel border roads. Parcels face access along Z+: use position:parcel.center, rotationY:parcel.rotationY, dimensions:[parcel.width,height,parcel.depth] or smaller. They clear their own district roads only; check extra roads, terrain and water against full footprints. Foundations are only needed for ground support. Seed variation belongs in topology and proportions, not random building rotations.
-For river cities use api.urbanLayout({pattern:'waterfront',waterId:riverId,bankSide:'both'|'left'|'right',bankDepth?,waterSetback?,roadWidth?,arterialWidth?,blockSize?,parcelWidth?,parcelDepth?,setback?,irregularity?,seed?}). Declare river first; on Y=0 plain set level:0 (default 0.2). Flooded banks yield no parcels. Reads actual smoothed banks/widths/terrain; returns geometry plus bank labels. No center/size/region/rotation. bankDepth limits development from shore: span usable land for a whole city, not just a narrow riverside strip. Keep derived paths. blockSize spaces cross-streets: about 4–6 parcel widths avoids over-partitioning. Prefer small setbacks. Connect both banks with bridges and approaches, reserving footprints before buildings.`;
+const URBAN_LAYOUT_CONTRACT = `Urban morphology: api.urbanLayout({id?,pattern:'grid'|'radial'|'branching'|'organic'|'compound',facing?:'outward'|'inward',center?,size?,rotation?,region?,blockSize?,roadWidth?,arterialWidth?,irregularity?,parcelWidth?,parcelDepth?,setback?,rings?,spokes?,seed?}) returns geometry only: roads {id,points,width,kind,closed}, blocks {id,points,center}, parcels {id,blockId,roadId,center,width,depth,rotationY,front,points}, and for compound the open court polygon. region is convex; compose districts for concave sites. Use api.seed plus district offsets, never constants. Nothing is emitted automatically.
+For settlements, city ruins or network-and-cell analogies, plan streets/blocks/parcels before landmarks; a city name asks for urban fabric. Choose grid for planned alignment, radial for hubs, branching for subdivision, organic for inherited irregular fabric; include organic fabric unless a uniform grid was requested. Follow river bends and develop both banks. A circuit maps traces to roads, components to parcels.
+For a walled outpost, relay, farmstead or camp use pattern:'compound' with facing:'inward': parcels ring one block inside a closed perimeter lane and front the returned court; leave a slot empty as the gate, route the approach through it and put the focal object in the court. Sample terrain and water before choosing district sites. Prefer one organic site with a terrain-shaped convex region; vary families within shared streets. Use 2–3m local streets beside 6–8m frontages, few 3–5m main streets and 0.3–0.6m setbacks. Budget blockDepth ≈ blockSize - roadWidth - 2*setback; two frontage rows need about twice parcelDepth. Adjust parcel dimensions instead of discarding most lots. Fill frontage; reserve parks, landmarks and alleys. Judge density by footprint, not counts. Fit complete building families to parcel dimensions.
+Emit roads once via api.route({...road,surface:'paving',material:chosenRoadMaterial}); keep polylines/widths and at most 96 guides (organic:26 blocks/80 roads per call). Include connecting roads before buildings; later routes avoid occupied footprints; no parallel border roads. Parcels face access along Z+: position:parcel.center, rotationY:parcel.rotationY, dimensions:[parcel.width,height,parcel.depth]. They clear only their district roads; check extra roads, terrain and water. Foundations are for ground support only. Seed variation belongs in topology, not rotations.
+For river cities use api.urbanLayout({pattern:'waterfront',waterId,bankSide:'both'|'left'|'right',bankDepth?,waterSetback?,roadWidth?,arterialWidth?,blockSize?,parcelWidth?,parcelDepth?,setback?,irregularity?,seed?}). Declare the river first; on Y=0 plain set level:0. Flooded banks yield no parcels. It reads actual banks/widths/terrain; no center/size/region. bankDepth spans usable land, not a narrow strip. blockSize ≈ 4–6 parcel widths. Prefer small setbacks. Bridge both banks and reserve footprints before buildings.`;
 // Hide retired outdoor APIs from new plans; keep implementations for historical replay.
 const RETIRED_OUTDOOR_MAP_CODE_API_KEYS = new Set([
   'refineTerrain', 'streetGrid', 'placeStreetFrontage', 'grassField',
@@ -281,6 +282,7 @@ interface FoundationInput extends Partial<MapFoundation> {
   rotationY?: number;
   under?: string[];
   margin?: number;
+  materialId?: string;
 }
 
 interface RampInput {
@@ -291,6 +293,7 @@ interface RampInput {
   width?: number;
   stairs?: boolean;
   material?: string;
+  materialId?: string;
 }
 
 /** Walk surface angle the solver keeps ramps under; play collision walks up to 30 degrees. */
@@ -799,7 +802,8 @@ export async function generateMapCodeSuggestion(
     options.refinableObjectIds,
     options.promptMode
   ) + (manduck ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
-Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.` : '');
+Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.
+Vary spacing, rotation, size and grouping; gather related structures into enclosed groups and give each elevation one program.` : '');
   const focalPreference = options.focusPrompt?.trim().slice(0, 300);
   const userPromptMaxChars = clampInteger(
     options.userPromptMaxChars ?? DEFAULT_USER_PROMPT_MAX_CHARS,
@@ -3022,6 +3026,8 @@ function executeMapCodePlanInternal(
       const centerZ = explicit?.[2] ?? (minZ + maxZ) / 2;
       const foundation = normalizeMapFoundation({
         ...input,
+        // A catalog finish travels in material; elevated decks default to timber rather than grey concrete.
+        material: foundationFinish(input.materialId) ?? input.material ?? (input.support === 'deck' ? 'timber' : undefined),
         shape: input.shape ?? 'rounded-rectangle',
         top: input.top ?? 'level',
         width: input.width ?? maxX - minX + margin * 2,
@@ -3084,6 +3090,7 @@ function executeMapCodePlanInternal(
       let high = start[1] <= finish[1] ? finish : start;
       if (Math.hypot(high[0] - low[0], high[2] - low[2]) < 0.5) throw new Error('invalid_map_code_ramp_direction');
       const snapped = snapRampToDeckEdge(low, high, placements);
+      const deckMaterial = rampDeckMaterial(snapped ?? high, placements);
       if (snapped) {
         high = snapped;
         rampAdjustments.push(`${input.name ?? '坡道'} 的高端已对齐到高台边缘。`);
@@ -3117,7 +3124,7 @@ function executeMapCodePlanInternal(
         slopeDirection: 0,
         stepCount,
         stepHeight: rise / (stepCount - 1),
-        material: input.material ?? 'concrete',
+        material: foundationFinish(input.materialId) ?? input.material ?? deckMaterial ?? 'concrete',
         linkedObjectIds: []
       });
       if (!foundation) throw new Error('invalid_map_code_ramp');
@@ -4205,7 +4212,39 @@ function reportPlayabilityIssues(
   });
 }
 
+/** Catalog finishes that read as a walking surface; slabs reject roof tiles, wallpapers and metal samples. */
+const FOUNDATION_FINISHES = new Set([
+  'mandala-farm-stone-cobblestone',
+  'mandala-farm-earth',
+  'mandala-alchemy-floorboards',
+  'mandala-alchemy-gallery-timber',
+  'mandala-alchemy-stone-marble'
+]);
+function foundationFinish(id: string | undefined): string | undefined {
+  const resolved = getMandalaMaterial(id)?.id;
+  return resolved && FOUNDATION_FINISHES.has(resolved) ? resolved : undefined;
+}
+
 /** Model-authored ramps often stop short of a deck or run under it; move the high end onto the nearest deck edge it points at. */
+function deckPlacementOutline(placement: PlacementIntent): Point2[] {
+  const cos = Math.cos(placement.rotationY);
+  const sin = Math.sin(placement.rotationY);
+  return foundationBoundary(placement.foundation!).map(([x, z]) => {
+    const sx = x * placement.scale[0] * placement.size[0];
+    const sz = z * placement.scale[2] * placement.size[2];
+    return [placement.position[0] + sx * cos + sz * sin, placement.position[2] - sx * sin + sz * cos] as Point2;
+  });
+}
+
+/** Material of the deck a ramp's high end lands on, so the stairs read as part of the same structure. */
+function rampDeckMaterial(high: Point3, placements: readonly PlacementIntent[]): string | undefined {
+  return placements.find((placement) => (
+    placement.foundation?.support === 'deck'
+    && Math.abs(placement.position[1] - high[1]) <= 0.35
+    && pointInPolygon(high[0], high[2], deckPlacementOutline(placement))
+  ))?.foundation?.material;
+}
+
 function snapRampToDeckEdge(low: Point3, high: Point3, placements: readonly PlacementIntent[]): Point3 | null {
   const distance = Math.hypot(high[0] - low[0], high[2] - low[2]);
   const ux = (high[0] - low[0]) / distance;
@@ -4214,13 +4253,7 @@ function snapRampToDeckEdge(low: Point3, high: Point3, placements: readonly Plac
   for (const placement of placements) {
     const foundation = placement.foundation;
     if (foundation?.support !== 'deck' || Math.abs(placement.position[1] - high[1]) > 0.35) continue;
-    const cos = Math.cos(placement.rotationY);
-    const sin = Math.sin(placement.rotationY);
-    const outline = foundationBoundary(foundation).map(([x, z]) => {
-      const sx = x * placement.scale[0] * placement.size[0];
-      const sz = z * placement.scale[2] * placement.size[2];
-      return [placement.position[0] + sx * cos + sz * sin, placement.position[2] - sx * sin + sz * cos] as Point2;
-    });
+    const outline = deckPlacementOutline(placement);
     outline.forEach((a, index) => {
       const b = outline[(index + 1) % outline.length];
       // Solve low + t*u = a + s*(b-a) for the crossing distance t along the ramp line.
@@ -4673,11 +4706,18 @@ function buildMainMapCodePlannerSystemPrompt(map: EditableMap, minNewAssets: num
   const bounds = getMapBounds(map);
   return `You are an outdoor 3D scene composer. Return one complete synchronous JavaScript function: function plan(api) { ... }. No Markdown, imports, async, eval, network, timers or global state. Local helpers, arrays, loops, branches and Math are available; Math.random is seeded. Use finite numbers and bounded work.
 
-Map bounds: x=${bounds.minX}..${bounds.maxX}, z=${bounds.minZ}..${bounds.maxZ}; seed=${map.seed}; map height=${map.box.size[1]}m. Y is up; horizontal planning uses [x,z]. Position [x,z] samples the current terrain; [x,y,z] is fixed height unless terrain:true, in which case y is an offset above terrain. The model's local Z+ is its front and rotationY is in radians.
+Map bounds: x=${bounds.minX}..${bounds.maxX}, z=${bounds.minZ}..${bounds.maxZ}; seed=${map.seed}; map height=${map.box.size[1]}m. Y is up; horizontal planning uses [x,z]. Position [x,z] samples the current terrain; [x,y,z] is fixed height unless terrain:true, in which case y is an offset above terrain.
 
-Compose from the request and actual terrain. Roads may be regular, branching, curved or mixed. Connect traversable routes, building entrances and useful open space with ground support. Do not optimize a house-count score or force a fixed village pattern. Honor requested density; otherwise infer it from use and viewpoint.
+Roads may be regular, branching, curved or mixed. Connect traversable routes, building entrances and useful open space with ground support. Do not optimize a house-count score or force a fixed village pattern. Honor requested density; otherwise infer it from use and viewpoint.
 
-Declare terrain and water before sampling candidate sites. Use api.environmentSample on the current map to compare plausible locations and elevations before committing roads and buildings; sample again after a local terrain change when it changes that decision. Plan in 3D: place structures on suitable terrain, use foundations or local grading where needed, and connect height differences with walkable ramps, steps or bridges when appropriate. For requested levels, build walkable platforms, skywalks and cave roofs as decks, not assets. Keep 2.2 m under decks; give upper levels a second route. Use shared local helper functions for repeated relations. Use api.sampleProbabilityField for vegetation or other things that vary continuously; do not use it as a mandatory road or building layout rule. A small generate-and-select comparison is optional when several real arrangements are plausible; write that comparison in JavaScript and choose for spatial reasons, not a generic numeric score.
+Declare terrain and water before sampling candidate sites. Use api.environmentSample to compare plausible locations and elevations before committing roads and buildings; sample again after a local terrain change that affects that decision. Plan in 3D: place structures on suitable terrain, use foundations or local grading where needed, and connect height differences with walkable ramps, steps or bridges. For requested levels, build walkable platforms, skywalks and cave roofs as decks, not assets. Keep 2.2 m under decks; give upper levels a second route.
+
+## Landform and levels
+Shape the named landform before placing: canyon walls, cliffs, valleys, coasts, dunes and hills come from api.terrain or api.modifyTerrain, never surface paint or assets. preset:'plain' writes zero height and suits only an explicitly flat site. Use that relief for level change and sample the result. When the request names levels, make each climb legible: a route that climbs, a deck edge with a ramp, a switchback. Keep a canyon or valley's play area in its floor band, walls framing it as backdrop, the channel along the map's long side so both walls stay in frame.
+Compose one focal landmark at the end of the main approach, with foreground detail and a framed middle ground. A large empty center needs an edge (water, planting, a deck) and a focal point; avoid a bare lawn or graded yard between props. Repeat props as deliberate rows, stalls or groves, not even sprinkles.
+Route surfaces must contrast with the ground they cross; brick-paver for built plazas.
+
+Use shared helpers for repeated relations. Use api.sampleProbabilityField for vegetation and continuous variation, never a mandatory road or building rule. Generate-and-select is optional; choose spatially.
 
 ## Architectural composition
 Ordinary repeated homes, apartment blocks and small shops should be complete reusable building assets, including their fixed doors, windows, balconies and roofs. Signs and other exterior attachments may be placed separately.
@@ -4698,11 +4738,11 @@ Here elevation is absolute Y (terrain:false). Sample a supported base, then use 
 Asset-family count is not placement count. Reuse modules; variants serve diversity. Built areas need primary/support/detail objects, not perimeter filler. Check entrances, supports, tiers, joints and voids.
 
 ## Settlement formation
-Let contours, shoreline and access shape connected neighborhoods. Changing a grid position by a small random offset does not change topology; sample safe ground and provide plausible crossings. Keep usable alleys and street widths proportionate to buildings. Use the urban morphology contract below; do not flatten the whole site to fit a grid.
+Let contours, shoreline and access shape connected neighborhoods. Changing a grid position by a small random offset does not change topology; sample safe ground and provide plausible crossings. Keep alleys and street widths proportionate to buildings. Use the urban morphology contract below; do not flatten the whole site to fit a grid.
 
 ## Ground cover
 Use terrain/surface/grass/water APIs for continuous cover (snow, sand, mud, grass and similar effects), never model assets or tiled blocks, slabs or blankets. Use surface:'snow' for snowfields, ski routes and drifts; its renderer supplies thickness. Assets represent separate objects. Use supported API values.
-Where grass belongs, first cover broad suitable ground with one or more habitat-aware grass layers, then add smaller overlapping patches for local variation. Mix short grass, tall grass and flowers within layers, and vary preset, height and density between compatible layers. Aim for grass that reads clearly across the visible ground in both overhead and oblique views; many tiny circles or a high blade count alone do not provide visible coverage. Keep paved, rocky, submerged and occupied ground legible through their surface and contact masks.
+Where grass belongs, first cover broad suitable ground with one or more habitat-aware grass layers, then add smaller overlapping patches for local variation. Mix short grass, tall grass and flowers within layers, and vary preset, height and density between compatible layers. Aim for grass that reads clearly across the visible ground in both overhead and oblique views; many tiny circles or a high blade count alone do not provide visible coverage. Keep paved, rocky, submerged and occupied ground legible.
 
 ${URBAN_LAYOUT_CONTRACT}
 
@@ -4710,11 +4750,11 @@ The sandbox exposes exactly these 20 keys; write your own other helpers:
 - Data: api.seed, api.bounds.
 - Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.
 - Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}) (ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
-- Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter:[x,z],direction:[dx,dz],dimensions:[width,height,depth]}) crosses the actual water boundary; center must lie inside that water body and direction must cross opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
-- Observation and natural distribution: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (nonnegative, 0 inside any water). With waterId it also returns water:{inside,surfaceHeight,depth}; use inside to test submersion and surfaceHeight for floating objects. api.sampleProbabilityField({bounds?:{minX,maxX,minZ,maxZ},maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns sampled [x,z] points; omit bounds to use the map bounds. Use bounded candidates and nonnegative finite weights. Cluster strength is 0..1. Marks are categories, not exclusion zones or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is only an upper bound; place enough points for the requested density.
-- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is either a count or an array of individual variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,material?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?}) links levels (auto ≤28°). api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis.
+- Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter,direction,dimensions}) crosses the actual water boundary; center lies inside it and direction crosses opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
+- Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?,maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
+- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?}) links levels (auto ≤28°). api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis.
 
-Use one object for surface, for example api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its actual ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); use {waterId:stream} in later observations and bridges. Keep display names separate from IDs and reuse returned IDs instead of rewriting them.
+Use one object for surface, e.g. api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); reuse it as {waterId:stream}. Keep display names separate from IDs.
 ${CODE_ASSET_PROMPT_CONTRACT}
 
 Declare ${minNewAssets}..${maxNewAssets} useful asset families and place every declared variant at least once. Asset prompts describe one standalone reusable object in English, with Y+ up, Z+ front/entrance and X+ right; names are short Simplified Chinese. Keep every placement inside bounds. Do not invent API names or asset IDs. Return the function only.`;

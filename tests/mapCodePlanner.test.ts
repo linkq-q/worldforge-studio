@@ -362,7 +362,7 @@ describe('map code planner', () => {
 
     expect(main).toContain('Roads may be regular, branching, curved or mixed');
     expect(main).toContain('sample again after a local terrain change');
-    expect(main).toContain('A small generate-and-select comparison is optional');
+    expect(main).toContain('Generate-and-select is optional; choose spatially.');
     expect(main).toContain('Use api.sampleProbabilityField for vegetation');
     expect(main).toContain('api.foundation');
     expect(main).toContain('api.bridge');
@@ -388,6 +388,10 @@ describe('map code planner', () => {
     expect(main).toContain('sample safe ground and provide plausible crossings');
     expect(main).not.toContain('Do not split routine settlement buildings');
     expect(main).not.toContain('Air conditioners, signs');
+    expect(main).toContain('Shape the named landform before placing');
+    expect(main).toContain("preset:'plain' writes zero height");
+    expect(main).toContain('Route surfaces must contrast with the ground they cross');
+    expect(main).toContain('A large empty center needs an edge');
     expect(main).toContain('Changing a grid position by a small random offset');
     expect(main.length).toBeLessThan(standard.length / 2);
     expect(main).not.toContain('never uniform grids');
@@ -706,6 +710,22 @@ describe('map code planner', () => {
     expect(house?.object.transform?.position?.[1]).toBeCloseTo(foundation?.object.transform?.position?.[1] ?? -1);
     expect(applyMapOperations(map, suggestion.operations).terrain.heights).toEqual(terrainBefore);
     expect(suggestion.codePlan?.functions).toContain('foundation');
+  });
+
+  it('keeps foundation finishes to slab materials instead of roof tiles', () => {
+    const map = createEmptyMap('Finish', 'foundation-finish', [24, 8, 24]);
+    const suggestion = executeMapCodePlan(`function plan(api) {
+      api.foundation({position:[0,0,0],width:5,depth:4,support:'deck',materialId:'mandala-farm-stone'});
+      api.foundation({position:[8,0,0],width:4,depth:4,support:'solid',materialId:'mandala-farm-stone-cobblestone'});
+    }`, map);
+    const finishes = suggestion.operations
+      .filter((operation) => operation.type === 'object.add')
+      .filter((operation) => operation.object.foundation)
+      .map((operation) => operation.object.foundation?.material);
+
+    expect(finishes).toContain('timber');
+    expect(finishes).toContain('mandala-farm-stone-cobblestone');
+    expect(finishes).not.toContain('mandala-farm-stone');
   });
 
   it('sizes a new building foundation from its visual footprint on the modified terrain', () => {

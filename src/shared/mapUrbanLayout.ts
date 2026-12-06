@@ -3,7 +3,9 @@ export type UrbanPoint = [number, number];
 export interface UrbanLayoutBounds { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface UrbanLayoutOptions {
   id?: string;
-  pattern?: 'grid' | 'radial' | 'branching' | 'organic';
+  pattern?: 'grid' | 'radial' | 'branching' | 'organic' | 'compound';
+  /** Compound only: parcel fronts open onto the perimeter lane or turn to face the court. */
+  facing?: 'outward' | 'inward';
   center?: UrbanPoint;
   size?: UrbanPoint;
   rotation?: number;
@@ -39,7 +41,8 @@ export interface UrbanParcel {
   front: UrbanPoint;
   points: UrbanPoint[];
 }
-export interface UrbanLayout { roads: UrbanRoad[]; blocks: UrbanBlock[]; parcels: UrbanParcel[] }
+/** Compound only: the open court left inside the parcel ring. */
+export interface UrbanLayout { roads: UrbanRoad[]; blocks: UrbanBlock[]; parcels: UrbanParcel[]; court?: UrbanPoint[] }
 
 const EPS = 1e-7;
 const MAX_BLOCKS = 64;
@@ -53,7 +56,9 @@ export function createUrbanLayout(options: UrbanLayoutOptions, bounds: UrbanLayo
   if (!options || typeof options !== 'object' || !bounds || !Object.values(bounds).every(value => Number.isFinite(value) && Math.abs(value) <= MAX_SPATIAL_VALUE)
     || !(bounds.maxX > bounds.minX && bounds.maxZ > bounds.minZ)) throw new Error('invalid_urban_layout_bounds');
   const pattern = options.pattern ?? 'grid';
-  if (!['grid', 'radial', 'branching', 'organic'].includes(pattern)) throw new Error('invalid_urban_layout_pattern');
+  if (!['grid', 'radial', 'branching', 'organic', 'compound'].includes(pattern)) throw new Error('invalid_urban_layout_pattern');
+  const facing = options.facing ?? 'outward';
+  if (facing !== 'outward' && facing !== 'inward') throw new Error('invalid_urban_layout_facing');
   const mapWidth = bounds.maxX - bounds.minX, mapDepth = bounds.maxZ - bounds.minZ;
   if (!Number.isFinite(mapWidth) || !Number.isFinite(mapDepth)) throw new Error('invalid_urban_layout_bounds');
   const roadWidth = positive(options.roadWidth, 3);
@@ -212,6 +217,10 @@ export function createUrbanLayout(options: UrbanLayoutOptions, bounds: UrbanLayo
         road([vertices[from], vertices[to]], 'street');
       }
     }
+  } else if (pattern === 'compound') {
+    // One block inside a perimeter lane: parcels ring the inside and leave the court open.
+    road(domain, 'arterial', true);
+    rawBlocks.push(domain);
   } else {
     road(domain, 'arterial', true);
     rawBlocks.push(domain);
@@ -298,13 +307,25 @@ export function createUrbanLayout(options: UrbanLayoutOptions, bounds: UrbanLayo
           id: `${prefix}-parcel-${result.parcels.length + localParcels.length + 1}`,
           blockId: block.id, roadId: nearest.road.id,
           center: add(frontCenter, scale(normal, depth / 2)), width, depth,
-          rotationY: Math.atan2(-normal[0], -normal[1]),
+          rotationY: Math.atan2(-normal[0], -normal[1]) + (facing === 'inward' ? Math.PI : 0),
           front: nearestPoint(frontCenter, nearest.a, nearest.b), points: footprint(depth)
         };
         localParcels.push(parcel);
       }
     }
     result.parcels.push(...localParcels);
+  }
+  if (pattern === 'compound' && result.blocks.length === 1) {
+    // The court is the block inset past the deepest lot on it, so no parcel back pokes into the yard.
+    const block = result.blocks[0];
+    const inset = Math.max(parcelDepth * 0.82, ...result.parcels.filter(parcel => parcel.blockId === block.id).map(parcel => parcel.depth));
+    let court = block.points;
+    for (let index = 0; index < block.points.length && court.length >= 3; index++) {
+      const a = block.points[index], b = block.points[(index + 1) % block.points.length];
+      const normal = inward(a, b);
+      court = clipHalfPlane(court, normal, dot(normal, a) + inset + 0.002);
+    }
+    if (court.length >= 3 && area(court) > 1) result.court = court;
   }
   return result;
 }

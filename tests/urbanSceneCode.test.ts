@@ -99,7 +99,7 @@ describe('urban layout in the active Scene Code workflow', () => {
       expect(prompt(mode)).toContain("'organic'");
       expect(prompt(mode)).toContain('inherited irregular fabric');
       expect(prompt(mode)).toContain('blockSize - roadWidth - 2*setback');
-      expect(prompt(mode)).toContain('building footprint/usable land');
+      expect(prompt(mode)).toContain('Judge density by footprint, not counts');
       expect(prompt(mode)).not.toContain("api.route({...road,surface:'paving',material:'cobblestone'})");
     }
     expect(prompt('minimal')).not.toContain('api.urbanLayout');
