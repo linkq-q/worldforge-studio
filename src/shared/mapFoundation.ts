@@ -2,13 +2,17 @@ import type { Aabb } from './modelBounds';
 
 export const MAP_FOUNDATION_SHAPES = ['capsule', 'rounded-rectangle', 'polygon', 'path'] as const;
 export const MAP_FOUNDATION_TOPS = ['level', 'slope', 'steps'] as const;
+/** solid: the body reaches down to terrain. deck: a slab of `thickness` with open, walkable space underneath. */
+export const MAP_FOUNDATION_SUPPORTS = ['solid', 'deck'] as const;
 
 export type MapFoundationShape = typeof MAP_FOUNDATION_SHAPES[number];
 export type MapFoundationTop = typeof MAP_FOUNDATION_TOPS[number];
+export type MapFoundationSupport = typeof MAP_FOUNDATION_SUPPORTS[number];
 
 export interface MapFoundation {
   shape: MapFoundationShape;
   top: MapFoundationTop;
+  support?: MapFoundationSupport;
   width: number;
   depth: number;
   thickness: number;
@@ -42,6 +46,7 @@ export function normalizeMapFoundation(value: unknown): MapFoundation | undefine
   return {
     shape,
     top: MAP_FOUNDATION_TOPS.includes(input.top as MapFoundationTop) ? input.top as MapFoundationTop : 'level',
+    support: input.support === 'deck' ? 'deck' : 'solid',
     width,
     depth,
     thickness: clamp(finite(input.thickness, 0.45), 0.1, 4),
@@ -84,6 +89,26 @@ export function foundationTopHeight(foundation: MapFoundation, x: number, z: num
   return 0;
 }
 
+/** Height a walker follows: stairs are walked as the ramp through their treads, like most game stairs. */
+export function foundationWalkHeight(foundation: MapFoundation, x: number, z: number): number {
+  if (foundation.top !== 'steps') return foundationTopHeight(foundation, x, z);
+  const [min, max] = foundationStepRange(foundation);
+  const projected = x * Math.sin(foundation.slopeDirection) + z * Math.cos(foundation.slopeDirection);
+  return clamp((projected - min) / (max - min), 0, 1) * (foundation.stepCount - 1) * foundation.stepHeight;
+}
+
+/** Local XZ point inside the outline, or within `tolerance` of its edge. */
+export function foundationContainsLocalPoint(foundation: MapFoundation, x: number, z: number, tolerance = 0): boolean {
+  const boundary = foundationBoundary(foundation);
+  if (boundary.length < 3) return false;
+  if (pointInPolygon(boundary, x, z)) return true;
+  if (tolerance <= 0) return false;
+  return boundary.some((start, index) => {
+    const end = boundary[(index + 1) % boundary.length];
+    return segmentDistance(x, z, start, end) <= tolerance;
+  });
+}
+
 export function foundationStepRange(foundation: MapFoundation): [number, number] {
   const sin = Math.sin(foundation.slopeDirection);
   const cos = Math.cos(foundation.slopeDirection);
@@ -110,19 +135,85 @@ export function foundationLocalColliderBoxes(foundation: MapFoundation): Aabb[] 
         0
       );
       return {
-        min: [Math.min(start[0], end[0]) - padding, -foundation.maxThickness, Math.min(start[1], end[1]) - padding],
+        min: [Math.min(start[0], end[0]) - padding, foundationBottom(foundation, start, end, middle), Math.min(start[1], end[1]) - padding],
         max: [Math.max(start[0], end[0]) + padding, top + 0.05, Math.max(start[1], end[1]) + padding]
       };
     });
   }
   const points = foundationBoundary(foundation);
   if (points.length < 3) return [];
+  if (foundation.shape === 'polygon') return polygonColliderBoxes(foundation, points);
   const minX = Math.min(...points.map((point) => point[0]));
   const maxX = Math.max(...points.map((point) => point[0]));
   const minZ = Math.min(...points.map((point) => point[1]));
   const maxZ = Math.max(...points.map((point) => point[1]));
   const top = Math.max(...points.map(([x, z]) => foundationTopHeight(foundation, x, z)), 0);
-  return [{ min: [minX, -foundation.maxThickness, minZ], max: [maxX, top + 0.05, maxZ] }];
+  return [{ min: [minX, foundationBottom(foundation, ...points), minZ], max: [maxX, top + 0.05, maxZ] }];
+}
+
+function foundationBottom(foundation: MapFoundation, ...points: Array<[number, number]>): number {
+  if (foundation.support !== 'deck') return -foundation.maxThickness;
+  return Math.min(...points.map(([x, z]) => foundationTopHeight(foundation, x, z))) - foundation.thickness;
+}
+
+// shortcut: polygon outlines become merged grid strips (cell ≤ extent/48), so edges may overhang by half a cell; use exact meshes where that matters.
+function polygonColliderBoxes(foundation: MapFoundation, points: Array<[number, number]>): Aabb[] {
+  const minX = Math.min(...points.map((point) => point[0]));
+  const maxX = Math.max(...points.map((point) => point[0]));
+  const minZ = Math.min(...points.map((point) => point[1]));
+  const maxZ = Math.max(...points.map((point) => point[1]));
+  const cell = Math.max(0.25, Math.max(maxX - minX, maxZ - minZ) / 48);
+  const columns = Math.max(1, Math.ceil((maxX - minX) / cell));
+  const rows = Math.max(1, Math.ceil((maxZ - minZ) / cell));
+  const boxes: Aabb[] = [];
+  let previousRow: Aabb[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    const z0 = minZ + row * cell;
+    const z1 = Math.min(maxZ, z0 + cell);
+    const centerZ = (z0 + z1) / 2;
+    const currentRow: Aabb[] = [];
+    let start = -1;
+    for (let column = 0; column <= columns; column += 1) {
+      const inside = column < columns && pointInPolygon(points, minX + (column + 0.5) * cell, centerZ);
+      if (inside && start < 0) start = column;
+      if (inside || start < 0) continue;
+      const x0 = minX + start * cell;
+      const x1 = Math.min(maxX, minX + column * cell);
+      const top = Math.max(0, ...[[x0, z0], [x1, z0], [x0, z1], [x1, z1]]
+        .map(([x, z]) => foundationTopHeight(foundation, x, z)));
+      const bottom = foundationBottom(foundation, [x0, z0], [x1, z0], [x0, z1], [x1, z1]);
+      const above = previousRow.find((box) => box.min[0] === x0 && box.max[0] === x1
+        && box.max[1] === top + 0.05 && box.min[1] === bottom);
+      if (above) {
+        above.max[2] = z1;
+        currentRow.push(above);
+      } else {
+        const box: Aabb = { min: [x0, bottom, z0], max: [x1, top + 0.05, z1] };
+        boxes.push(box);
+        currentRow.push(box);
+      }
+      start = -1;
+    }
+    previousRow = currentRow;
+  }
+  return boxes;
+}
+
+function pointInPolygon(points: Array<[number, number]>, x: number, z: number): boolean {
+  let inside = false;
+  for (let index = 0, previous = points.length - 1; index < points.length; previous = index, index += 1) {
+    const [xi, zi] = points[index];
+    const [xj, zj] = points[previous];
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function segmentDistance(x: number, z: number, start: [number, number], end: [number, number]): number {
+  const dx = end[0] - start[0];
+  const dz = end[1] - start[1];
+  const t = clamp(((x - start[0]) * dx + (z - start[1]) * dz) / Math.max(1e-9, dx * dx + dz * dz), 0, 1);
+  return Math.hypot(x - start[0] - dx * t, z - start[1] - dz * t);
 }
 
 function roundedRectangleBoundary(halfWidth: number, halfDepth: number, radius: number): Array<[number, number]> {

@@ -8500,6 +8500,10 @@ function renderFoundationEditor(foundation: MapFoundation): string {
         <option value="slope" ${foundation.top === 'slope' ? 'selected' : ''}>坡面</option>
         <option value="steps" ${foundation.top === 'steps' ? 'selected' : ''}>阶梯</option>
       </select></label>
+      <label class="field compact"><span>支撑</span><select data-foundation-support>
+        <option value="solid" ${foundation.support !== 'deck' ? 'selected' : ''}>实心（底部贴地形）</option>
+        <option value="deck" ${foundation.support === 'deck' ? 'selected' : ''}>高台（下方可通行）</option>
+      </select></label>
       <div class="triple">
         <label><span>宽</span><input data-foundation-number="width" type="number" min="0.2" step="0.1" value="${foundation.width.toFixed(2)}" /></label>
         <label><span>深/长度</span><input data-foundation-number="depth" type="number" min="0.2" step="0.1" value="${foundation.depth.toFixed(2)}" /></label>
@@ -8535,6 +8539,10 @@ function bindFoundationEditor(host: HTMLElement, foundation: MapFoundation, chan
     if ((foundation.shape === 'path' || foundation.shape === 'polygon') && foundation.points.length < 2) {
       foundation.points = [[-foundation.width / 2, 0], [foundation.width / 2, 0], [foundation.width / 2, foundation.depth]];
     }
+    changed();
+  });
+  host.querySelector<HTMLSelectElement>('[data-foundation-support]')?.addEventListener('change', (event) => {
+    foundation.support = (event.target as HTMLSelectElement).value === 'deck' ? 'deck' : 'solid';
     changed();
   });
   host.querySelector<HTMLSelectElement>('[data-foundation-top]')?.addEventListener('change', (event) => {

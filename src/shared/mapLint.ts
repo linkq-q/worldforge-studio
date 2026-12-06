@@ -15,6 +15,7 @@ import { evaluateIndoorLightCoverage } from './indoorLighting';
 import { applyMapOperations, type MapOperation } from './mapOperations';
 import { sampleMapGuide, type MapGuide, type MapGuideSample } from './mapGuide';
 import { findSafeSpawnPosition, isSpawnPositionSafe } from './mapSpawnSafety';
+import { measureFoundationAccess } from './mapFoundationAccess';
 import { isPointInsideWaterBody, waterBoundaryPoints, waterSurfaceLevelAt } from './mapWater';
 import { evaluateSettlementQuality, isSettlementBuildingSemantic } from './settlementQuality';
 
@@ -36,7 +37,7 @@ export interface MapLintIssue {
     | 'scene.group-relations-unclear' | 'scene.primary-focus-missing' | 'scene.focus-underdominant'
     | 'scene.group-massing-flat' | 'scene.unassigned-ground' | 'scene.circulation-incomplete'
     | 'scene.group-route-unbound' | 'scene.group-route-disconnected' | 'scene.vegetation-uniform'
-    | 'foundation.max-thickness' | 'scene.refine-scope'
+    | 'foundation.max-thickness' | 'foundation.unreachable' | 'foundation.low-clearance' | 'scene.refine-scope'
     | 'settlement.building-coverage-low' | 'settlement.frontage-low'
     | 'settlement.unassigned-open-space'
     | 'roadside.route-unbound' | 'roadside.route-bound';
@@ -74,6 +75,7 @@ export function lintMap(
   lintRaisedLakeShore(workingMap, issues);
   lintFloatingObjects(workingMap, issues, repairOperations);
   lintBuriedObjects(workingMap, removedIds, issues);
+  lintFoundationAccess(workingMap, issues);
   lintInteriorQuality(workingMap, issues, repairOperations);
   issues.push(...evaluateSettlementQuality(workingMap).issues.map((issue) => ({
     code: issue.code,
@@ -766,9 +768,22 @@ function roomDoorInsidePoint(
   return [room.position[0] - room.size[0] / 2 + inset, room.position[2] + door.offset];
 }
 
+function lintFoundationAccess(map: EditableMap, issues: MapLintIssue[]): void {
+  const { unreachable, lowClearance } = measureFoundationAccess(map);
+  const names = (ids: string[]) => ids.map((id) => map.objects.find((object) => object.id === id)?.name ?? id).join('、');
+  if (unreachable.length) issues.push({
+    code: 'foundation.unreachable', severity: 'warning', objectIds: unreachable, repaired: false,
+    message: `高台「${names(unreachable)}」没有从地面走上去的坡道或楼梯。`
+  });
+  if (lowClearance.length) issues.push({
+    code: 'foundation.low-clearance', severity: 'warning', objectIds: lowClearance, repaired: false,
+    message: `高台「${names(lowClearance)}」下方净空低于玩家身高，既不能站立也不能钻过。`
+  });
+}
+
 function lintSpawn(map: EditableMap, issues: MapLintIssue[], repairs: MapOperation[]): void {
   const current = map.spawnPoints[0];
-  if (!current || isSpawnPositionSafe(map, current[0], current[2])) return;
+  if (!current || isSpawnPositionSafe(map, current[0], current[2], current[1])) return;
   const [x, z] = findSafeSpawnPosition(map, current[0], current[2]);
   repairs.push({
     type: 'reference.set',

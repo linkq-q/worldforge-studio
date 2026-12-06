@@ -3,6 +3,7 @@ import { regionContains } from '../shared/mapDesignRelations';
 import { mapGuidePolyline } from '../shared/mapGuide';
 import { terrainSlopeDegrees } from '../shared/mapTerrainAnalysis';
 import { waterBoundaryPoints } from '../shared/mapWater';
+import { foundationWorldBoundary } from '../shared/mapFoundationAccess';
 import type { VisualZoneRegion } from '../shared/visualDirection';
 
 const UNASSIGNED_ALLOWANCE = 0.15;
@@ -89,6 +90,10 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
     .map(zone => zone.region ?? { kind: 'circle', x: zone.center[0], z: zone.center[1], radius: zone.radius });
   for (const group of map.designSemantics.groups) {
     if (group.spatialRole === 'open-space' && group.region) reserves.push(group.region);
+  }
+  // Ground under a deck is deliberate covered space (hiding, passage), not a gap to fill.
+  for (const object of map.objects) {
+    if (object.visible && object.foundation?.support === 'deck') reserves.push({ kind: 'polygon', points: foundationWorldBoundary(object) });
   }
   for (const [x, , z] of map.spawnPoints) {
     reserves.push({ kind: 'circle', x, z, radius: Math.max(1, map.playerRadius * 2) });

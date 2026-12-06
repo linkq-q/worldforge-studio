@@ -11,6 +11,7 @@ import {
 } from '../shared/map';
 import type { Vec3 } from '../shared/protocol';
 import { safeModelScale } from './modelRenderer';
+import { buildFoundationGeometry } from './foundationGeometry';
 
 export type CollisionMeshKind = 'terrain' | 'boundary' | 'scene' | 'dynamic';
 
@@ -373,7 +374,7 @@ export function buildMapMeshCollisionWorld(
   const proxyIds = new Set(map.objects
     .filter((object) => object.visible
       && object.behavior?.locomotion !== 'air'
-      && (Boolean(object.foundation) || !object.assetId || !assets.get(object.assetId)?.modelJson))
+      && !object.foundation && (!object.assetId || !assets.get(object.assetId)?.modelJson))
     .map((object) => object.id));
   const proxyBoxes = groupBoxesByObject(getMapObjectAabbs(map).filter((box) => proxyIds.has(box.objectId)));
 
@@ -382,9 +383,17 @@ export function buildMapMeshCollisionWorld(
     const matrix = matrices.get(object.id);
     if (!matrix) continue;
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
-    if (!object.foundation && asset?.modelJson) {
-      instances.push(createModelCollisionInstance(instanceId(`map:${object.id}`), 'scene', asset.modelJson,
-        transform.equals(IDENTITY_MATRIX) ? matrix : transform.clone().multiply(matrix)));
+    const worldMatrix = transform.equals(IDENTITY_MATRIX) ? matrix : transform.clone().multiply(matrix);
+    if (object.foundation) {
+      // Exact outline and ramp surface: an AABB would seal concave notches and turn ramps into walls.
+      const foundation = buildFoundationGeometry(map, object, true);
+      if (!foundation) continue;
+      instances.push(createCollisionMeshInstance(instanceId(`map:${object.id}`), 'scene', foundation, worldMatrix));
+      foundation.dispose();
+      continue;
+    }
+    if (asset?.modelJson) {
+      instances.push(createModelCollisionInstance(instanceId(`map:${object.id}`), 'scene', asset.modelJson, worldMatrix));
       continue;
     }
     const geometry = collisionGeometryFromBoxes(proxyBoxes.get(object.id) ?? []);

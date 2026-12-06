@@ -5,15 +5,20 @@ import {
   getMapObjectAabbs,
   getRoomShellAabbs,
   getTerrainCliffAabbs,
+  sampleTerrainHeight,
   type EditableMap
 } from './map';
 import { terrainSlopeDegrees } from './mapTerrainAnalysis';
 import { isNearWater } from './mapWater';
 import { isPointInsidePlayableArea } from './mapLayout';
 
-export function isSpawnPositionSafe(map: EditableMap, x: number, z: number): boolean {
+/** footY defaults to the terrain; pass a deck height to test a spawn standing on a raised floor. */
+export function isSpawnPositionSafe(map: EditableMap, x: number, z: number, footY?: number): boolean {
   const bounds = getMapBounds(map);
-  const { radius } = getMapPlayerMetrics(map);
+  const { radius, height } = getMapPlayerMetrics(map);
+  const terrainY = sampleTerrainHeight(map, x, z);
+  const feet = footY ?? terrainY;
+  const onTerrain = feet <= terrainY + 0.1;
   if (x < bounds.minX + radius || x > bounds.maxX - radius) return false;
   if (z < bounds.minZ + radius || z > bounds.maxZ - radius) return false;
   if (!isPointInsidePlayableArea(map.layout, map.box.size, x, z)) return false;
@@ -26,12 +31,19 @@ export function isSpawnPositionSafe(map: EditableMap, x: number, z: number): boo
       z + Math.sin(angle) * radius
     )) return false;
   }
-  if (isNearWater(map, x, z, radius + 0.2)) return false;
-  if (terrainSlopeDegrees(map, x, z) > PLAYER_MAX_WALKABLE_SLOPE) return false;
+  if (onTerrain && isNearWater(map, x, z, radius + 0.2)) return false;
+  if (onTerrain && terrainSlopeDegrees(map, x, z) > PLAYER_MAX_WALKABLE_SLOPE) return false;
   const roomWalls = getRoomShellAabbs(map).filter((obstacle) => (
     !obstacle.objectId.includes(':floor:') && !obstacle.objectId.includes(':ceiling:')
   ));
-  return ![...getMapObjectAabbs(map), ...getTerrainCliffAabbs(map), ...roomWalls].some((obstacle) => {
+  const objects = getMapObjectAabbs(map);
+  // Off the terrain the feet need a floor: some object top within step height of footY.
+  if (!onTerrain && !objects.some((box) => (
+    x >= box.min[0] && x <= box.max[0] && z >= box.min[2] && z <= box.max[2] && Math.abs(box.max[1] - 0.05 - feet) <= 0.35
+  ))) return false;
+  return ![...objects, ...getTerrainCliffAabbs(map), ...roomWalls].some((obstacle) => {
+    // Floors under the feet and decks above the head do not block.
+    if (obstacle.max[1] <= feet + 0.35 || obstacle.min[1] >= feet + height) return false;
     const closestX = clamp(x, obstacle.min[0], obstacle.max[0]);
     const closestZ = clamp(z, obstacle.min[2], obstacle.max[2]);
     return Math.hypot(x - closestX, z - closestZ) < radius + 0.1;
