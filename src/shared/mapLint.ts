@@ -7,6 +7,7 @@ import {
   sampleTerrainHeight,
   terrainPointAt,
   type EditableMap,
+  type MapObject,
   type MapObjectAabb
 } from './map';
 import { assetFootprintRadius } from './mapAssetMetadata';
@@ -15,7 +16,7 @@ import { evaluateIndoorLightCoverage } from './indoorLighting';
 import { applyMapOperations, type MapOperation } from './mapOperations';
 import { sampleMapGuide, type MapGuide, type MapGuideSample } from './mapGuide';
 import { findSafeSpawnPosition, isSpawnPositionSafe } from './mapSpawnSafety';
-import { measureFoundationAccess } from './mapFoundationAccess';
+import { foundationSurfaceHeightAt, measureFoundationAccess } from './mapFoundationAccess';
 import { isPointInsideWaterBody, waterBoundaryPoints, waterSurfaceLevelAt } from './mapWater';
 import { evaluateSettlementQuality, isSettlementBuildingSemantic } from './settlementQuality';
 
@@ -218,7 +219,12 @@ function lintObjectPlacement(
     let nextX = clamp(position[0], minX + leftExtent, maxX - rightExtent);
     let nextZ = clamp(position[2], minZ + nearExtent, maxZ - farExtent);
     const fixedHeight = object.heightMode === 'fixed' || Boolean(object.roomOpeningId);
-    const floorY = room?.position[1] ?? sampleTerrainHeight(map, nextX, nextZ);
+    const floorY = room
+      ? indoorSupportHeight(map, object, currentBounds
+        ? [[nextX, nextZ], [currentBounds.min[0], currentBounds.min[2]], [currentBounds.max[0], currentBounds.min[2]],
+          [currentBounds.min[0], currentBounds.max[2]], [currentBounds.max[0], currentBounds.max[2]]]
+        : [[nextX, nextZ]], currentBounds?.min[1] ?? position[1], room.position[1])
+      : sampleTerrainHeight(map, nextX, nextZ);
     let nextY = fixedHeight ? position[1] : floorY;
     let nextScale = [...object.transform.scale] as [number, number, number];
     let aboveCeiling = false;
@@ -1001,6 +1007,7 @@ function lintOverlaps(
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
     const semantic = [object.name, asset?.name, asset?.prompt, ...(asset?.tags ?? [])].filter(Boolean).join(' ');
     return object.roomOpeningId
+      || (room && object.foundation) // decks and stairs are floors, not furniture; their clearance is linted separately
       || isElevatedWallSemantic(semantic)
       || isCeilingMountedSemantic(semantic)
       || /rug|carpet|doormat|floor[-_ ]?textile|地毯|地垫/i.test(semantic)
@@ -1201,4 +1208,17 @@ function round(value: number): number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Indoor floor under an object: a mezzanine or landing under any footprint point within a step of its base, else the room floor. */
+function indoorSupportHeight(map: EditableMap, object: MapObject, points: Array<[number, number]>, baseY: number, roomFloorY: number): number {
+  let best = roomFloorY;
+  for (const candidate of map.objects) {
+    if (candidate.id === object.id || !candidate.foundation) continue;
+    for (const [x, z] of points) {
+      const top = foundationSurfaceHeightAt(candidate, x, z);
+      if (top !== null && Math.abs(top - baseY) <= 0.35 && Math.abs(top - baseY) < Math.abs(best - baseY)) best = top;
+    }
+  }
+  return best;
 }

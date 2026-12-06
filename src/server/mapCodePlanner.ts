@@ -3095,16 +3095,34 @@ function executeMapCodePlanInternal(
         high = snapped;
         rampAdjustments.push(`${input.name ?? '坡道'} 的高端已对齐到高台边缘。`);
       }
+      // A flight starting on a landing begins at its edge, not buried inside it.
+      const lowSnapped = snapRampToDeckEdge(high, low, placements, true);
+      if (lowSnapped) low = lowSnapped;
       const rise = high[1] - low[1];
       const dx = high[0] - low[0];
       const dz = high[2] - low[2];
       const distance = Math.hypot(dx, dz);
       // The program, not the model, owns walkability: stretch the low end back until the angle is climbable.
-      const run = Math.max(distance, rise / Math.tan(MAX_RAMP_DEGREES * Math.PI / 180));
-      if (run > distance + 0.01) {
-        low = [high[0] - dx / distance * run, low[1], high[2] - dz / distance * run];
-        rampAdjustments.push(`${input.name ?? '坡道'} 坡度过陡，已把低端延长到 ${run.toFixed(1)}m 以保持 ≤${MAX_RAMP_DEGREES}°。`);
+      let run = Math.max(distance, rise / Math.tan(MAX_RAMP_DEGREES * Math.PI / 180));
+      let runNote = '';
+      // Indoor stairs run inside a fixed floor plan; a wall, not the terrain, is the hard stop.
+      if (map.sceneMode === 'indoor' && indoorRoom) {
+        const roomRun = roomRunLimit(indoorRoom, high, [low[0] - high[0], low[2] - high[2]]);
+        if (run > roomRun + 0.01) {
+          run = Math.max(0.5, roomRun);
+          const angle = Math.atan2(rise, run) * 180 / Math.PI;
+          runNote = angle > MAX_RAMP_DEGREES + 0.5
+            ? `${input.name ?? '楼梯'} 在房间内只能展开 ${run.toFixed(1)}m（${angle.toFixed(0)}°，超过 ${MAX_RAMP_DEGREES}°）：改用两段折返楼梯，或降低高台。`
+            : `${input.name ?? '楼梯'} 超出房间范围，已缩短到 ${run.toFixed(1)}m。`;
+        }
       }
+      if (Math.abs(run - distance) > 0.01) {
+        if (!runNote && run > distance) {
+          runNote = `${input.name ?? '坡道'} 坡度过陡，已把低端延长到 ${run.toFixed(1)}m 以保持 ≤${MAX_RAMP_DEGREES}°。`;
+        }
+        low = [high[0] - dx / distance * run, low[1], high[2] - dz / distance * run];
+      }
+      if (runNote) rampAdjustments.push(runNote);
       if (rise > 0.5) rampLandings.push({
         name: input.name ?? (input.stairs === true ? '楼梯' : '坡道'),
         point: [high[0] + dx / distance * 0.5, high[1], high[2] + dz / distance * 0.5]
@@ -4245,14 +4263,21 @@ function rampDeckMaterial(high: Point3, placements: readonly PlacementIntent[]):
   ))?.foundation?.material;
 }
 
-function snapRampToDeckEdge(low: Point3, high: Point3, placements: readonly PlacementIntent[]): Point3 | null {
+/**
+ * Moves `high` onto the edge of a level walk surface at its height. Decks always qualify; free solid
+ * landings qualify too, so a switchback flight ends at the landing edge instead of burying its top in it.
+ * insideOnly keeps the end only when it already sits within the surface (used for a flight's low end).
+ */
+function snapRampToDeckEdge(low: Point3, high: Point3, placements: readonly PlacementIntent[], insideOnly = false): Point3 | null {
   const distance = Math.hypot(high[0] - low[0], high[2] - low[2]);
   const ux = (high[0] - low[0]) / distance;
   const uz = (high[2] - low[2]) / distance;
   let best: { t: number; y: number } | null = null;
   for (const placement of placements) {
     const foundation = placement.foundation;
-    if (foundation?.support !== 'deck' || Math.abs(placement.position[1] - high[1]) > 0.35) continue;
+    const landing = foundation?.support === 'solid' && foundation.top === 'level' && foundation.linkedObjectIds.length === 0;
+    if (!foundation || (foundation.support !== 'deck' && !landing) || Math.abs(placement.position[1] - high[1]) > 0.35) continue;
+    if ((landing || insideOnly) && !pointInPolygon(high[0], high[2], deckPlacementOutline(placement))) continue;
     const outline = deckPlacementOutline(placement);
     outline.forEach((a, index) => {
       const b = outline[(index + 1) % outline.length];
@@ -4265,7 +4290,7 @@ function snapRampToDeckEdge(low: Point3, high: Point3, placements: readonly Plac
       const az = a[1] - low[2];
       const t = (ax * ez - az * ex) / denom;
       const edge = (ax * uz - az * ux) / denom;
-      if (edge < 0 || edge > 1 || Math.abs(t - distance) > 3) return;
+      if (edge < 0 || edge > 1 || Math.abs(t - distance) > 3 || ((landing || insideOnly) && t > distance)) return;
       if (!best || Math.abs(t - distance) < Math.abs(best.t - distance)) best = { t, y: placement.position[1] };
     });
   }
@@ -4887,6 +4912,24 @@ Reusable asset catalog:
 ${assetCatalog}`;
 }
 
+// Indoor vertical vocabulary reuses the shared deck/stair primitives; only tall rooms get a second storey.
+function indoorVerticalityContract(room: MapRoom): string {
+  const floorY = room.position[1];
+  const maxTop = room.size[1] - room.wallThickness - 2.3;
+  if (maxTop < 2.5) {
+    return `\n## Floor levels\nThis room is ${room.size[1]}m tall: keep one storey. A raised dais or stage up to 0.6m may use api.foundation({shape,position:[x,${floorY}+h,z],support:'solid',width,depth}) plus api.ramp({from,to,stairs:true}) when it serves the activity.\n`;
+  }
+  return `
+## Irregular double-height (the room is ${room.size[1]}m tall: use it)
+Design two storeys in section, not just in plan. Whitebox order: void → mezzanine outline → stairs → furniture.
+1. Mezzanine: one api.foundation({name,shape:'polygon',support:'deck',position:[x,topY,z],points:[[dx,dz],...],thickness:0.3}). topY is absolute: ${floorY}+2.5..${(floorY + maxTop).toFixed(1)}. The outline is irregular (L, U, notched, wrapping 2-3 walls or a diagonal edge), never a full rectangle; leave at least a third of the floor open to the ceiling as the double-height void over the main activity or focal object.
+2. Stairs: api.ramp({name,from:[x,${floorY},z],to:[x,topY,z],width:1.1,stairs:true}). A straight flight needs a run of about 1.9× its rise along a clear wall. If that does not fit, build a switchback: first declare a landing api.foundation({shape:'rounded-rectangle',support:'solid',position:[x,midY,z],width,depth}), then two side-by-side flights that both end on it; the program trims each flight to the landing and deck edges. The program shortens stairs that would leave the room and reports it; it does not reroute them. In rooms wider than 10m add a second stair or a gallery door (api.opening bottom:topY) so the upper level is a loop, not a dead end.
+3. Compression and release: the deck underside keeps ≥2.2m headroom; use it for a lower, enclosed nook (alcove, booth, storage), with the tall void as the release. Keep the room center within 1m clear for the spawn.
+4. Railings: along every deck edge facing the void, api.placeBetween({assetId,start,end,dimensions,spanAxis:'x',elevation:topY-${floorY},frontTarget}) where elevation is height above the room floor; leave the stair arrival open.
+5. Upper content: api.place({position:[x,topY,z]}) inside the outline, 0.5m back from its edges. Give the gallery a reason to climb (reading desks, lookout, display) and a sightline down to the focal object.
+`;
+}
+
 function buildIndoorMapCodePlannerSystemPrompt(
   map: EditableMap,
   assets: readonly MapAsset[],
@@ -4946,7 +4989,7 @@ Build relationships rather than scattering props: desk+chair facing a board, din
 Keep a continuous route at least 0.8 world units wide from every door into the primary activity area. Keep door clearance empty and preserve useful negative space.
 Scale repeated furniture counts to room area. Avoid piling everything at the center or lining every wall.
 Wall-mounted objects must use wallFrame, ceiling objects must use ceilingPoint, and floor furniture must use roomPoint with height 0 unless intentionally supported above the floor.
-
+${indoorVerticalityContract(room)}
 ## Shared helpers
 Constants: api.TAU, api.PHI, api.seed, api.bounds, api.room.
 Math/layout: api.clamp, api.lerp, api.remap, api.smoothstep, api.random, api.rotate2D, api.distance2D, api.faceYaw, api.tangentYaw, api.gridPoints, api.circlePoint, api.linePoint.
@@ -6676,6 +6719,23 @@ function roomInteriorPoint(room: MapRoom, localX: number, localZ: number): Point
   );
 }
 
+// How far a stair may extend from `from` along `direction` before its low end leaves the room.
+function roomRunLimit(room: MapRoom, from: Point3, direction: Point2): number {
+  const inset = room.wallThickness;
+  const minX = room.position[0] - room.size[0] / 2 + inset;
+  const maxX = room.position[0] + room.size[0] / 2 - inset;
+  const minZ = room.position[2] - room.size[2] / 2 + inset;
+  const maxZ = room.position[2] + room.size[2] / 2 - inset;
+  let limit = Infinity;
+  const axisLimit = (start: number, delta: number, min: number, max: number) => {
+    if (Math.abs(delta) < 1e-6) return;
+    limit = Math.min(limit, ((delta > 0 ? max : min) - start) / delta);
+  };
+  axisLimit(from[0], direction[0], minX, maxX);
+  axisLimit(from[2], direction[1], minZ, maxZ);
+  return Number.isFinite(limit) ? Math.max(0, limit) * Math.hypot(direction[0], direction[1]) : 0;
+}
+
 function roomWallFrame(
   room: MapRoom,
   wall: RoomWall,
@@ -6986,6 +7046,8 @@ function parallelYawFacingTarget(lineRotation: number, position: Point2, target:
 }
 
 function point2(value: unknown): Point2 {
+  // [x,y,z] points (roomPoint, wallFrame, deck tops) keep their ground-plane x and z.
+  if (Array.isArray(value) && value.length === 3) return [finite(value[0]), finite(value[2])];
   if (Array.isArray(value) && value.length >= 2) return [finite(value[0]), finite(value[1])];
   if (value && typeof value === 'object') {
     const input = value as Record<string, unknown>;

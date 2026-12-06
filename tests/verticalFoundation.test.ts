@@ -55,11 +55,18 @@ describe('elevated deck foundations', () => {
     expect(end.position[1]).toBeCloseTo(3.2, 1);
   });
 
-  it('walks through the concave notch and under the deck at ground level', () => {
-    const end = walk(deckWithRamp(), [3, 0, 8], 50);
+  it('walks through the concave notch and under the deck between its support posts', () => {
+    const end = walk(deckWithRamp(), [4.5, 0, 8], 50);
     expect(end.position[2]).toBeLessThan(-2);
     expect(end.position[1]).toBeCloseTo(0, 1);
     expect(end.grounded).toBe(true);
+  });
+
+  it('gives the deck solid support posts that block the player', () => {
+    // A post stands at the notch edge midpoint (x=3), so walking straight at it stops short of the edge.
+    const end = walk(deckWithRamp(), [3, 0, 8], 50);
+    expect(end.position[2]).toBeGreaterThan(0);
+    expect(end.position[1]).toBeCloseTo(0, 1);
   });
 
   it('accepts a spawn under the deck and on top of it', () => {

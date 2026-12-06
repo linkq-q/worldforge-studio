@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
+import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { createGlassQualityControl } from './mapGlassQuality';
 import { mapOceanCoast, sampleCoastGrid, type CoastGrid, type OceanCoastField } from '../shared/oceanCoast';
 import {
@@ -241,7 +242,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   const finishIds = new Set([
     ...map.visualSemantics.zones.map(zone => zone.materialId),
     ...ROOM_SURFACES.map(side => activeInteriorSurfaceFinish(map.interiorArtDirection, side)?.materialId),
-    ...activeInteriorRugs(map.interiorArtDirection).map(rug => rug.materialId)
+    ...activeInteriorRugs(map.interiorArtDirection).map(rug => rug.materialId),
+    ...map.objects.flatMap(object => object.visible && object.foundation ? [foundationFinishId(object.foundation)] : [])
   ].filter((id): id is string => Boolean(id)));
   for (const assetId of new Set(map.objects.filter(o => o.visible && o.assetId).map(o => o.assetId!))) {
     const model = assets.get(assetId)?.modelJson as {nodes?: Array<{mesh?: {material?: {materialId?: string}}}>} | undefined;
@@ -2462,14 +2464,26 @@ function buildFoundationObject(map: EditableMap, object: MapObject): THREE.Group
 }
 
 function foundationMaterial(foundation: MapFoundation): THREE.MeshStandardMaterial {
+  const finish = foundationFinishId(foundation);
+  if (finish) {
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.02 });
+    applyAuthoredMaterial(material, finish);
+    return material;
+  }
   const key = foundation.material.toLowerCase();
-  const color = /stone|rock|石/.test(key) ? 0x7f8179
+  const color = /stone|rock|石/.test(key) ? 0x8f8a7e
     : /brick|砖/.test(key) ? 0x9b6048
-      : /earth|soil|土/.test(key) ? 0x796247
-        : /wood|timber|木/.test(key) ? 0x8a6844
-          : 0x8c9390;
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.88, metalness: 0.02, flatShading: false });
+      : /earth|soil|土/.test(key) ? 0x8a6c4b
+        : 0xa39d90;
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0.02, flatShading: true });
 }
+
+/** Catalog finish for a foundation: its own catalog ID, else planks for any wooden material. */
+function foundationFinishId(foundation: MapFoundation): string | undefined {
+  if (getMandalaMaterial(foundation.material)) return foundation.material;
+  return /wood|timber|plank|board|木/.test(foundation.material.toLowerCase()) ? WOOD_FOUNDATION_FINISH : undefined;
+}
+const WOOD_FOUNDATION_FINISH = 'mandala-alchemy-floorboards';
 
 function createPalettePartResolver(
   map: EditableMap,

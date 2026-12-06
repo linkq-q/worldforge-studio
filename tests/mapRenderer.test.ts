@@ -279,7 +279,7 @@ describe('procedural foundation rendering', () => {
     expect(mesh.userData.mapObjectId).toBe('foundation-a');
     expect(mesh.geometry.index?.count).toBeGreaterThan(0);
     expect(Math.min(...ys)).toBeLessThan(-0.35);
-    expect((mesh.material as THREE.MeshStandardMaterial).color.getHex()).toBe(0x7f8179);
+    expect((mesh.material as THREE.MeshStandardMaterial).color.getHex()).toBe(0x8f8a7e);
     expect(rendered.pickables).toContain(mesh);
     rendered.dispose();
   });

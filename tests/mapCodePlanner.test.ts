@@ -905,6 +905,56 @@ describe('map code planner', () => {
     expect(prompt).not.toContain('Natural scatter:');
   });
 
+  it('teaches irregular double-height only to rooms tall enough for two storeys', () => {
+    const tall = createEmptyMap('Atrium', 'indoor-double', [12, 6.4, 10], 'voxel', 'indoor', [12, 6.4, 10]);
+    const low = createEmptyMap('Classroom', 'indoor-single', [12, 3, 9], 'voxel', 'indoor', [12, 3, 9]);
+    const tallPrompt = buildMapCodePlannerSystemPrompt(tall, [], 3, 8, 'scene');
+    expect(tallPrompt).toContain('Irregular double-height');
+    expect(tallPrompt).toContain("support:'deck'");
+    expect(tallPrompt).toContain('switchback');
+    expect(buildMapCodePlannerSystemPrompt(low, [], 3, 8, 'scene')).not.toContain('Irregular double-height');
+  });
+
+  it('keeps indoor stairs inside the room and reaches a switchback mezzanine', () => {
+    const map = createEmptyMap('Atrium', 'indoor-mezzanine', [12, 6.4, 10], 'voxel', 'indoor', [12, 6.4, 10]);
+    const straight = executeMapCodePlan(`function plan(api) {
+      api.foundation({name:'夹层', shape:'polygon', points:[[-5,-4],[1,-4],[1,0],[5,0],[5,4],[-5,4]], position:[0,2.8,1], support:'deck', thickness:0.35});
+      api.ramp({name:'楼梯', from:[-3,0,4], to:[-3,2.8,1.5], width:1.1, stairs:true});
+    }`, map);
+    const stair = straight.operations.find((operation) => operation.type === 'object.add' && operation.object.name === '楼梯');
+    if (stair?.type !== 'object.add') throw new Error('missing stair');
+    const halfRun = stair.object.foundation!.depth / 2;
+    expect(Math.abs(stair.object.transform!.position![2]) + halfRun).toBeLessThanOrEqual(5);
+    expect(straight.diagnostics?.some((issue) => issue.message.includes('折返楼梯'))).toBe(true);
+
+    const switchback = executeMapCodePlan(`function plan(api) {
+      api.foundation({name:'夹层', shape:'polygon', points:[[-5.8,-4.8],[5.8,-4.8],[5.8,0.4],[-5.8,0.4]], position:[0,2.7,0], support:'deck', thickness:0.35});
+      api.foundation({name:'平台', position:[4,1.35,3.9], width:2.4, depth:1.2, support:'solid'});
+      api.ramp({name:'下段', from:[3.4,0,1.3], to:[3.4,1.35,3.9], width:1.1, stairs:true});
+      api.ramp({name:'上段', from:[4.6,1.35,3.9], to:[4.6,2.7,0.9], width:1.1, stairs:true});
+    }`, map);
+    const codes = switchback.diagnostics?.map((issue) => issue.code) ?? [];
+    expect(codes).not.toContain('foundation.unreachable');
+    expect(codes).not.toContain('object.overlap');
+  });
+
+  it('keeps mezzanine furniture and railings on the deck', () => {
+    const map = createEmptyMap('Atrium', 'indoor-deck-lint', [12, 6.4, 10], 'voxel', 'indoor', [12, 6.4, 10]);
+    const desk: MapAsset = {
+      ...testAsset('desk', '书桌'),
+      modelJson: { format: 2, nodes: [{ id: 'desk', transform: { pos: [0, 0.375, 0] }, mesh: { type: 'box', params: { width: 1.2, height: 0.75, depth: 0.6 } } }] }
+    };
+    const suggestion = executeMapCodePlan(`function plan(api) {
+      api.foundation({name:'夹层', shape:'polygon', points:[[-5.8,-4.8],[5.8,-4.8],[5.8,0.4],[-5.8,0.4]], position:[0,3,0], support:'deck', thickness:0.3});
+      api.place({assetId:'desk', position:[2,3,-2], role:'functional'});
+      api.placeBetween({name:'栏杆', start:[-2,3,0.3], end:[2,3,0.3], dimensions:[4,1,0.1], spanAxis:'x', elevation:3});
+    }`, map, [desk]);
+    const objects = applyMapOperations(map, suggestion.operations).objects;
+    expect(objects.find((object) => object.assetId === 'desk')?.transform.position[1]).toBeCloseTo(3, 1);
+    expect(objects.find((object) => object.name === '栏杆')?.transform.position[2]).toBeCloseTo(0.3);
+    expect(suggestion.diagnostics?.map((issue) => issue.code)).not.toContain('object.off-ground');
+  });
+
   it('executes room-native placements and opening bindings in one transaction', () => {
     const map = createEmptyMap('Classroom', 'indoor-code-execution', [12, 4, 9], 'voxel', 'indoor', [12, 4, 9]);
     const suggestion = executeMapCodePlan(`function plan(api) {

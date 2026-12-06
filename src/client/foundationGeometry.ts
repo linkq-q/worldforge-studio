@@ -53,6 +53,7 @@ export function buildFoundationGeometry(map: EditableMap, object: MapObject, wal
       indices.push(index, next, boundary.length + index, next, boundary.length + next, boundary.length + index);
     }
   }
+  if (foundation.support === 'deck') appendDeckPosts(map, object, boundary, topAt, vertices, indices);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setIndex(indices);
@@ -142,6 +143,7 @@ function buildPathFoundationGeometry(
       }
     }
   }
+  if (foundation.support === 'deck') appendDeckPosts(map, object, boundary, topAt, vertices, indices);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setIndex(indices);
@@ -320,4 +322,104 @@ function clipFoundationSegment(
     [start[0] + (end[0] - start[0]) * from, start[1] + (end[1] - start[1]) * from],
     [start[0] + (end[0] - start[0]) * to, start[1] + (end[1] - start[1]) * to]
   ];
+}
+
+const POST_SIZE = 0.28;
+const POST_SPACING = 3;
+const POST_INSET = 0.3;
+
+/**
+ * Square posts from a raised deck's underside down to the terrain: at outline corners and at most
+ * POST_SPACING apart along the edges, inset so they stay under the slab. They share the mesh, so the
+ * collision world blocks them exactly where they are drawn.
+ */
+function appendDeckPosts(
+  map: EditableMap,
+  object: MapObject,
+  boundary: Array<[number, number]>,
+  topAt: (x: number, z: number) => number,
+  vertices: number[],
+  indices: number[]
+): void {
+  const foundation = object.foundation!;
+  const { position, rotation, scale, size } = object.transform;
+  const sx = scale[0] * size[0];
+  const sy = Math.max(0.001, scale[1] * size[1]);
+  const sz = scale[2] * size[2];
+  const cos = Math.cos(rotation[1]);
+  const sin = Math.sin(rotation[1]);
+  // Work in local metres so spacing and post size ignore object scale.
+  const ring = boundary.map(([x, z]): [number, number] => [x * sx, z * sz]);
+  const count = ring.length;
+  if (count < 3) return;
+  const area = ring.reduce((sum, [x, z], index) => {
+    const [nx, nz] = ring[(index + 1) % count];
+    return sum + x * nz - nx * z;
+  }, 0);
+  const inward = area > 0 ? 1 : -1;
+  const normal = (a: [number, number], b: [number, number]): [number, number] => {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [-(b[1] - a[1]) / length * inward, (b[0] - a[0]) / length * inward];
+  };
+  const turns = ring.map((point, index) => {
+    const previous = ring[(index - 1 + count) % count];
+    const next = ring[(index + 1) % count];
+    const a = Math.atan2(point[1] - previous[1], point[0] - previous[0]);
+    const b = Math.atan2(next[1] - point[1], next[0] - point[0]);
+    return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+  });
+  let corners = ring.map((_, index) => index).filter((index) => turns[index] > Math.PI / 4);
+  // Curved outlines (capsules, rounded paths) have no sharp corners: space posts evenly from vertex 0.
+  if (corners.length < 2) corners = [0];
+  const posts: Array<[number, number]> = [];
+  corners.forEach((corner, cornerIndex) => {
+    const end = corners[(cornerIndex + 1) % corners.length];
+    const chain: Array<[number, number]> = [ring[corner]];
+    for (let index = (corner + 1) % count; ; index = (index + 1) % count) {
+      chain.push(ring[index]);
+      if (index === end) break;
+    }
+    const lengths = chain.slice(1).map((point, index) => Math.hypot(point[0] - chain[index][0], point[1] - chain[index][1]));
+    const total = lengths.reduce((sum, value) => sum + value, 0);
+    const segments = Math.max(1, Math.ceil(total / POST_SPACING));
+    for (let segment = 0; segment < segments; segment += 1) {
+      let distance = total * segment / segments;
+      let edge = 0;
+      while (edge < lengths.length - 1 && distance > lengths[edge]) distance -= lengths[edge++];
+      const a = chain[edge];
+      const b = chain[edge + 1];
+      const t = lengths[edge] > 0 ? distance / lengths[edge] : 0;
+      let [nx, nz] = normal(a, b);
+      if (segment === 0 && edge === 0) {
+        // Corner posts sit on the bisector of both edges.
+        const previous = ring[(corner - 1 + count) % count];
+        const [px, pz] = normal(previous, a);
+        const length = Math.hypot(nx + px, nz + pz) || 1;
+        [nx, nz] = [(nx + px) / length, (nz + pz) / length];
+      }
+      posts.push([a[0] + (b[0] - a[0]) * t + nx * POST_INSET, a[1] + (b[1] - a[1]) * t + nz * POST_INSET]);
+    }
+  });
+  const half = POST_SIZE / 2;
+  for (const [mx, mz] of posts) {
+    const lx = mx / sx;
+    const lz = mz / sz;
+    const worldX = position[0] + mx * cos + mz * sin;
+    const worldZ = position[2] - mx * sin + mz * cos;
+    const bottom = (sampleTerrainHeight(map, worldX, worldZ) - position[1]) / sy - 0.05;
+    const top = topAt(lx, lz) - foundation.thickness;
+    if (top - bottom < 0.5) continue;
+    const x0 = (mx - half) / sx, x1 = (mx + half) / sx, z0 = (mz - half) / sz, z1 = (mz + half) / sz;
+    // Explicit outward winding: appendFoundationFace orients by normal.y, which is undefined for walls.
+    for (const quad of [
+      [[x0, top, z0], [x1, top, z0], [x1, bottom, z0], [x0, bottom, z0]],
+      [[x1, top, z0], [x1, top, z1], [x1, bottom, z1], [x1, bottom, z0]],
+      [[x1, top, z1], [x0, top, z1], [x0, bottom, z1], [x1, bottom, z1]],
+      [[x0, top, z1], [x0, top, z0], [x0, bottom, z0], [x0, bottom, z1]]
+    ]) {
+      const offset = vertices.length / 3;
+      vertices.push(...quad.flat());
+      indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
+    }
+  }
 }
