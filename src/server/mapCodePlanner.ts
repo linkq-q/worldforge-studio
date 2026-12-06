@@ -112,7 +112,8 @@ import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
 import { measureOutdoorDraft, improvesOutdoorDraft, type DraftFootprint, type OutdoorDraftMeasurement } from './outdoorDraftPlacement';
 import { compareOutdoorDraftCirculation, measureOutdoorDraftCirculation, needsOutdoorCirculationReview, type OutdoorDraftCirculation } from './outdoorDraftCirculation';
-import type { MapLintIssue } from '../shared/mapLint';
+import { measureDryLandShare, MIN_DRY_LAND_SHARE, type MapLintIssue } from '../shared/mapLint';
+import { foundationSurfaceHeightAt, measureFoundationAccess } from '../shared/mapFoundationAccess';
 import { describeMapRefineScope, scopeMapRefinement, type MapRefineScope } from '../shared/mapRefineScope';
 import type { VisualZoneRegion } from '../shared/visualDirection';
 import {
@@ -750,7 +751,7 @@ export async function generateMapCodeSuggestion(
         '围绕用户主题组织视觉地标、活动区及邻接关系。按给定尺度和预算分配锚点、中件与重复小件，说明哪些组团适合围合或围绕中心布置。',
         '同时设计伪装和追逃。标明有使用理由的同类物件组、能阻断眼高视线的实体、出生朝向和第一次选择、可绕回的近路与故意暴露的空地。说明玩家从哪绕到哪。避免仅用十字路和均分地块。',
         map.sceneMode === 'indoor' ? '固定单房间内按家具、门口、桌面和过道安排，保持入口畅通。' : '让建筑正背面、地形与路口形成可读的路径，保留工作区和必要通行空间。',
-        map.sceneMode === 'indoor' ? '' : '如果主题适合立体玩法，说明哪些区域抬高成平台、连廊、看台或台地，平台下方是否留作可走入的遮蔽或藏身空间，每层如何上下（每层至少一条坡道或楼梯，重要高层再给第二条路或可跳下的边），以及高低层之间哪里能互相看到、哪里被遮挡。给出大致位置、高度和尺寸。主题本身平坦时不要硬加层。'
+        map.sceneMode === 'indoor' ? '' : '如果主题适合立体玩法，说明哪些区域抬高成平台、连廊、看台或台地，平台下方是否留作可走入的遮蔽或藏身空间，每层如何上下（每层至少一条坡道或楼梯，重要高层再给第二条路或可跳下的边），以及高低层之间哪里能互相看到、哪里被遮挡。给出大致位置、高度和尺寸。平台、连廊、山洞顶这类人要走上去或钻过去的层，用高台地基（deck）搭出来，模型只做栏杆、立柱、屋顶等装饰。主题本身平坦时不要硬加层。'
       ].filter(Boolean).join('\n') },
       { role: 'user', content: JSON.stringify({
         theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
@@ -1498,6 +1499,9 @@ function executeMapCodePlanInternal(
   const requirements = new Map<string, CodeAssetRequirement>();
   const unresolvedAssetIds = new Set<string>();
   const foundationWarnings: string[] = [];
+  const rampAdjustments: string[] = [];
+  // Point just past each ramp's high end, where a deck, terrain or the next ramp must take over.
+  const rampLandings: Array<{ name: string; point: Point3 }> = [];
   const missingAssetBindings = new Set<string>();
   const executionIssues = new Map<string, CodeExecutionIssue>();
   // Resolve only IDs declared by this program. Persisted IDs stay exact; display names are not aliases.
@@ -3077,18 +3081,27 @@ function executeMapCodePlanInternal(
       const start = endpoint(input.from, 'from');
       const finish = endpoint(input.to, 'to');
       let low = start[1] <= finish[1] ? start : finish;
-      const high = start[1] <= finish[1] ? finish : start;
+      let high = start[1] <= finish[1] ? finish : start;
+      if (Math.hypot(high[0] - low[0], high[2] - low[2]) < 0.5) throw new Error('invalid_map_code_ramp_direction');
+      const snapped = snapRampToDeckEdge(low, high, placements);
+      if (snapped) {
+        high = snapped;
+        rampAdjustments.push(`${input.name ?? '坡道'} 的高端已对齐到高台边缘。`);
+      }
       const rise = high[1] - low[1];
       const dx = high[0] - low[0];
       const dz = high[2] - low[2];
       const distance = Math.hypot(dx, dz);
-      if (distance < 0.5) throw new Error('invalid_map_code_ramp_direction');
       // The program, not the model, owns walkability: stretch the low end back until the angle is climbable.
       const run = Math.max(distance, rise / Math.tan(MAX_RAMP_DEGREES * Math.PI / 180));
       if (run > distance + 0.01) {
         low = [high[0] - dx / distance * run, low[1], high[2] - dz / distance * run];
-        foundationWarnings.push(`${input.name ?? '坡道'} 坡度过陡，已把低端延长到 ${run.toFixed(1)}m 以保持 ≤${MAX_RAMP_DEGREES}°。`);
+        rampAdjustments.push(`${input.name ?? '坡道'} 坡度过陡，已把低端延长到 ${run.toFixed(1)}m 以保持 ≤${MAX_RAMP_DEGREES}°。`);
       }
+      if (rise > 0.5) rampLandings.push({
+        name: input.name ?? (input.stairs === true ? '楼梯' : '坡道'),
+        point: [high[0] + dx / distance * 0.5, high[1], high[2] + dz / distance * 0.5]
+      });
       const stairs = input.stairs === true && rise >= 0.1;
       const stepCount = Math.min(24, Math.max(2, Math.round(rise / 0.2) + 1));
       const foundation = normalizeMapFoundation({
@@ -3938,6 +3951,9 @@ function executeMapCodePlanInternal(
       yaw: spawnRequest?.yaw ?? map.spawnYaw
     });
   }
+  const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
+    ? applyMapOperations(planningMap, operations) : undefined;
+  if (visualReviewMap) reportPlayabilityIssues(visualReviewMap, rampLandings, reportIssue);
   if (operations.length === 0 && missingAssetBindings.size > 0) {
     const point = map.spawnPoints[0] ?? [0, sampleTerrainHeight(map, 0, 0), 0];
     operations.push({ type: 'reference.set', point, yaw: map.spawnYaw });
@@ -3989,14 +4005,13 @@ function executeMapCodePlanInternal(
     message: '桥梁未使用跨水求解器，无法确认水面高度和两岸连接；可通过“调整当前地图”让 AI 定向修复。',
     repaired: false
   }] : [];
-  const executionDiagnostics = [...executionIssues.values()].map(({ code, message, repaired }) => ({
+  // Lint re-reports the playability findings on the preview map; these copies only carry the repair hint.
+  const executionDiagnostics = [...executionIssues.values()].filter(({ key }) => !key.startsWith('lint:')).map(({ code, message, repaired }) => ({
     code,
     severity: 'warning' as const,
     message,
     repaired
   }));
-  const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
-    ? applyMapOperations(planningMap, operations) : undefined;
   const compositionDiagnostics = visualReviewMap && sceneIntent === 'authored'
     ? reviewCodeDesignComposition(visualReviewMap) : [];
   const vegetationDiagnostics = visualReviewMap ? reviewCodeVegetation(visualReviewMap) : [];
@@ -4017,6 +4032,12 @@ function executeMapCodePlanInternal(
         severity: 'warning' as const,
         message,
         repaired: false
+      })),
+      ...rampAdjustments.map((message) => ({
+        code: 'foundation.ramp-adjusted' as const,
+        severity: 'info' as const,
+        message,
+        repaired: true
       }))
     ]
   };
@@ -4125,6 +4146,102 @@ function executeMapCodePlanInternal(
     issues: [...executionIssues.values()],
     fitToDimensionsObjectIds
   };
+}
+
+/** Decks nobody can reach, decks with a crawl gap underneath, and a flooded map cannot be fixed by lint; hand them back to the model. */
+function reportPlayabilityIssues(
+  map: EditableMap,
+  rampLandings: ReadonlyArray<{ name: string; point: Point3 }>,
+  reportIssue: (issue: CodeExecutionIssue) => void
+): void {
+  const access = measureFoundationAccess(map);
+  rampLandings.forEach(({ name, point: [x, y, z] }, index) => {
+    const lands = Math.abs(sampleTerrainHeight(map, x, z) - y) <= 0.35 || map.objects.some((object) => {
+      const top = object.visible ? foundationSurfaceHeightAt(object, x, z) : null;
+      return top !== null && Math.abs(top - y) <= 0.35;
+    });
+    if (!lands) reportIssue({
+      key: `ramp-landing:${index}`,
+      code: 'foundation.unreachable',
+      message: `${name}的高端 (${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}) 没有接上高台或地面，走上去会悬空。`,
+      repaired: false,
+      repairHint: `The high end of ramp "${name}" at [${x.toFixed(1)},${y.toFixed(2)},${z.toFixed(1)}] meets no deck, ground or next ramp. Model assets do not count as floors. Add api.foundation({support:'deck',position:[x,${y.toFixed(2)},z],...}) whose edge it reaches, or end the ramp on an existing deck edge.`
+    });
+  });
+  const describe = (id: string): string => {
+    const object = map.objects.find((candidate) => candidate.id === id);
+    if (!object?.foundation) return id;
+    const [x, y, z] = object.transform.position;
+    return `「${object.name}」(center [${x.toFixed(1)},${z.toFixed(1)}], top y ${y.toFixed(2)}, ${object.foundation.width.toFixed(1)}×${object.foundation.depth.toFixed(1)} m)`;
+  };
+  for (const id of access.unreachable) reportIssue({
+    key: `lint:unreachable:${id}`,
+    code: 'foundation.unreachable',
+    message: `高台${describe(id)}没有可走上去的连续路径。`,
+    repaired: false,
+    repairHint: `Deck ${describe(id)} cannot be walked onto from the spawn. Add api.ramp({from:[groundX,groundZ],to:[edgeX,topY,edgeZ]}) whose high end is on this deck's outer edge and whose low end is on open ground, or lower the deck onto a hillside. Keep other calls unchanged.`
+  });
+  for (const id of access.lowClearance) reportIssue({
+    key: `lint:low-clearance:${id}`,
+    code: 'foundation.low-clearance',
+    message: `高台${describe(id)}下方是既站不起来也走不上去的低矮夹层。`,
+    repaired: false,
+    repairHint: `Deck ${describe(id)} leaves a crawl-height gap above the terrain. Raise its top so the underside clears the terrain by at least 2.2 m, or change it to support:'solid'.`
+  });
+  for (const id of access.buried) reportIssue({
+    key: `lint:buried:${id}`,
+    code: 'foundation.buried',
+    message: `高台${describe(id)}台面被地形穿出。`,
+    repaired: false,
+    repairHint: `Terrain rises through deck ${describe(id)}. Raise the deck top above the terrain there, move it to lower ground, or use support:'solid'.`
+  });
+  const dry = measureDryLandShare(map);
+  if (dry < MIN_DRY_LAND_SHARE) reportIssue({
+    key: 'lint:water-flooded',
+    code: 'water.flooded',
+    message: `海水淹没了 ${Math.round((1 - dry) * 100)}% 的地图。`,
+    repaired: false,
+    repairHint: `Only ${Math.round(dry * 100)}% of the map is dry land. An ocean floods every terrain point at or below its level regardless of its points. Lower the ocean level below the land, or raise the land with api.terrain/api.sculptTerrain and keep only the sea side below the level.`
+  });
+}
+
+/** Model-authored ramps often stop short of a deck or run under it; move the high end onto the nearest deck edge it points at. */
+function snapRampToDeckEdge(low: Point3, high: Point3, placements: readonly PlacementIntent[]): Point3 | null {
+  const distance = Math.hypot(high[0] - low[0], high[2] - low[2]);
+  const ux = (high[0] - low[0]) / distance;
+  const uz = (high[2] - low[2]) / distance;
+  let best: { t: number; y: number } | null = null;
+  for (const placement of placements) {
+    const foundation = placement.foundation;
+    if (foundation?.support !== 'deck' || Math.abs(placement.position[1] - high[1]) > 0.35) continue;
+    const cos = Math.cos(placement.rotationY);
+    const sin = Math.sin(placement.rotationY);
+    const outline = foundationBoundary(foundation).map(([x, z]) => {
+      const sx = x * placement.scale[0] * placement.size[0];
+      const sz = z * placement.scale[2] * placement.size[2];
+      return [placement.position[0] + sx * cos + sz * sin, placement.position[2] - sx * sin + sz * cos] as Point2;
+    });
+    outline.forEach((a, index) => {
+      const b = outline[(index + 1) % outline.length];
+      // Solve low + t*u = a + s*(b-a) for the crossing distance t along the ramp line.
+      const ex = b[0] - a[0];
+      const ez = b[1] - a[1];
+      const denom = ux * ez - uz * ex;
+      if (Math.abs(denom) < 1e-9) return;
+      const ax = a[0] - low[0];
+      const az = a[1] - low[2];
+      const t = (ax * ez - az * ex) / denom;
+      const edge = (ax * uz - az * ux) / denom;
+      if (edge < 0 || edge > 1 || Math.abs(t - distance) > 3) return;
+      if (!best || Math.abs(t - distance) < Math.abs(best.t - distance)) best = { t, y: placement.position[1] };
+    });
+  }
+  const hit = best as { t: number; y: number } | null;
+  if (!hit || hit.t < 0.5) return null;
+  // Overlap the deck by a hand's width so the ramp top meets the slab instead of a seam.
+  const t = hit.t + 0.1;
+  const snapped: Point3 = [low[0] + ux * t, hit.y, low[2] + uz * t];
+  return Math.hypot(snapped[0] - high[0], snapped[2] - high[2]) > 0.05 || Math.abs(snapped[1] - high[1]) > 0.01 ? snapped : null;
 }
 
 function withCodePlanDetails(
@@ -4535,7 +4652,7 @@ Region objects use kind, never type, and must be exactly {kind:'circle',center:[
 1. api.terrain(preset, {amplitude?,roughness?,seed?,direction?}) where preset is 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'.
 2. api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,direction?,variation?,layers?,layout?,access?,seed?}).
 3. api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?,clearNatural?}).
-4. api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?,levels?,widths?,shorelineProfile?:'steep'|'gentle',carveTerrain?,bankHeight?,bankWidth?}). Omitted depth/profile selects a seeded deep-steep or shallow-gentle natural bank; explicit values take priority. River levels/widths have one value per control point. Use carveTerrain:false only for structure-supported spillways; join their endpoints to the actual source and receiving water elevations. End the sloped mesh at the receiving surface; do not extend a coplanar tail over another water body. High reservoirs need containing terrain/structures; explicit bankHeight (freeboard) and bankWidth raise a bounded shoreline bank. Omit banks when existing terrain or a retaining structure already contains the water. Keep architectural shorelines straight with shorelineSmoothness:0, shorelineIrregularity:0.
+4. api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?,levels?,widths?,shorelineProfile?:'steep'|'gentle',carveTerrain?,bankHeight?,bankWidth?}). An ocean floods all terrain below its level; its points do not bound it, so keep the land above the level. Omitted depth/profile selects a seeded deep-steep or shallow-gentle natural bank; explicit values take priority. River levels/widths have one value per control point. Use carveTerrain:false only for structure-supported spillways; join their endpoints to the actual source and receiving water elevations. End the sloped mesh at the receiving surface; do not extend a coplanar tail over another water body. High reservoirs need containing terrain/structures; explicit bankHeight (freeboard) and bankWidth raise a bounded shoreline bank. Omit banks when existing terrain or a retaining structure already contains the water. Keep architectural shorelines straight with shorelineSmoothness:0, shorelineIrregularity:0.
 5. api.route({id,name?,points,curve?,closed?,width?,surface?,material?,intensity?,tags?}) returns the route ID string.
 6. api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,softness?,height?:number,mix?,habitat?:{height?:[outerMin,preferredMin,preferredMax,outerMax]},seed?}). Top-level height is grass blade height; the four-number terrain elevation band belongs in habitat.height.
 7. api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions:[width,height,depth],role:'structure'|'environment',optional?}) returns key. Use a count for unspecified variations, or a nonempty array of individual variation descriptions.
@@ -4560,7 +4677,7 @@ Map bounds: x=${bounds.minX}..${bounds.maxX}, z=${bounds.minZ}..${bounds.maxZ}; 
 
 Compose from the request and actual terrain. Roads may be regular, branching, curved or mixed. Connect traversable routes, building entrances and useful open space with ground support. Do not optimize a house-count score or force a fixed village pattern. Honor requested density; otherwise infer it from use and viewpoint.
 
-Declare terrain and water before sampling candidate sites. Use api.environmentSample on the current map to compare plausible locations and elevations before committing roads and buildings; sample again after a local terrain change when it changes that decision. Plan in 3D: place structures on suitable terrain, use foundations or local grading where needed, and connect height differences with walkable ramps, steps or bridges when appropriate. Add decks only when the request or brief asks for levels; keep 2.2 m under walk-under decks and give key upper levels a second route. Use shared local helper functions for repeated relations. Use api.sampleProbabilityField for vegetation or other things that vary continuously; do not use it as a mandatory road or building layout rule. A small generate-and-select comparison is optional when several real arrangements are plausible; write that comparison in JavaScript and choose for spatial reasons, not a generic numeric score.
+Declare terrain and water before sampling candidate sites. Use api.environmentSample on the current map to compare plausible locations and elevations before committing roads and buildings; sample again after a local terrain change when it changes that decision. Plan in 3D: place structures on suitable terrain, use foundations or local grading where needed, and connect height differences with walkable ramps, steps or bridges when appropriate. For requested levels, build walkable platforms, skywalks and cave roofs as decks, not assets. Keep 2.2 m under decks; give upper levels a second route. Use shared local helper functions for repeated relations. Use api.sampleProbabilityField for vegetation or other things that vary continuously; do not use it as a mandatory road or building layout rule. A small generate-and-select comparison is optional when several real arrangements are plausible; write that comparison in JavaScript and choose for spatial reasons, not a generic numeric score.
 
 ## Architectural composition
 Ordinary repeated homes, apartment blocks and small shops should be complete reusable building assets, including their fixed doors, windows, balconies and roofs. Signs and other exterior attachments may be placed separately.
@@ -4592,10 +4709,10 @@ ${URBAN_LAYOUT_CONTRACT}
 The sandbox exposes exactly these 20 keys; write your own other helpers:
 - Data: api.seed, api.bounds.
 - Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.
-- Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
+- Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}) (ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
 - Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter:[x,z],direction:[dx,dz],dimensions:[width,height,depth]}) crosses the actual water boundary; center must lie inside that water body and direction must cross opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
 - Observation and natural distribution: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (nonnegative, 0 inside any water). With waterId it also returns water:{inside,surfaceHeight,depth}; use inside to test submersion and surfaceHeight for floating objects. api.sampleProbabilityField({bounds?:{minX,maxX,minZ,maxZ},maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns sampled [x,z] points; omit bounds to use the map bounds. Use bounded candidates and nonnegative finite weights. Cluster strength is 0..1. Marks are categories, not exclusion zones or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is only an upper bound; place enough points for the requested density.
-- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is either a count or an array of individual variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[x,z],...],width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,material?,support?:'solid'|'deck'}) gives a walkable top without flattening the whole terrain. support:'deck' is a raised slab with walkable space below and needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?}) links levels (auto ≤28°). api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis.
+- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is either a count or an array of individual variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,material?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?}) links levels (auto ≤28°). api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis.
 
 Use one object for surface, for example api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its actual ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); use {waterId:stream} in later observations and bridges. Keep display names separate from IDs and reuse returned IDs instead of rewriting them.
 ${CODE_ASSET_PROMPT_CONTRACT}
@@ -4686,7 +4803,7 @@ Keep generated coordinates inside bounds, important circulation usable, and repe
 ${URBAN_LAYOUT_CONTRACT}
 Constants: api.TAU, api.PHI, api.seed, api.bounds.
 Scene intent: api.sceneIntent({kind:'natural'|'authored',reason?}). ${requestMode === 'refine' ? 'Do not call it during refinement.' : 'Optional: use it when the natural/authored distinction materially clarifies the plan; otherwise it is inferred from executable content.'}
-Environment: api.terrain(preset,{amplitude?,roughness?,seed?,direction?}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}); api.water(id,{type:'lake'|'river'|'ocean',points,level?,levels?,width?,widths?,depth?,carveTerrain?,bankHeight?,bankWidth?}); levels/widths per point. Spillways: carveTerrain:false, end at receiving water without overlap. Banks contain raised water; preserve dams/openings; api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,softness?,height?:number,mix?:{short?,tall?,flowers?},habitat?:{waterDistance?:[outerMin,preferredMin,preferredMax,outerMax],height?:[outerMin,preferredMin,preferredMax,outerMax]}}); top-level height is one grass blade height, while habitat.height is a four-number terrain elevation band; api.spawn([x,z],yawDegrees?).
+Environment: api.terrain(preset,{amplitude?,roughness?,seed?,direction?}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}); api.water(id,{type:'lake'|'river'|'ocean',points,level?,levels?,width?,widths?,depth?,carveTerrain?,bankHeight?,bankWidth?}); levels/widths per point. An ocean floods all terrain below its level. Spillways: carveTerrain:false, end at receiving water without overlap. Banks contain raised water; preserve dams/openings; api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,softness?,height?:number,mix?:{short?,tall?,flowers?},habitat?:{waterDistance?:[outerMin,preferredMin,preferredMax,outerMax],height?:[outerMin,preferredMin,preferredMax,outerMax]}}); top-level height is one grass blade height, while habitat.height is a four-number terrain elevation band; api.spawn([x,z],yawDegrees?).
 Rendering handoff: api.renderSuggestion(text) records a hint for the later, separately confirmed render stage only. Grass color/blade shape/wind, water shading/reflections, material effects, lighting mood and post-processing belong to that stage; do not encode them as terrain or layout changes.
 Natural mountain relief: 'mountains' forms broad ridges; 'hills' stays rounded. Keep routes walkable.
 Circulation: api.route({id,name?,points:[[x,z],...],groupId?,guideRole?:'entry'|'exit'|'axis',curve?:'polyline'|'catmull-rom',closed?,width?,surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?:'default'|'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud',intensity?,tags?}) records an editable guide and lays terrain paving unless surface:'none'. api.placeAlongRoute({routeId,assetId?,name?,spacing,offset?,side?,startInset?,endInset?,facing?,role?,groupId?,layer?}) distributes route-owned objects. Use bridge for water crossings.
@@ -4905,8 +5022,9 @@ function preservesCodePlanContent(before: CodeExecutionResult, after: CodeExecut
     if (after.suggestion.operations.filter((operation) => operation.type === type).length
       < before.suggestion.operations.filter((operation) => operation.type === type).length) return false;
   }
+  // Foundations are matched by count, not name: their default name follows support, so a deck-to-solid repair renames them.
   const signature = (operation: Extract<MapOperation, { type: 'object.add' }>) => JSON.stringify([
-    operation.object.name, operation.object.assetId,
+    operation.object.foundation ? 'foundation' : operation.object.name, operation.object.assetId,
     operation.object.designGroupId, operation.object.compositionLayer
   ]);
   const remaining = new Map<string, number>();

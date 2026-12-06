@@ -37,7 +37,7 @@ export interface MapLintIssue {
     | 'scene.group-relations-unclear' | 'scene.primary-focus-missing' | 'scene.focus-underdominant'
     | 'scene.group-massing-flat' | 'scene.unassigned-ground' | 'scene.circulation-incomplete'
     | 'scene.group-route-unbound' | 'scene.group-route-disconnected' | 'scene.vegetation-uniform'
-    | 'foundation.max-thickness' | 'foundation.unreachable' | 'foundation.low-clearance' | 'scene.refine-scope'
+    | 'foundation.max-thickness' | 'foundation.unreachable' | 'foundation.low-clearance' | 'foundation.buried' | 'foundation.ramp-adjusted' | 'water.flooded' | 'scene.refine-scope'
     | 'settlement.building-coverage-low' | 'settlement.frontage-low'
     | 'settlement.unassigned-open-space'
     | 'roadside.route-unbound' | 'roadside.route-bound';
@@ -76,6 +76,7 @@ export function lintMap(
   lintFloatingObjects(workingMap, issues, repairOperations);
   lintBuriedObjects(workingMap, removedIds, issues);
   lintFoundationAccess(workingMap, issues);
+  lintOceanFlood(workingMap, issues);
   lintInteriorQuality(workingMap, issues, repairOperations);
   issues.push(...evaluateSettlementQuality(workingMap).issues.map((issue) => ({
     code: issue.code,
@@ -769,7 +770,7 @@ function roomDoorInsidePoint(
 }
 
 function lintFoundationAccess(map: EditableMap, issues: MapLintIssue[]): void {
-  const { unreachable, lowClearance } = measureFoundationAccess(map);
+  const { unreachable, lowClearance, buried } = measureFoundationAccess(map);
   const names = (ids: string[]) => ids.map((id) => map.objects.find((object) => object.id === id)?.name ?? id).join('、');
   if (unreachable.length) issues.push({
     code: 'foundation.unreachable', severity: 'warning', objectIds: unreachable, repaired: false,
@@ -778,6 +779,37 @@ function lintFoundationAccess(map: EditableMap, issues: MapLintIssue[]): void {
   if (lowClearance.length) issues.push({
     code: 'foundation.low-clearance', severity: 'warning', objectIds: lowClearance, repaired: false,
     message: `高台「${names(lowClearance)}」下方净空低于玩家身高，既不能站立也不能钻过。`
+  });
+  if (buried.length) issues.push({
+    code: 'foundation.buried', severity: 'warning', objectIds: buried, repaired: false,
+    message: `高台「${names(buried)}」台面被地形穿出。`
+  });
+}
+
+/** Share of the map that is dry land; ocean floods every terrain cell at or below its level, wherever its points are. */
+export function measureDryLandShare(map: EditableMap): number {
+  const oceans = map.waterBodies.filter((water) => water.type === 'ocean');
+  if (!oceans.length) return 1;
+  const samples = 32;
+  let dry = 0;
+  for (let i = 0; i < samples; i += 1) {
+    for (let j = 0; j < samples; j += 1) {
+      const x = ((i + 0.5) / samples - 0.5) * map.box.size[0];
+      const z = ((j + 0.5) / samples - 0.5) * map.box.size[2];
+      if (!oceans.some((water) => isPointInsideWaterBody(water, x, z, map))) dry += 1;
+    }
+  }
+  return dry / (samples * samples);
+}
+
+/** Below this share of dry land the ocean has swallowed the playable map. */
+export const MIN_DRY_LAND_SHARE = 0.15;
+
+function lintOceanFlood(map: EditableMap, issues: MapLintIssue[]): void {
+  const share = measureDryLandShare(map);
+  if (share < MIN_DRY_LAND_SHARE) issues.push({
+    code: 'water.flooded', severity: 'warning', repaired: false,
+    message: `海水淹没了 ${Math.round((1 - share) * 100)}% 的地图：海面以下的地形全部算作海。`
   });
 }
 

@@ -6,111 +6,169 @@ import {
   type MapFoundation
 } from './mapFoundation';
 
-/** Height a walker can step between adjacent surfaces without jumping. */
+/** Gap under a deck that a player simply steps over; anything between this and body height is a crawl trap. */
 const STEP_TOLERANCE = 0.45;
-const EDGE_SAMPLE_SPACING = 0.5;
+/** Capsule play collision only climbs surfaces up to 30 degrees and has no ledge step-up. */
+const WALKABLE_TAN = Math.tan(30 * Math.PI / 180);
+/** Fraction of a deck's underside that may sit in the crawl band before the deck is reported. */
+const CRAWL_FRACTION = 0.3;
+/** Fraction of a deck's top that terrain may cover before the deck is reported as buried. */
+const BURIED_FRACTION = 0.1;
 
 export interface FoundationAccessReport {
-  /** Decks and free-standing foundations with no walkable chain of edges back to the ground. */
+  /** Decks and free-standing foundations with no walkable chain of cells back to the ground. */
   unreachable: string[];
-  /** Decks whose underside is too low to walk under but too high to be ignored: a crawl trap. */
+  /** Decks whose underside is mostly too low to walk under but too high to step onto: a crawl trap. */
   lowClearance: string[];
+  /** Decks with terrain poking through their walk surface. */
+  buried: string[];
+  /** Share of each deck's footprint by what lies under it: standing room, crawl gap, or terrain above the top. */
+  decks: Record<string, { walkUnder: number; crawl: number; buried: number }>;
 }
 
 interface Surface {
   id: string;
   object: MapObject;
   foundation: MapFoundation;
+  bounds: [number, number, number, number];
+}
+
+interface Layer {
+  y: number;
+  /** Index into surfaces, or -1 for terrain. */
+  surface: number;
 }
 
 /**
- * Walkable-surface graph over foundations: two surfaces connect where an edge sample of one lies on
- * the other (or on terrain) within step height. Ground is the root. Deterministic and cheap; it does
- * not replace a capsule walk, it tells the planner which upper levels have no way up at all.
+ * Grid walk over terrain and foundation tops, starting at the spawn point. Each cell keeps the layers
+ * with a player's height of headroom; neighbouring layers connect when the rise is no steeper than the
+ * 30 degree walk limit, so steep hillsides, ledges and ramps that end under a slab all block.
+ * shortcut: model objects are not obstacles and jumping is not modelled; upgrade to a capsule walk if
+ * buildings start hiding real dead ends.
  */
 export function measureFoundationAccess(map: EditableMap): FoundationAccessReport {
   const surfaces: Surface[] = map.objects
     .filter((object) => object.visible && object.foundation)
-    .map((object) => ({ id: object.id, object, foundation: object.foundation! }));
-  const { height } = getMapPlayerMetrics(map);
-  const groundLinked = new Set<string>();
-  const links = new Map<string, Set<string>>(surfaces.map((surface) => [surface.id, new Set()]));
+    .map((object) => {
+      const outline = foundationWorldBoundary(object);
+      const xs = outline.map(([x]) => x);
+      const zs = outline.map(([, z]) => z);
+      return {
+        id: object.id, object, foundation: object.foundation!,
+        bounds: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] as [number, number, number, number]
+      };
+    })
+    .filter((surface) => Number.isFinite(surface.bounds[0]));
+  const report: FoundationAccessReport = { unreachable: [], lowClearance: [], buried: [], decks: {} };
+  if (!surfaces.length) return report;
+  const { height, radius } = getMapPlayerMetrics(map);
+  const minX = -map.box.size[0] / 2;
+  const minZ = -map.box.size[2] / 2;
+  const maxX = map.box.size[0] / 2;
+  const maxZ = map.box.size[2] / 2;
+  const cell = Math.max(0.4, Math.max(maxX - minX, maxZ - minZ) / 240);
+  const maxRise = cell * WALKABLE_TAN + 0.05;
+  const cols = Math.ceil((maxX - minX) / cell);
+  const rows = Math.ceil((maxZ - minZ) / cell);
+  const cells: Layer[][] = new Array(cols * rows);
+  const underside = surfaces.map(() => ({ cells: 0, walkUnder: 0, crawl: 0, buried: 0 }));
 
-  for (const surface of surfaces) {
-    for (const [x, z, outX, outZ] of edgeSamples(surface)) {
-      const y = worldWalkHeight(surface, x, z);
-      if (Math.abs(sampleTerrainHeight(map, outX, outZ) - y) <= STEP_TOLERANCE) groundLinked.add(surface.id);
-      for (const other of surfaces) {
-        if (other === surface) continue;
-        for (const [px, pz] of [[x, z], [outX, outZ]]) {
-          const local = toLocal(other.object, px, pz);
-          if (!foundationContainsLocalPoint(other.foundation, local[0], local[1], 0.05)) continue;
-          if (Math.abs(worldWalkHeight(other, px, pz) - y) > STEP_TOLERANCE) continue;
-          links.get(surface.id)!.add(other.id);
-          links.get(other.id)!.add(surface.id);
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const x = minX + (col + 0.5) * cell;
+      const z = minZ + (row + 0.5) * cell;
+      const terrainY = sampleTerrainHeight(map, x, z);
+      const hits: Array<{ index: number; top: number; bottom: number; inside: boolean }> = [];
+      surfaces.forEach((surface, index) => {
+        const [x0, z0, x1, z1] = surface.bounds;
+        if (x < x0 - radius || x > x1 + radius || z < z0 - radius || z > z1 + radius) return;
+        const local = toLocal(surface.object, x, z);
+        // Slabs within one capsule radius still hit the player's head; only exact cover gives a floor.
+        if (!foundationContainsLocalPoint(surface.foundation, local[0], local[1], radius / localScale(surface))) return;
+        const inside = foundationContainsLocalPoint(surface.foundation, local[0], local[1]);
+        const top = worldWalkHeight(surface, x, z);
+        const deck = surface.foundation.support === 'deck';
+        hits.push({ index, top, bottom: deck ? top - surface.foundation.thickness : -Infinity, inside });
+        if (deck && inside) {
+          const gap = top - surface.foundation.thickness - terrainY;
+          const stats = underside[index];
+          stats.cells += 1;
+          if (gap >= height) stats.walkUnder += 1;
+          else if (gap > STEP_TOLERANCE) stats.crawl += 1;
+          if (terrainY > top + 0.05) stats.buried += 1;
         }
-      }
+      });
+      const candidates: Layer[] = hits.filter((hit) => hit.inside).map((hit) => ({ y: hit.top, surface: hit.index }));
+      if (!hits.some((hit) => hit.inside && hit.bottom === -Infinity)) candidates.push({ y: terrainY, surface: -1 });
+      // A layer is standable only when no other slab cuts into the player's body above it.
+      cells[row * cols + col] = candidates.filter((layer) => !hits.some((hit) => (
+        hit.index !== layer.surface && hit.top > layer.y + maxRise && hit.bottom < layer.y + height
+      )));
     }
   }
 
-  const reached = new Set(groundLinked);
-  const queue = [...groundLinked];
-  while (queue.length) {
-    for (const next of links.get(queue.shift()!) ?? []) {
-      if (!reached.has(next)) {
-        reached.add(next);
-        queue.push(next);
-      }
+  const visited = cells.map((layers) => layers.map(() => false));
+  const queue: Array<[number, number]> = [];
+  const spawns = map.spawnPoints.length ? map.spawnPoints : [[0, sampleTerrainHeight(map, 0, 0), 0] as const];
+  for (const [x, y, z] of spawns) {
+    const col = Math.min(cols - 1, Math.max(0, Math.floor((x - minX) / cell)));
+    const row = Math.min(rows - 1, Math.max(0, Math.floor((z - minZ) / cell)));
+    const index = row * cols + col;
+    let best = -1;
+    cells[index].forEach((layer, layerIndex) => {
+      if (best < 0 || Math.abs(layer.y - y) < Math.abs(cells[index][best].y - y)) best = layerIndex;
+    });
+    if (best >= 0 && !visited[index][best]) {
+      visited[index][best] = true;
+      queue.push([index, best]);
+    }
+  }
+  const reached = new Set<number>();
+  for (let head = 0; head < queue.length; head += 1) {
+    const [index, layerIndex] = queue[head];
+    const layer = cells[index][layerIndex];
+    if (layer.surface >= 0) reached.add(layer.surface);
+    const col = index % cols;
+    const row = (index - col) / cols;
+    for (const [nc, nr] of [[col + 1, row], [col - 1, row], [col, row + 1], [col, row - 1]]) {
+      if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+      const next = nr * cols + nc;
+      cells[next].forEach((other, otherIndex) => {
+        if (visited[next][otherIndex] || Math.abs(other.y - layer.y) > maxRise) return;
+        visited[next][otherIndex] = true;
+        queue.push([next, otherIndex]);
+      });
     }
   }
 
-  const lowClearance = surfaces.filter((surface) => surface.foundation.support === 'deck' && edgeSamples(surface)
-    .some(([x, z]) => {
-      const gap = worldWalkHeight(surface, x, z) - surface.foundation.thickness - sampleTerrainHeight(map, x, z);
-      return gap > STEP_TOLERANCE && gap < height + 0.2;
-    }))
-    .map((surface) => surface.id);
+  surfaces.forEach((surface, index) => {
+    const stats = underside[index];
+    if (surface.foundation.support === 'deck' && stats.cells > 0) {
+      const share = (count: number) => Math.round(count / stats.cells * 100) / 100;
+      report.decks[surface.id] = { walkUnder: share(stats.walkUnder), crawl: share(stats.crawl), buried: share(stats.buried) };
+      if (stats.crawl / stats.cells >= CRAWL_FRACTION) report.lowClearance.push(surface.id);
+      if (stats.buried / stats.cells >= BURIED_FRACTION) report.buried.push(surface.id);
+    }
+    // Building plinths (linked to the models they carry) are not meant to be walked onto; only report free surfaces.
+    if (!reached.has(index) && (surface.foundation.support === 'deck' || surface.foundation.linkedObjectIds.length === 0)) {
+      report.unreachable.push(surface.id);
+    }
+  });
+  return report;
+}
 
-  // Building plinths (linked to the models they carry) are not meant to be walked onto; only report free surfaces.
-  const unreachable = surfaces.filter((surface) => !reached.has(surface.id)
-    && (surface.foundation.support === 'deck' || surface.foundation.linkedObjectIds.length === 0));
-  return { unreachable: unreachable.map((surface) => surface.id), lowClearance };
+/** Walkable top height of a foundation object at a world XZ point, or null when the point is off its footprint. */
+export function foundationSurfaceHeightAt(object: MapObject, x: number, z: number): number | null {
+  if (!object.foundation) return null;
+  const [lx, lz] = toLocal(object, x, z);
+  if (!foundationContainsLocalPoint(object.foundation, lx, lz)) return null;
+  const { position, scale, size } = object.transform;
+  return position[1] + foundationWalkHeight(object.foundation, lx, lz) * scale[1] * size[1];
 }
 
 /** World XZ outline of a foundation object. */
 export function foundationWorldBoundary(object: MapObject): Array<[number, number]> {
   return object.foundation ? foundationBoundary(object.foundation).map(([x, z]) => toWorld(object, x, z)) : [];
-}
-
-/** World [x, z, outsideX, outsideZ] samples along a surface's outline; outside is 0.35 m beyond the edge. */
-function edgeSamples(surface: Surface): Array<[number, number, number, number]> {
-  const boundary = foundationBoundary(surface.foundation);
-  if (boundary.length < 3) return [];
-  const area = boundary.reduce((sum, [x, z], index) => {
-    const [nx, nz] = boundary[(index + 1) % boundary.length];
-    return sum + x * nz - nx * z;
-  }, 0);
-  const outward = area > 0 ? -1 : 1;
-  const samples: Array<[number, number, number, number]> = [];
-  for (let index = 0; index < boundary.length; index += 1) {
-    const [ax, az] = boundary[index];
-    const [bx, bz] = boundary[(index + 1) % boundary.length];
-    const length = Math.hypot(bx - ax, bz - az);
-    if (length < 1e-6) continue;
-    const nx = (bz - az) / length * outward;
-    const nz = -(bx - ax) / length * outward;
-    const count = Math.max(1, Math.ceil(length / EDGE_SAMPLE_SPACING));
-    for (let step = 0; step < count; step += 1) {
-      const t = (step + 0.5) / count;
-      // Pull the on-edge sample slightly inside so it reads this surface's own height.
-      const lx = ax + (bx - ax) * t - nx * 0.05;
-      const lz = az + (bz - az) * t - nz * 0.05;
-      const [x, z] = toWorld(surface.object, lx, lz);
-      const [outX, outZ] = toWorld(surface.object, lx + nx * 0.4, lz + nz * 0.4);
-      samples.push([x, z, outX, outZ]);
-    }
-  }
-  return samples;
 }
 
 // shortcut: uses the object's own transform and ignores parentId; foundations are emitted unparented today.
@@ -133,6 +191,11 @@ function toLocal(object: MapObject, x: number, z: number): [number, number] {
     (dx * cos - dz * sin) / Math.max(1e-6, scale[0] * size[0]),
     (dx * sin + dz * cos) / Math.max(1e-6, scale[2] * size[2])
   ];
+}
+
+function localScale(surface: Surface): number {
+  const { scale, size } = surface.object.transform;
+  return Math.max(1e-6, Math.min(scale[0] * size[0], scale[2] * size[2]));
 }
 
 function worldWalkHeight(surface: Surface, x: number, z: number): number {
