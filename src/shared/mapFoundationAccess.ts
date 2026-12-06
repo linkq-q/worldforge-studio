@@ -1,3 +1,4 @@
+import { roomContainsPoint } from './roomOutline';
 import { getMapPlayerMetrics, sampleTerrainHeight, type EditableMap, type MapObject } from './map';
 import {
   foundationBoundary,
@@ -71,12 +72,18 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
   const cols = Math.ceil((maxX - minX) / cell);
   const rows = Math.ceil((maxZ - minZ) / cell);
   const cells: Layer[][] = new Array(cols * rows);
+  // Indoors the floor ends at the (possibly irregular) wall outline.
+  const room = map.sceneMode === 'indoor' ? map.room : null;
   const underside = surfaces.map(() => ({ cells: 0, walkUnder: 0, crawl: 0, buried: 0 }));
 
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
       const x = minX + (col + 0.5) * cell;
       const z = minZ + (row + 0.5) * cell;
+      if (room && !roomContainsPoint(room, x, z)) {
+        cells[row * cols + col] = [];
+        continue;
+      }
       const terrainY = sampleTerrainHeight(map, x, z);
       const hits: Array<{ index: number; top: number; bottom: number; inside: boolean }> = [];
       surfaces.forEach((surface, index) => {

@@ -10,6 +10,8 @@ import {
 import { rayAabbIntersection, stepVerticalMotion, wrapAngle, type VerticalMotionState } from './math';
 import { PLAYER_JUMP_SPEED, type Vec3 } from './protocol';
 import { seedFromString } from './mapSeed';
+import { normalizeRoomCuts, roomOutline, roomOutlineEdges, roomWallSpan, type MapRoomCut } from './roomOutline';
+export type { MapRoomCut } from './roomOutline';
 import { validateWorldMapState, worldMapSampler, type WorldMapState } from './worldMapState';
 import {
   assetFootprintRadius,
@@ -89,6 +91,8 @@ export interface MapRoom {
   size: Vec3;
   wallThickness: number;
   openings: MapRoomOpening[];
+  /** Corner chamfers/notches that make the footprint an irregular polygon (≤ 7 sides). */
+  cuts?: MapRoomCut[];
 }
 
 export interface RoomShellSegment {
@@ -101,6 +105,10 @@ export interface RoomShellSegment {
   /** Height interval above the room floor. */
   yMin: number;
   yMax: number;
+  /** Diagonal wall: Y rotation of the box whose size is [length, height, thickness]. */
+  rotationY?: number;
+  /** Irregular floor/ceiling: world [x, z] polygon the slab is extruded from. */
+  outline?: Array<[number, number]>;
 }
 
 export const ROOM_OBJECT_ID = '__room__';
@@ -549,6 +557,7 @@ export function normalizeMapRoom(
     0.05,
     Math.min(0.5, size[0] / 4, size[2] / 4)
   );
+  const cuts = normalizeRoomCuts(input.cuts ?? fallback.cuts, size[0], size[2]);
   const openings: MapRoomOpening[] = [];
   const seen = new Set<string>();
   const rawOpenings = Array.isArray(input.openings) ? input.openings : fallback.openings;
@@ -560,7 +569,8 @@ export function normalizeMapRoom(
     if (seen.has(id)) continue;
     const wall = ROOM_WALLS.includes(raw.wall as RoomWall) ? raw.wall as RoomWall : 'north';
     const kind = raw.kind === 'window' ? 'window' : 'door';
-    const wallLength = wall === 'north' || wall === 'south' ? size[0] : size[2];
+    const [spanMin, spanMax] = roomWallSpan({ size, cuts }, wall);
+    const wallLength = spanMax - spanMin;
     const width = clamp(finiteNumber(raw.width, kind === 'door' ? 1.2 : 1.8), 0.4, Math.max(0.4, wallLength - wallThickness * 2));
     const height = clamp(finiteNumber(raw.height, kind === 'door' ? 2.1 : 1.2), 0.4, Math.max(0.4, size[1] - wallThickness));
     const bottom = kind === 'door'
@@ -571,9 +581,9 @@ export function normalizeMapRoom(
       kind,
       wall,
       offset: clamp(
-        finiteNumber(raw.offset, 0),
-        -wallLength / 2 + width / 2 + wallThickness,
-        wallLength / 2 - width / 2 - wallThickness
+        finiteNumber(raw.offset, (spanMin + spanMax) / 2),
+        spanMin + width / 2 + wallThickness,
+        spanMax - width / 2 - wallThickness
       ),
       bottom,
       width,
@@ -581,12 +591,13 @@ export function normalizeMapRoom(
     });
     seen.add(id);
   }
-  return { position, size, wallThickness, openings };
+  return cuts.length ? { position, size, wallThickness, openings, cuts } : { position, size, wallThickness, openings };
 }
 
 export function buildRoomShellSegments(map: Pick<EditableMap, 'room'>): RoomShellSegment[] {
   const room = map.room;
   if (!room) return [];
+  if (room.cuts?.length) return buildIrregularRoomShellSegments(room);
   const [width, height, depth] = room.size;
   const [x, y, z] = room.position;
   const thickness = room.wallThickness;
@@ -643,8 +654,79 @@ export function buildRoomShellSegments(map: Pick<EditableMap, 'room'>): RoomShel
   return result;
 }
 
+function buildIrregularRoomShellSegments(room: MapRoom): RoomShellSegment[] {
+  const [width, height, depth] = room.size;
+  const [x, y, z] = room.position;
+  const thickness = room.wallThickness;
+  const outline = roomOutline(room);
+  const slab = (surface: 'floor' | 'ceiling', centreY: number, yMin: number, yMax: number): RoomShellSegment => ({
+    surface, center: [x, centreY, z], size: [width, thickness, depth], uMin: -width / 2, uMax: width / 2, yMin, yMax, outline
+  });
+  const result: RoomShellSegment[] = [
+    slab('floor', y - thickness / 2, -thickness, 0),
+    slab('ceiling', y + height - thickness / 2, height - thickness, height)
+  ];
+  for (const edge of roomOutlineEdges(room)) {
+    const [inX, inZ] = edge.inward;
+    const horizontal = edge.surface === 'north' || edge.surface === 'south';
+    if (Math.abs(inX) > 1e-6 && Math.abs(inZ) > 1e-6) {
+      // Diagonal chamfer wall: one rotated slab, wall-local u measured along the edge.
+      const dx = edge.end[0] - edge.start[0];
+      const dz = edge.end[1] - edge.start[1];
+      const length = Math.hypot(dx, dz);
+      result.push({
+        surface: edge.surface,
+        center: [(edge.start[0] + edge.end[0]) / 2 + inX * thickness / 2, y + height / 2, (edge.start[1] + edge.end[1]) / 2 + inZ * thickness / 2],
+        size: [length, height, thickness],
+        uMin: -length / 2, uMax: length / 2, yMin: 0, yMax: height,
+        rotationY: Math.atan2(-dz, dx)
+      });
+      continue;
+    }
+    // Wall-local u matches buildRoomShellSegments: x for north/south, z for east/west, relative to the room centre.
+    const u0 = horizontal ? edge.start[0] - x : edge.start[1] - z;
+    const u1 = horizontal ? edge.end[0] - x : edge.end[1] - z;
+    let rectangles: RoomWallRectangle[] = [{ uMin: Math.min(u0, u1), uMax: Math.max(u0, u1), yMin: 0, yMax: height }];
+    if (edge.bounding) {
+      for (const opening of room.openings.filter((item) => item.wall === edge.surface)) {
+        rectangles = rectangles.flatMap((rectangle) => subtractRoomOpening(rectangle, opening));
+      }
+    }
+    const line = horizontal ? edge.start[1] + inZ * thickness / 2 : edge.start[0] + inX * thickness / 2;
+    for (const rectangle of rectangles) {
+      if (rectangle.uMax - rectangle.uMin <= 0.001 || rectangle.yMax - rectangle.yMin <= 0.001) continue;
+      const u = (rectangle.uMin + rectangle.uMax) / 2;
+      const centreY = y + (rectangle.yMin + rectangle.yMax) / 2;
+      const segmentWidth = rectangle.uMax - rectangle.uMin;
+      const segmentHeight = rectangle.yMax - rectangle.yMin;
+      result.push({
+        surface: edge.surface,
+        center: horizontal ? [x + u, centreY, line] : [line, centreY, z + u],
+        size: horizontal ? [segmentWidth, segmentHeight, thickness] : [thickness, segmentHeight, segmentWidth],
+        ...rectangle
+      });
+    }
+  }
+  return result;
+}
+
 export function getRoomShellAabbs(map: Pick<EditableMap, 'room'>): MapObjectAabb[] {
-  return buildRoomShellSegments(map).map((segment, index) => ({
+  return buildRoomShellSegments(map).flatMap((segment): RoomShellSegment[] => {
+    if (segment.rotationY === undefined) return [segment];
+    // Collision is axis-aligned: approximate a diagonal wall with short steps along its length.
+    const steps = Math.max(1, Math.ceil(segment.size[0] / 0.4));
+    const along: [number, number] = [Math.cos(segment.rotationY), -Math.sin(segment.rotationY)];
+    const half = segment.size[2] / 2;
+    return Array.from({ length: steps }, (_, step) => {
+      const offset = ((step + 0.5) / steps - 0.5) * segment.size[0];
+      const extent = segment.size[0] / steps / 2;
+      const cx = segment.center[0] + along[0] * offset;
+      const cz = segment.center[2] + along[1] * offset;
+      const ex = Math.abs(along[0]) * extent + Math.abs(along[1]) * half;
+      const ez = Math.abs(along[1]) * extent + Math.abs(along[0]) * half;
+      return { ...segment, center: [cx, segment.center[1], cz] as Vec3, size: [ex * 2, segment.size[1], ez * 2] as Vec3 };
+    });
+  }).map((segment, index) => ({
     objectId: `${ROOM_OBJECT_ID}:${segment.surface}:${index}`,
     min: [
       segment.center[0] - segment.size[0] / 2,

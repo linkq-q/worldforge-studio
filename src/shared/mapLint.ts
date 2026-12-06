@@ -16,6 +16,7 @@ import { evaluateIndoorLightCoverage } from './indoorLighting';
 import { applyMapOperations, type MapOperation } from './mapOperations';
 import { sampleMapGuide, type MapGuide, type MapGuideSample } from './mapGuide';
 import { findSafeSpawnPosition, isSpawnPositionSafe } from './mapSpawnSafety';
+import { clampPointIntoRoom, roomContainsPoint } from './roomOutline';
 import { foundationSurfaceHeightAt, measureFoundationAccess } from './mapFoundationAccess';
 import { isPointInsideWaterBody, waterBoundaryPoints, waterSurfaceLevelAt } from './mapWater';
 import { evaluateSettlementQuality, isSettlementBuildingSemantic } from './settlementQuality';
@@ -354,6 +355,14 @@ function lintObjectPlacement(
         if (distances[0].wall === 'south') nextZ = position[2] + maxZ - scaled.maxZ;
       }
     }
+    if (room?.cuts?.length && !wallMounted) {
+      // Irregular rooms: the rectangle clamp above is not enough inside a chamfered or notched corner.
+      const footprint: Array<[number, number]> = [[nextX - leftExtent, nextZ - nearExtent], [nextX + rightExtent, nextZ - nearExtent],
+        [nextX - leftExtent, nextZ + farExtent], [nextX + rightExtent, nextZ + farExtent]];
+      if (!footprint.every(([x, z]) => roomContainsPoint(room, x, z))) {
+        [nextX, nextZ] = clampPointIntoRoom(room, nextX, nextZ, Math.max(leftExtent, rightExtent, nearExtent, farExtent));
+      }
+    }
     const outOfBounds = Math.abs(nextX - position[0]) > 0.001 || Math.abs(nextZ - position[2]) > 0.001;
     const offGround = Math.abs(nextY - position[1]) > 0.05 && !wallMountAdjusted;
     if (!outOfBounds && !offGround && !wallMountAdjusted && !aboveCeiling && !tooSmall && !scaleMismatch) continue;
@@ -684,6 +693,7 @@ function roomEdgePositions(
   }
   return result
     .filter((candidate) => Math.hypot(candidate[0] - position[0], candidate[2] - position[2]) > 0.1)
+    .filter((candidate) => !room.cuts?.length || roomContainsPoint(room, candidate[0], candidate[2], Math.max(left, right, near, far)))
     .sort((leftPosition, rightPosition) => (
       Math.hypot(leftPosition[0] - position[0], leftPosition[2] - position[2])
       - Math.hypot(rightPosition[0] - position[0], rightPosition[2] - position[2])
@@ -748,6 +758,7 @@ function hasRoomPath(
       if (nextX < 0 || nextX >= width || nextZ < 0 || nextZ >= depth || visited.has(key)) continue;
       const worldX = minX + nextX * step;
       const worldZ = minZ + nextZ * step;
+      if (room.cuts?.length && !roomContainsPoint(room, worldX, worldZ, playerRadius)) continue;
       if (obstacles.some((obstacle) => roomPathPointBlocked(room.position[1], worldX, worldZ, obstacle, playerRadius, playerHeight))) continue;
       visited.add(key);
       queue.push([nextX, nextZ]);

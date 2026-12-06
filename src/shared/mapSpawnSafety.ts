@@ -11,6 +11,7 @@ import {
 import { terrainSlopeDegrees } from './mapTerrainAnalysis';
 import { isNearWater } from './mapWater';
 import { isPointInsidePlayableArea } from './mapLayout';
+import { roomContainsPoint } from './roomOutline';
 
 /** footY defaults to the terrain; pass a deck height to test a spawn standing on a raised floor. */
 export function isSpawnPositionSafe(map: EditableMap, x: number, z: number, footY?: number): boolean {
@@ -22,6 +23,7 @@ export function isSpawnPositionSafe(map: EditableMap, x: number, z: number, foot
   if (x < bounds.minX + radius || x > bounds.maxX - radius) return false;
   if (z < bounds.minZ + radius || z > bounds.maxZ - radius) return false;
   if (!isPointInsidePlayableArea(map.layout, map.box.size, x, z)) return false;
+  if (map.sceneMode === 'indoor' && map.room?.cuts?.length && !roomContainsPoint(map.room, x, z, radius)) return false;
   for (let index = 0; index < 8; index += 1) {
     const angle = index / 8 * Math.PI * 2;
     if (!isPointInsidePlayableArea(

@@ -619,9 +619,10 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
           thickness: Math.max(0.02, Math.min(...segment.size)), depthWrite: false
         })
       : new THREE.MeshStandardMaterial(parameters);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    const mesh = new THREE.Mesh(segment.outline ? roomSlabGeometry(segment) : new THREE.BoxGeometry(1, 1, 1), material);
     mesh.position.set(...segment.center);
     mesh.scale.set(...segment.size);
+    mesh.rotation.y = segment.rotationY ?? 0;
     mesh.castShadow = false;
     mesh.receiveShadow = true;
     mesh.userData.surface = segment.surface;
@@ -635,9 +636,10 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
       const shadowMaterial = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
       shadowMaterial.colorWrite = false;
       shadowMaterial.depthWrite = false;
-      const shadowMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), shadowMaterial);
+      const shadowMesh = new THREE.Mesh(segment.outline ? roomSlabGeometry(segment) : new THREE.BoxGeometry(1, 1, 1), shadowMaterial);
       shadowMesh.position.set(...segment.center);
       shadowMesh.scale.set(...segment.size);
+      shadowMesh.rotation.y = segment.rotationY ?? 0;
       shadowMesh.castShadow = true;
       shadowMesh.receiveShadow = false;
       shadowShell.add(shadowMesh);
@@ -683,6 +685,24 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
   };
   setDisplayMode('full', new THREE.PerspectiveCamera());
   return { group, surfaceGroups, setDisplayMode };
+}
+
+// Unit-height slab in the segment's normalised space, so the shared scale/half-height logic still applies.
+function roomSlabGeometry(segment: RoomShellSegment): THREE.BufferGeometry {
+  const shape = new THREE.Shape(segment.outline!.map(([x, z]) => new THREE.Vector2(
+    (x - segment.center[0]) / segment.size[0],
+    (z - segment.center[2]) / segment.size[2]
+  )));
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+  geometry.rotateX(Math.PI / 2);
+  geometry.translate(0, 0.5, 0);
+  const positions = geometry.getAttribute('position');
+  const uvs = geometry.getAttribute('uv');
+  for (let index = 0; index < positions.count; index += 1) {
+    uvs.setXY(index, positions.getX(index) + 0.5, 0.5 - positions.getZ(index));
+  }
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 function applyTerrainGrassTint(

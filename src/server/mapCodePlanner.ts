@@ -23,6 +23,7 @@ import {
   type MapWaterBodyType,
   type RoomWall
 } from '../shared/map';
+import { clampPointIntoRoom, roomContainsPoint, roomWallSpan } from '../shared/roomOutline';
 import { rayAabbIntersection } from '../shared/math';
 import { foundationBoundary, foundationTopHeight, normalizeMapFoundation, type MapFoundation } from '../shared/mapFoundation';
 import { assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
@@ -1770,7 +1771,9 @@ function executeMapCodePlanInternal(
       }
       return createUrbanLayout(options as UrbanLayoutOptions, getMapBounds(map), map.seed);
     },
-    room: indoorRoom ? Object.freeze({ ...indoorRoom, openings: Object.freeze([...roomOpenings]) }) : null,
+    get room() {
+      return indoorRoom ? Object.freeze({ ...indoorRoom, openings: Object.freeze([...roomOpenings]) }) : null;
+    },
     roomFinishes(input: InteriorArtDirectionInput): void {
       record('roomFinishes');
       requireIndoorRoom(indoorRoom);
@@ -1785,12 +1788,19 @@ function executeMapCodePlanInternal(
     roomPoint(localX: number, localZ: number, height = 0): Point3 {
       record('roomPoint');
       const room = requireIndoorRoom(indoorRoom);
-      const inset = room.wallThickness;
-      return [
-        room.position[0] + clampFinite(localX, -room.size[0] / 2 + inset, room.size[0] / 2 - inset),
-        room.position[1] + clampFinite(height, 0, room.size[1] - room.wallThickness),
-        room.position[2] + clampFinite(localZ, -room.size[2] / 2 + inset, room.size[2] / 2 - inset)
-      ];
+      const point = roomInteriorPoint(room, localX, localZ);
+      return [point[0], room.position[1] + clampFinite(height, 0, room.size[1] - room.wallThickness), point[1]];
+    },
+    roomShape(cuts: unknown): MapRoom['cuts'] {
+      record('roomShape');
+      const room = requireIndoorRoom(indoorRoom);
+      if (requestMode === 'refine' || room.cuts?.length) return room.cuts ?? [];
+      if (placements.length > 0) throw new Error('map_code_room_shape_must_come_first');
+      // Size stays user-owned; Code may only cut corners off the bounding box, once, before any placement.
+      const shaped = normalizeMapRoom({ ...room, cuts: Array.isArray(cuts) ? cuts : [], openings: roomOpenings }, map.box.size, room);
+      if (shaped.cuts) room.cuts = shaped.cuts;
+      roomOpenings.splice(0, roomOpenings.length, ...shaped.openings);
+      return room.cuts ?? [];
     },
     wallFrame(wall: RoomWall, offset = 0, bottom = 0, inset = 0.02): RoomWallFrame {
       record('wallFrame');
@@ -4913,6 +4923,19 @@ ${assetCatalog}`;
 }
 
 // Indoor vertical vocabulary reuses the shared deck/stair primitives; only tall rooms get a second storey.
+function indoorFootprintContract(room: MapRoom, requestMode: MapCodeRequestMode): string {
+  const spans = Object.fromEntries((['north', 'south', 'east', 'west'] as const).map((wall) => [wall, roomWallSpan(room, wall).map((value) => Math.round(value * 100) / 100)]));
+  if (room.cuts?.length) {
+    return `Footprint is an irregular polygon with corner cuts ${JSON.stringify(room.cuts)} (x,z metres cut from that corner). Openings and wallFrame offsets only exist on the straight remainder of each bounding wall: ${JSON.stringify(spans)}. Floor points inside a cut corner are pulled back inside by roomPoint.
+`;
+  }
+  if (requestMode === 'refine' || Math.min(room.size[0], room.size[2]) < 7) return '';
+  return `
+## Irregular footprint (whitebox step 0)
+The bounding box is user-owned, but before any api.place/api.foundation/api.opening you may call api.roomShape([{corner:'nw'|'ne'|'se'|'sw',kind:'chamfer'|'notch',x,z}]) once to cut corners off it. north is -Z, east is +X. chamfer = one diagonal wall (+1 side); notch = rectangular bite (+2 sides); at most 7 sides in total, each cut 1.2m to 40% of its side. Prefer 1-2 cuts that do level-design work: a notch turns the hall into an L that hides one zone from the entrance and creates a reveal around the corner; a chamfer angles a wall toward the focal object or frames the stair. Do not cut the corner the entry door's sightline needs. After cutting, api.room.cuts reflects the result; doors, windows and wallFrame only use the straight remainder of each bounding wall, and floor points must come from api.roomPoint.
+`;
+}
+
 function indoorVerticalityContract(room: MapRoom): string {
   const floorY = room.position[1];
   const maxTop = room.size[1] - room.wallThickness - 2.3;
@@ -4960,7 +4983,7 @@ Use api. on every WorldForge call and emit at least one placement or requested r
 This is one standalone parameterized room. Its size is user-owned and must not be changed by Code.
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
-Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
+${indoorFootprintContract(room, requestMode)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
 When generating a room call api.roomFinishes({surfaces:{floor:{recipe:'wood.plank',materialId:'mandala-room-day-floor'},north:{recipe:'wallpaper.geometric',materialId:'mandala-room-day-leaf'}},rugs:[]}) once with your own matching finishes. Surface keys are north, south, east, west, floor and ceiling. Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
@@ -6713,10 +6736,9 @@ function normalizeAttachmentAnchor(value: unknown): 'bottom' | 'center' | 'top' 
 
 function roomInteriorPoint(room: MapRoom, localX: number, localZ: number): Point2 {
   const inset = room.wallThickness;
-  return codePoint(
-    room.position[0] + clampFinite(localX, -room.size[0] / 2 + inset, room.size[0] / 2 - inset),
-    room.position[2] + clampFinite(localZ, -room.size[2] / 2 + inset, room.size[2] / 2 - inset)
-  );
+  const x = room.position[0] + clampFinite(localX, -room.size[0] / 2 + inset, room.size[0] / 2 - inset);
+  const z = room.position[2] + clampFinite(localZ, -room.size[2] / 2 + inset, room.size[2] / 2 - inset);
+  return room.cuts?.length ? codePoint(...clampPointIntoRoom(room, x, z)) : codePoint(x, z);
 }
 
 // How far a stair may extend from `from` along `direction` before its low end leaves the room.
@@ -6733,7 +6755,17 @@ function roomRunLimit(room: MapRoom, from: Point3, direction: Point2): number {
   };
   axisLimit(from[0], direction[0], minX, maxX);
   axisLimit(from[2], direction[1], minZ, maxZ);
-  return Number.isFinite(limit) ? Math.max(0, limit) * Math.hypot(direction[0], direction[1]) : 0;
+  const length = Math.hypot(direction[0], direction[1]);
+  let run = Number.isFinite(limit) ? Math.max(0, limit) * length : 0;
+  if (room.cuts?.length && length > 0) {
+    // March until the run leaves the irregular outline (chamfer/notch walls).
+    for (let distance = 0.1; distance <= run; distance += 0.1) {
+      if (roomContainsPoint(room, from[0] + direction[0] / length * distance, from[2] + direction[1] / length * distance)) continue;
+      run = Math.max(0, distance - 0.1);
+      break;
+    }
+  }
+  return run;
 }
 
 function roomWallFrame(
@@ -6743,8 +6775,8 @@ function roomWallFrame(
   rawBottom: number,
   rawInset: number
 ): RoomWallFrame {
-  const horizontalLength = wall === 'north' || wall === 'south' ? room.size[0] : room.size[2];
-  const offset = clampFinite(rawOffset, -horizontalLength / 2 + room.wallThickness, horizontalLength / 2 - room.wallThickness);
+  const [spanMin, spanMax] = roomWallSpan(room, wall);
+  const offset = clampFinite(rawOffset, spanMin + room.wallThickness, spanMax - room.wallThickness);
   const bottom = clampFinite(rawBottom, 0, room.size[1] - room.wallThickness);
   const inset = Math.max(0, finite(rawInset)) + room.wallThickness / 2;
   const directions: Record<RoomWall, { inward: Point2; tangent: Point2 }> = {
