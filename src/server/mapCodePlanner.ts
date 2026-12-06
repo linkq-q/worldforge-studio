@@ -23,7 +23,7 @@ import {
   type MapWaterBodyType,
   type RoomWall
 } from '../shared/map';
-import { clampPointIntoRoom, roomContainsPoint, roomWallSpan } from '../shared/roomOutline';
+import { clampPointIntoRoom, polygonArea, roomContainsPoint, roomFloorArea, roomWallSpan } from '../shared/roomOutline';
 import { rayAabbIntersection } from '../shared/math';
 import { foundationBoundary, foundationTopHeight, normalizeMapFoundation, type MapFoundation } from '../shared/mapFoundation';
 import { assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
@@ -108,14 +108,15 @@ import type { AssetGenerationRequest } from './mapAi';
 import { validateMapSuggestion } from './mapSuggestionValidation';
 import { llmChat } from './modelApi';
 import { CLUSTER_API_PROMPT, solveCluster, type ClusterInput } from './mapCluster';
-import { formatManduckGameplay, measureManduckGameplay } from '../shared/manduckGameplay';
+import { formatManduckGameplay, manduckPreviewMap, measureManduckGameplay } from '../shared/manduckGameplay';
+import { formatIndoorLevel, indoorLevelFindings, measureIndoorLevel } from '../shared/indoorLevelMetrics';
 import { isPerimeterId, perimeterRequest, perimeterStyle } from '../shared/manduckPerimeter';
 import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
 import { measureOutdoorDraft, improvesOutdoorDraft, type DraftFootprint, type OutdoorDraftMeasurement } from './outdoorDraftPlacement';
 import { compareOutdoorDraftCirculation, measureOutdoorDraftCirculation, needsOutdoorCirculationReview, type OutdoorDraftCirculation } from './outdoorDraftCirculation';
 import { measureDryLandShare, MIN_DRY_LAND_SHARE, type MapLintIssue } from '../shared/mapLint';
-import { foundationSurfaceHeightAt, measureFoundationAccess } from '../shared/mapFoundationAccess';
+import { foundationSurfaceHeightAt, foundationWorldBoundary, measureFoundationAccess } from '../shared/mapFoundationAccess';
 import { describeMapRefineScope, scopeMapRefinement, type MapRefineScope } from '../shared/mapRefineScope';
 import type { VisualZoneRegion } from '../shared/visualDirection';
 import {
@@ -161,7 +162,7 @@ const RETIRED_OUTDOOR_MAP_CODE_API_KEYS = new Set([
   'clamp', 'lerp', 'remap', 'smoothstep', 'rotate2D', 'mirrorPoint', 'linePoint',
   'sampleBezier', 'sampleBezierFrames', 'sampleBezierFramesBySpacing', 'ellipsePoint',
   'keepDry', 'gridPoints', 'offsetPolygon', 'insetPolygon', 'gridInsideRegion',
-  'localToWorld3D', 'noise2D', 'fbm2D', 'optimizeLayout', 'assetSpace', 'connectionGap', 'placeRelative', 'attach', 'design',
+  'localToWorld3D', 'noise2D', 'fbm2D', 'optimizeLayout', 'assetSpace', 'connectionGap', 'placeRelative', 'attach', 'dress', 'design',
   'routeNetwork', 'passage', 'sightline', 'distance2D', 'bezierPoint', 'circlePoint', 'tangentYaw', 'faceYaw', 'waterPoint'
 ]);
 const MAP_CODE_ENVIRONMENT_FORM_CONTRACT = `Use these structured environment forms:
@@ -493,6 +494,8 @@ interface PlacementIntent {
     offset?: Point2;
     contact?: number;
     anchorY?: 'bottom' | 'center' | 'top';
+    /** offset is in world metres (api.dress) rather than the host model's local units. */
+    worldOffset?: boolean;
   };
   connectionMode?: 'explicit';
   connection?: {
@@ -524,6 +527,15 @@ interface AttachmentInput {
   assemblyId?: string;
   assemblyRole?: 'opening';
   layer?: MapCompositionLayer;
+}
+
+interface DressInput {
+  hostId: string;
+  items: { assetId: string; dimensions?: Point3; name?: string; stack?: number; rotationY?: number }[];
+  count?: number;
+  gap?: number;
+  edge?: number;
+  groupId?: string;
 }
 
 interface RoomOpeningInput {
@@ -737,8 +749,11 @@ export async function generateMapCodeSuggestion(
   options: MapCodePlannerOptions = {}
 ): Promise<MapAiSuggestion> {
   const requestMode = options.mode ?? 'generate';
-  const density = requestMode === 'generate' && map.sceneMode === 'outdoor' && options.scope === 'scene'
+  const indoorRoom = map.sceneMode === 'indoor' ? map.room : null;
+  const density = requestMode === 'generate' && (map.sceneMode === 'outdoor' || indoorRoom) && options.scope === 'scene'
     ? options.objectsPer100m2 : undefined;
+  const groundArea = indoorRoom ? roomFloorArea(indoorRoom) : map.box.size[0] * map.box.size[2];
+  const groundMinimum = density === undefined ? undefined : Math.ceil(groundArea * density / 100);
   const manduck = options.gameplayProfile === 'manduck' && requestMode === 'generate'
     && options.scope === 'scene' && options.promptMode === 'main' && options.revisionMode !== 'first-pass'
     && !options.systemPromptOverride && !options.legacyApis && !map.world && map.sceneMode !== 'mixed';
@@ -754,14 +769,14 @@ export async function generateMapCodeSuggestion(
         '你是曼德鸭躲猫猫游戏关卡策划。只写一个可执行的空间设计方案，中文纯文本，约 350 字，不输出代码或备选方案。',
         '围绕用户主题组织视觉地标、活动区及邻接关系。按给定尺度和预算分配锚点、中件与重复小件，说明哪些组团适合围合或围绕中心布置。',
         '同时设计伪装和追逃。标明有使用理由的同类物件组、能阻断眼高视线的实体、出生朝向和第一次选择、可绕回的近路与故意暴露的空地。说明玩家从哪绕到哪。避免仅用十字路和均分地块。',
-        map.sceneMode === 'indoor' ? '固定单房间内按家具、门口、桌面和过道安排，保持入口畅通。' : '让建筑正背面、地形与路口形成可读的路径，保留工作区和必要通行空间。',
+        map.sceneMode === 'indoor' ? '固定单房间内按家具、门口、桌面和过道安排，保持入口畅通。房间够高时按剖面设计楼层：哪些区域是夹层、整层楼板或通高中庭，楼梯在哪、上下层哪里能互相看到；楼板下方是藏身的低矮区，通高处是暴露的空地。主要夹层至少两处上下（楼梯、坡道或可跳下的低边），让上下层形成可绕圈的环路，避免只有一个出入口的死胡同平台；夹层边缘能俯瞰下层约两到四成，其余由货架、隔断遮挡。桌面、柜台、木箱顶要堆放多件小物并有叠放（书摞、盘摞、瓶罐成排），给伪装提供成组的同类小件。' : '让建筑正背面、地形与路口形成可读的路径，保留工作区和必要通行空间。',
         map.sceneMode === 'indoor' ? '' : '如果主题适合立体玩法，说明哪些区域抬高成平台、连廊、看台或台地，平台下方是否留作可走入的遮蔽或藏身空间，每层如何上下（每层至少一条坡道或楼梯，重要高层再给第二条路或可跳下的边），以及高低层之间哪里能互相看到、哪里被遮挡。给出大致位置、高度和尺寸。平台、连廊、山洞顶这类人要走上去或钻过去的层，用高台地基（deck）搭出来，模型只做栏杆、立柱、屋顶等装饰。主题本身平坦时不要硬加层。'
       ].filter(Boolean).join('\n') },
       { role: 'user', content: JSON.stringify({
         theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
         mode: map.sceneMode, width: size[0], height: size[1], depth: size[2], seed: map.seed,
         newAssetRange: assetRange, reuse: !!options.reuseExistingAssets,
-        minimumInstances: density === undefined ? undefined : draftDensityMinimum(map.box.size, density)
+        minimumInstances: groundMinimum
       }) }
     ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.45,
       maxTokens: 1000, maxAttempts: 1, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
@@ -815,7 +830,11 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     prompt.trim().slice(0, userPromptMaxChars),
     manduck && map.sceneMode === 'outdoor' ? 'The engine will enclose all four outer edges with a dedicated thematic fence outside your asset and density quotas. Do not request perimeter modules or duplicate this ring. Keep its strip clear and leave space for the player inside it.' : '',
     levelDesign ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
-    density === undefined ? '' : [
+    density === undefined ? '' : indoorRoom ? [
+      `Place at least ${groundMinimum} individually editable, visible model instances on this ${Math.round(groundArea)} m² floor (${density} per 100 square metres of walkable floor), plus ${density} per 100 m² of every mezzanine or upper floor plate you build. Upper-level instances count. Foundations, stairs, railings-as-decks and empty markers do not count.`,
+      'Furnish each zone as a believable working room inside the hall: anchors (shelving runs, counters, beds, machines, stacks of crates), their medium companions and many small host-related details. Use repeated families in bounded loops along walls, aisles and deck edges. Keep a 1.2m clear walking route from every door to every stair and between zones; density lives along the edges of routes, not in them.',
+      'Dress almost every table, counter, crate and cabinet top with api.dress: several small items each, some stacked. Tabletop children count toward the minimum, and exceeding it is expected; still avoid floor zones more than about 3m from any furniture except the deliberate open spaces in the brief.'
+    ].join('\n') : [
       `Place at least ${draftDensityMinimum(map.box.size, density)} individually editable, visible model instances over this ${map.box.size[0]} x ${map.box.size[2]} metre map (${density} per 100 square metres on average). Grass layers, surfaces, roads, foundations and empty markers do not count.`,
       'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
       'Lay out the player journey before filling plots. Face the spawn toward the approach: api.spawn uses degrees, with 0 facing -Z and 180 facing +Z. Establish a readable first destination or meaningful choice early. Use landmarks, changed frontage or a framed view to signal what lies along each branch. Lead the main walk to usable activity entrances, and fit quieter side paths or a return connection to the places that benefit from them. Deliberate linear journeys and working clearings are valid.',
@@ -906,7 +925,12 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       try {
         const reply = await llmChat([
           { role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt },
-          { role: 'assistant', content: code }, { role: 'user', content: [
+          { role: 'assistant', content: code }, { role: 'user', content: map.sceneMode === 'indoor' ? [
+            `Review this measured indoor ground floor: ${JSON.stringify(report)}. unassignedFraction is floor farther than 2 m from any floor-standing furniture, excluding door landings. emptySquares give disjoint empty floor squares with world centre x,z and side in metres. A lived-in prop-hunt room reads like a busy workshop: almost no floor is more than 3 m from furniture, yet a 1.2 m route links every door and stair. Aim for at most ${Math.round(before.allowance.open * 100)}% unassigned floor and a largest empty square of about ${before.allowance.gap} m; sparseAreas are floor with only tiny props nearby (target at most ${Math.round(before.allowance.sparse * 100)}%). Fill the largest gaps first by extending an adjacent zone: a workbench island, shelving run, crate stack or seating group, then dress its top with api.dress. Floor under mezzanines counts as floor and needs low furniture. Keep the one or two deliberate open spaces from the brief, door landings, stair feet and the 1.2 m routes clear. ${pass ? 'The current preview still has substantial empty floor. Rework several groups together.' : ''}`,
+            `Keep at least ${reviewBudget.minimum} models; adding floor furniture is allowed. Use existing asset families; add a family only within the original budget. Preserve the room outline, openings, decks, stairs and design groups.`,
+            feedback,
+            'Return only JSON {"edits":[{"old":"unique exact substring","new":"replacement"}]}. Make at most four local edits to calls or repetition loops. If no safe improvement fits, return {"edits":[]}.'
+          ].join('\n') : [
             `Review this measured outdoor layout: ${JSON.stringify(report)}. unassignedFraction measures usable land farther than 2 m from models, excluding routes, entrances, designated clearings, water and steep slopes. emptySquares give disjoint dry gaps with world centre x,z and side length in metres. In a populated scene aim for at most 15% unassigned and a largest empty square of about 5 m. When above target reduce the excess by at least half or 4 percentage points, whichever is smaller. Concentrate on the largest gaps first. Extend an adjacent activity, bed or equipment group into them. Do not decorate every square center. For production rows vary bed boundaries and harvest patterns where appropriate. An isolated anchor has no medium piece within 3 m. ${pass ? 'The current preview still has substantial usable gaps. Rework several groups together.' : ''}`,
             'Read circulation from the player start. When a destination or branch is disconnected, extend or redirect its guide to the usable entrance. When the opening journey is long, bring a meaningful choice or actual destination forward. A return path makes sense if it connects activities. You can edit an existing api.route or add a short connector for a measurable improvement. Preserve the spawn position, protected clearings and the destinations existing routes serve. When spawnFacesAway is true, turn the player toward entryHeading.expectedYawDegrees.',
             'sparseAreas locate ground visually unsupported by the footprint of nearby models: tiny props have less than a 2 m reach. Aim for at most 26% sparse ground in a populated setting. Continue adjoining activity groups into these areas using realistically sized buildings, equipment or vegetation; keep sightlines, doorsteps and useful yards clear.',
@@ -924,7 +948,8 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
             { ...options, onPlanPreview: undefined }).discovery;
           const count = candidate.suggestion.codePlan?.density?.count ?? 0;
           const after = candidate.measurePlacement?.(reviewBudget.count);
-          if (!after || count < reviewBudget.minimum || count > reviewBudget.count) {
+          // Indoors, filling empty floor legitimately adds furniture; outdoors the count stays within budget.
+          if (!after || count < reviewBudget.minimum || (map.sceneMode !== 'indoor' && count > reviewBudget.count)) {
             throw new Error('layout_candidate_changed_setting_or_count');
           }
           const circulationChange = before.circulation && after.circulation
@@ -981,7 +1006,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       options.onProgress?.({ phase: 'replanning', label: message });
     }
     if (before && (before.deficits.open > 0 || before.deficits.largestGap > 0 || before.deficits.sparseGround > 0)) {
-      const message = `当前灰盒有 ${Math.round(before.unassignedFraction * 100)}% 可用地距物件超过 2 米，按物件占地估算约 ${Math.round(before.sparseGroundFraction * 100)}% 的可用地仍然稀疏。`;
+      const message = `当前灰盒有 ${Math.round(before.unassignedFraction * 100)}% ${map.sceneMode === 'indoor' ? '地面层楼板' : '可用地'}距物件超过 2 米，按物件占地估算约 ${Math.round(before.sparseGroundFraction * 100)}% 的可用地仍然稀疏。`;
       discovery.suggestion.diagnostics = [...(discovery.suggestion.diagnostics ?? []),
         { code: 'scene.unassigned-ground', severity: 'warning', message, repaired: false }];
       options.onProgress?.({ phase: 'replanning', label: message });
@@ -3340,6 +3365,80 @@ function executeMapCodePlanInternal(
       });
       return referenceId;
     },
+    dress(input: DressInput): string[] {
+      record('dress');
+      if (!input || typeof input !== 'object' || !Array.isArray(input.items) || !input.items.length) throw new Error('invalid_map_code_dress');
+      const hostId = cleanText(input.hostId, 120);
+      const host = placements.find((placement) => placement.referenceId === hostId);
+      if (!host) throw new Error('map_code_dress_host_unknown');
+      const hostAsset = host.assetId ? assetById.get(host.assetId) : undefined;
+      const hostBounds = hostAsset ? assetBoundsById.get(hostAsset.id) : undefined;
+      const declared = requirements.get(placeholderKeyOf(host.assetId) ?? '')?.dimensions;
+      const hostSize: Point3 | undefined = host.fitToDimensions ? host.size
+        : declared ? [declared[0] * host.scale[0], declared[1] * host.scale[1], declared[2] * host.scale[2]]
+          : hostBounds ? [0, 1, 2].map((i) => (hostBounds.max[i] - hostBounds.min[i]) * host.scale[i]) as Point3 : undefined;
+      if (!hostSize) throw new Error('map_code_dress_host_size_unknown');
+      const items = input.items.slice(0, 12).map((item) => {
+        const declaredItem = requirements.get(placeholderKeyOf(item?.assetId) ?? '')?.dimensions;
+        const dimensions = item?.dimensions ? point3(item.dimensions) : declaredItem ? [...declaredItem] as Point3 : [0, 0, 0] as Point3;
+        if (!dimensions.every((value) => value > 0)) throw new Error('invalid_map_code_dress_item_dimensions');
+        // Fit real models into the packed cell so siblings never overlap after generation.
+        const bounds = assetBoundsById.get(item.assetId);
+        const fit = bounds ? Math.min(...[0, 1, 2].map((i) => dimensions[i] / Math.max(0.001, bounds.max[i] - bounds.min[i]))) : 1;
+        return { ...item, dimensions, scale: fit, stack: Math.max(1, Math.min(4, Math.trunc(finite(item.stack ?? 1)))) };
+      });
+      const edge = clampFinite(input.edge ?? 0.05, 0, 1);
+      const gap = clampFinite(input.gap ?? 0.04, 0.01, 1);
+      const limit = Math.max(1, Math.min(24, Math.trunc(finite(input.count ?? 24))));
+      const halfW = hostSize[0] / 2 - edge, halfD = hostSize[2] / 2 - edge;
+      // Shelf packing in the host's local XZ: rows along X, justified so the slack reads as spacing, not a grid.
+      const rows: { depth: number; cells: { item: typeof items[number]; width: number }[] }[] = [];
+      let used = 0, z = -halfD, count = 0;
+      let order = Math.floor(random() * items.length);
+      while (count < limit) {
+        const row: typeof rows[number] = { depth: 0, cells: [] };
+        let x = -halfW;
+        for (let tries = 0; tries < items.length && count < limit;) {
+          const item = items[order % items.length];
+          if (x + item.dimensions[0] > halfW + 1e-6 || z + item.dimensions[2] > halfD + 1e-6) { tries++; order++; continue; }
+          row.cells.push({ item, width: item.dimensions[0] });
+          row.depth = Math.max(row.depth, item.dimensions[2]);
+          x += item.dimensions[0] + gap;
+          order++; count++; tries = 0;
+        }
+        if (!row.cells.length) break;
+        rows.push(row);
+        z += row.depth + gap;
+        used += row.depth;
+      }
+      const rowSlack = rows.length ? Math.max(0, 2 * halfD - used) / (rows.length + 1) : 0;
+      const references: string[] = [];
+      let rowZ = -halfD + rowSlack;
+      for (const row of rows) {
+        const filled = row.cells.reduce((sum, cell) => sum + cell.width, 0);
+        const slack = Math.max(0, 2 * halfW - filled) / (row.cells.length + 1);
+        let cellX = -halfW + slack;
+        for (const { item, width } of row.cells) {
+          const jitter = (random() - 0.5) * Math.min(slack, 0.1);
+          let parentId = hostId;
+          for (let level = 0; level < item.stack; level++) {
+            const childId = api.attach({
+              assetId: item.assetId, name: item.name, parentId, kind: 'supported', scale: item.scale,
+              offset: level ? [0, 0] : [cellX + width / 2 + jitter, rowZ + row.depth / 2 - (row.depth - item.dimensions[2]) * random() / 2],
+              rotationY: finite(item.rotationY ?? 0) + (level ? (random() - 0.5) * 0.3 : 0),
+              role: 'decor', groupId: input.groupId
+            });
+            const intent = placements.find((placement) => placement.referenceId === childId);
+            if (!intent?.attachment) break;
+            intent.attachment.worldOffset = true;
+            references.push(parentId = childId);
+          }
+          cellX += width + slack;
+        }
+        rowZ += row.depth + rowSlack;
+      }
+      return references;
+    },
     bridge(input: BridgeInput | string, optionsValue?: Omit<BridgeInput, 'waterId'> & { waterId?: string }): void {
       record('bridge');
       if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
@@ -3834,6 +3933,37 @@ function executeMapCodePlanInternal(
   const fitToDimensionsObjectIds = new Set<string>();
   const workingMap = { ...terrainMap, objects: [...terrainMap.objects] };
   let attachmentFallbackCount = 0;
+  // Discovery placeholders have no model yet: approximate supported/mounted children from the parent's planned
+  // dimensions instead of stacking every child on the parent's origin.
+  const placeholderDimensions = new Map<string, Point3>();
+  if (mode === 'discovery') {
+    for (const req of requirements.values()) {
+      if (req.dimensions) for (let i = 0; i < req.variants; i++) placeholderDimensions.set(codeAssetPlaceholder(req.key, i), req.dimensions);
+    }
+  }
+  const attachmentFallbackObject = (placement: PlacementIntent, objectId: string) => {
+    const object = placementObject(placement, objectId, terrainMap, map.sceneMode);
+    const attachment = placement.attachment!;
+    const parentObjectId = objectIdByReference.get(attachment.parentId) ?? attachment.parentId;
+    const parent = workingMap.objects.find((item) => item.id === parentObjectId);
+    if (mode !== 'discovery' || !parent || attachment.kind === 'local') return object;
+    const [ox, oz] = attachment.offset ?? [0, 0];
+    const yaw = parent.transform.rotation[1];
+    const [px, py, pz] = parent.transform.position;
+    const height = parent.assetId ? placeholderDimensions.get(parent.assetId)?.[1] ?? 0 : 0;
+    const lift = attachment.kind === 'supported' ? height * parent.transform.scale[1] : 0;
+    object.transform = {
+      ...object.transform,
+      position: [px + ox * Math.cos(yaw) + oz * Math.sin(yaw), py + lift, pz - ox * Math.sin(yaw) + oz * Math.cos(yaw)],
+      rotation: [0, placement.rotationY + yaw, 0]
+    };
+    return object;
+  };
+  // api.dress packs in world metres; planMapObjectAttachment expects the parent's local, unscaled units.
+  const worldToParentOffset = (parentId: string, [x, z]: [number, number]): [number, number] => {
+    const scale = getObjectWorldTransforms(workingMap).get(parentId)?.scale ?? [1, 1, 1];
+    return [x / (Math.abs(scale[0]) || 1), z / (Math.abs(scale[2]) || 1)];
+  };
   for (const placement of placements) {
     const objectId = createId('obj-code');
     let object: Extract<MapOperation, { type: 'object.add' }>['object'];
@@ -3858,7 +3988,9 @@ function executeMapCodePlanInternal(
             side: placement.attachment.side,
             scale: placement.scale[0],
             yaw: placement.rotationY,
-            offset: placement.attachment.offset,
+            offset: placement.attachment.worldOffset && placement.attachment.offset
+              ? worldToParentOffset(parentId, placement.attachment.offset)
+              : placement.attachment.offset,
             contact: placement.attachment.contact,
             anchorY: placement.attachment.anchorY
           });
@@ -3875,7 +4007,7 @@ function executeMapCodePlanInternal(
             continue;
           }
           attachmentFallbackCount += mode === 'final' ? 1 : 0;
-          object = placementObject(placement, objectId, terrainMap, map.sceneMode);
+          object = attachmentFallbackObject(placement, objectId);
         }
       } else {
         if (placement.attachment.kind === 'local' && mode === 'final') {
@@ -3883,7 +4015,7 @@ function executeMapCodePlanInternal(
           continue;
         }
         attachmentFallbackCount += mode === 'final' ? 1 : 0;
-        object = placementObject(placement, objectId, terrainMap, map.sceneMode);
+        object = attachmentFallbackObject(placement, objectId);
       }
     } else {
       object = placementObject(placement, objectId, terrainMap, map.sceneMode);
@@ -4096,6 +4228,16 @@ function executeMapCodePlanInternal(
       validated.codePlan.gameplayReview = formatManduckGameplay(gameplay);
       recordGenerationTrace('map.gameplay-review', { mode, gameplay });
     }
+    // Diagnostic only: cross-level loops, dead ends and overlook are design feedback, never auto-repaired.
+    const level = map.sceneMode === 'indoor' && scope === 'scene'
+      ? measureIndoorLevel(manduckPreviewMap(validation?.previewMap ?? planningMap, dimensions, fitToDimensionsObjectIds)) : undefined;
+    if (level) {
+      validated.codePlan.gameplayReview = [validated.codePlan.gameplayReview, formatIndoorLevel(level)].filter(Boolean).join('\n');
+      recordGenerationTrace('map.level-review', { mode, level });
+      const findings = indoorLevelFindings(level);
+      if (findings.length) validated.diagnostics = [...(validated.diagnostics ?? []),
+        { code: 'scene.level-circulation', severity: 'warning', message: '立体动线复核：' + findings.join('；') + '。', repaired: false }];
+    }
   }
   let measurePlacement: CodeExecutionResult['measurePlacement'];
   if (options.objectsPer100m2 !== undefined && validated.codePlan) {
@@ -4122,8 +4264,10 @@ function executeMapCodePlanInternal(
     const transforms = getObjectWorldTransforms(preview);
     const mix = { small: 0, medium: 0, large: 0, unknown: 0 };
     const footprints: DraftFootprint[] = [];
-    const reviewGround = mode === 'discovery' && sceneIntent === 'authored' && scope === 'scene'
-      && requestMode === 'generate' && map.sceneMode === 'outdoor' && preview.box.size[0] * preview.box.size[2] >= 400;
+    let groundObjects = 0;
+    const reviewGround = mode === 'discovery' && (sceneIntent === 'authored' || map.sceneMode === 'indoor') && scope === 'scene'
+      && requestMode === 'generate' && preview.box.size[0] * preview.box.size[2] >= (map.sceneMode === 'outdoor' ? 400 : 100);
+    const floorRoom = map.sceneMode === 'indoor' ? preview.room ?? map.room : null;
     for (const object of placed) {
       const world = transforms.get(object.id)!;
       const scale = world.scale;
@@ -4138,22 +4282,31 @@ function executeMapCodePlanInternal(
       else mix.small++;
       if (reviewGround && !object.parentId) {
         const [x, y, z] = world.position;
-        if (Math.abs(y - sampleTerrainHeight(preview, x, z)) <= preview.playerHeight) {
+        if (Math.abs(y - (floorRoom ? floorRoom.position[1] : sampleTerrainHeight(preview, x, z))) <= preview.playerHeight) {
+          groundObjects++;
           const key = placeholderKeyOf(object.assetId);
           footprints.push({ x, z, width: w, depth: d, yaw: world.rotation[1], name: key ?? object.assetId!, structure: object.locked });
         }
       }
     }
-    if (reviewGround && footprints.length >= 20 && footprints.length >= placed.length * 0.8) {
+    // Tabletop children are counted for density but do not claim floor; the 80% rule only covers floor-standing objects.
+    if (reviewGround && footprints.length >= 20 && footprints.length >= (floorRoom ? groundObjects : placed.filter(object => !object.parentId).length) * 0.8) {
       measurePlacement = referenceCount => {
         const placement = measureOutdoorDraft(preview, footprints, referenceCount);
-        return placement && { ...placement, circulation: measureOutdoorDraftCirculation(preview, footprints) };
+        return placement && { ...placement, circulation: floorRoom ? undefined : measureOutdoorDraftCirculation(preview, footprints) };
       };
     }
     validated.codePlan.footprintMix = mix;
+    // Indoors, density is per walkable floor: the room polygon plus every elevated deck.
+    const room = map.sceneMode === 'indoor' ? preview.room ?? map.room : null;
+    const area = room
+      ? roomFloorArea(room) + preview.objects
+        .filter(object => object.foundation?.support === 'deck' && object.transform.position[1] - room.position[1] >= 2)
+        .reduce((sum, object) => sum + polygonArea(foundationWorldBoundary(object)), 0)
+      : map.box.size[0] * map.box.size[2];
     validated.codePlan.density = {
-      per100m2: options.objectsPer100m2, area: map.box.size[0] * map.box.size[2],
-      minimum: draftDensityMinimum(map.box.size, options.objectsPer100m2),
+      per100m2: options.objectsPer100m2, area: Math.round(area),
+      minimum: Math.ceil(area * options.objectsPer100m2 / 100),
       count: placed.length
     };
   }
@@ -4932,7 +5085,7 @@ function indoorFootprintContract(room: MapRoom, requestMode: MapCodeRequestMode)
   if (requestMode === 'refine' || Math.min(room.size[0], room.size[2]) < 7) return '';
   return `
 ## Irregular footprint (whitebox step 0)
-The bounding box is user-owned, but before any api.place/api.foundation/api.opening you may call api.roomShape([{corner:'nw'|'ne'|'se'|'sw',kind:'chamfer'|'notch',x,z}]) once to cut corners off it. north is -Z, east is +X. chamfer = one diagonal wall (+1 side); notch = rectangular bite (+2 sides); at most 7 sides in total, each cut 1.2m to 40% of its side. Prefer 1-2 cuts that do level-design work: a notch turns the hall into an L that hides one zone from the entrance and creates a reveal around the corner; a chamfer angles a wall toward the focal object or frames the stair. Do not cut the corner the entry door's sightline needs. After cutting, api.room.cuts reflects the result; doors, windows and wallFrame only use the straight remainder of each bounding wall, and floor points must come from api.roomPoint.
+The bounding box is user-owned, but before any api.place/api.foundation/api.opening you may call api.roomShape([{corner:'nw'|'ne'|'se'|'sw',kind:'chamfer'|'notch',x,z}]) once to cut corners off it. north is -Z, east is +X. chamfer = one diagonal wall (+1 side); notch = rectangular bite (+2 sides); at most 12 sides in total (all four corners may be cut), each cut 1.2m to 40% of its side. Use 2-4 cuts that do level-design work and mix kinds: a notch turns the hall into an L that hides one zone from the entrance and creates a reveal around the corner; a chamfer angles a wall toward the focal object or frames the stair. Do not cut the corner the entry door's sightline needs. After cutting, api.room.cuts reflects the result; doors, windows and wallFrame only use the straight remainder of each bounding wall, and floor points must come from api.roomPoint.
 `;
 }
 
@@ -4942,16 +5095,18 @@ function indoorVerticalityContract(room: MapRoom): string {
   if (maxTop < 2.5) {
     return `\n## Floor levels\nThis room is ${room.size[1]}m tall: keep one storey. A raised dais or stage up to 0.6m may use api.foundation({shape,position:[x,${floorY}+h,z],support:'solid',width,depth}) plus api.ramp({from,to,stairs:true}) when it serves the activity.\n`;
   }
+  const levels = Math.min(4, 1 + Math.floor((maxTop + 0.3) / 2.8));
   return `
-## Irregular double-height (the room is ${room.size[1]}m tall: use it)
-Design two storeys in section, not just in plan. Whitebox order: void → mezzanine outline → stairs → furniture.
-1. Mezzanine: one api.foundation({name,shape:'polygon',support:'deck',position:[x,topY,z],points:[[dx,dz],...],thickness:0.3}). topY is absolute: ${floorY}+2.5..${(floorY + maxTop).toFixed(1)}. The outline is irregular (L, U, notched, wrapping 2-3 walls or a diagonal edge), never a full rectangle; leave at least a third of the floor open to the ceiling as the double-height void over the main activity or focal object.
-2. Stairs: api.ramp({name,from:[x,${floorY},z],to:[x,topY,z],width:1.1,stairs:true}). A straight flight needs a run of about 1.9× its rise along a clear wall. If that does not fit, build a switchback: first declare a landing api.foundation({shape:'rounded-rectangle',support:'solid',position:[x,midY,z],width,depth}), then two side-by-side flights that both end on it; the program trims each flight to the landing and deck edges. The program shortens stairs that would leave the room and reports it; it does not reroute them. In rooms wider than 10m add a second stair or a gallery door (api.opening bottom:topY) so the upper level is a loop, not a dead end.
-3. Compression and release: the deck underside keeps ≥2.2m headroom; use it for a lower, enclosed nook (alcove, booth, storage), with the tall void as the release. Keep the room center within 1m clear for the spawn.
-4. Railings: along every deck edge facing the void, api.placeBetween({assetId,start,end,dimensions,spanAxis:'x',elevation:topY-${floorY},frontTarget}) where elevation is height above the room floor; leave the stair arrival open.
-5. Upper content: api.place({position:[x,topY,z]}) inside the outline, 0.5m back from its edges. Give the gallery a reason to climb (reading desks, lookout, display) and a sightline down to the focal object.
+## Irregular multi-level section (the room is ${room.size[1]}m tall: up to ${levels} walkable levels)
+Design in section, not just in plan. Pick the section that serves the request: a double-height hall with a wrapping mezzanine, a duplex whose upper floor plate covers 50-80% of the footprint around a stair atrium, or${levels > 2 ? ' a stack of ' + levels + ' levels' : ' a split-level loft'}. Whitebox order: voids → floor plates → stairs → furniture.
+1. Upper levels: api.foundation({name,shape:'polygon',support:'deck',position:[x,topY,z],points:[[dx,dz],...],thickness:0.3}); several polygons at the same topY form one level. topY is absolute: ${floorY}+2.5..${(floorY + maxTop).toFixed(1)}, and stacked levels are at least 2.8m apart. Outlines are irregular (L, U, notched, wrapping walls or a diagonal edge), never a full rectangle. Every upper level keeps a void (atrium or stair well, at least 15% of the footprint, a third for a single mezzanine) open to the level below; stack the voids so one spot sees down every level.
+2. Stairs: api.ramp({name,from:[x,lowerY,z],to:[x,topY,z],width:1.1,stairs:true}) where lowerY is the floor (${floorY}) or the deck directly below. A straight flight needs a run of about 1.9× its rise along a clear edge. If that does not fit, build a switchback: first declare a landing api.foundation({shape:'rounded-rectangle',support:'solid',position:[x,midY,z],width,depth}) (support:'deck' when the landing sits above another level), then two side-by-side flights that both end on it; the program trims each flight to the landing and deck edges. The program shortens stairs that would leave the room and reports it; it does not reroute them. Every level needs a stair from the level below; a level wider than 10m needs a second stair, a gallery door (api.opening bottom:topY) or a deliberate drop-down edge so it is a loop, not a dead end.
+3. Compression and release: each deck underside keeps ≥2.2m headroom; use it for lower, enclosed rooms (alcoves, booths, storage, aisles), with the tall void as the release. Keep the room center within 1m clear for the spawn.
+4. Railings: along every deck edge facing a void, api.placeBetween({assetId,start,end,dimensions,spanAxis:'x',elevation:topY-${floorY},frontTarget}) where elevation is height above the room floor; leave each stair arrival open.
+5. Upper content: api.place({position:[x,topY,z]}) inside that level's outline, 0.5m back from its edges. Furnish each level with its own program and the same density as the ground floor, and give it a sightline down to the focal object.
 `;
 }
+
 
 function buildIndoorMapCodePlannerSystemPrompt(
   map: EditableMap,
@@ -4999,6 +5154,7 @@ Every generated point supports both point[0]/point[1] and point.x/point.z where 
 Every model uses local Y+ up, local Z+ front/forward, and local X+ right.
 api.place({assetId?,name?,position?,rotationY?,facing?,scale?,size?,dimensions?,roomOpeningId?,role:'functional'|'decor'}) places one object. dimensions is the intended world [width,height,depth] and is fitted to the generated model's actual visual bounds.
 api.attach({assetId?,name?,parentId,kind:'supported'|'mounted',side?,offset?,anchorY?:'bottom'|'center'|'top',contact?,scale?,rotationY?,role:'functional'|'decor'}) attaches a child to an earlier api.place/api.attach return value or an existing object ID. supported uses local [x,z] offset on a surface; mounted requires side north|south|east|west and uses local [horizontal,vertical] offset relative to anchorY.
+api.dress({hostId,items:[{assetId,dimensions?:[w,h,d],name?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) fills the top of one table, counter, crate or cabinet (an api.place/api.attach return value) with up to 24 small objects packed in world metres without overlap; stack piles the same item vertically (books, plates, boxes). It returns every child ID. Prefer it over hand-written attach offsets for tabletop clutter; dimensions default to the item's requireAsset dimensions.
 api.placeBetween remains available for connected counters, shelves, railings, partitions or bench rows.
 api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions,role:'functional'|'decor',optional?}) declares assets; api.asset(key,index?) binds them. Use a count for unspecified variations, or a nonempty array of individual variation descriptions. Functional families are core room content; only restrained decor may be optional.
 The hard user-selected range is ${minNewAssets}-${maxNewAssets} distinct requireAsset families, regardless of variants per family. For this room size, aim for about ${suggestedAssetCount} useful reusable families; variants still cost separate model generation calls, so add them only for visible diversity. Each name is one short 2-8 character Simplified Chinese noun. Every declared variant must be placed.

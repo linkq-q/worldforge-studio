@@ -27,12 +27,8 @@ export function measureManduckGameplay(
   const [cx, floor, cz] = room?.position ?? [0, 0, 0];
   const [width, , depth] = room?.size ?? map.box.size;
   const { eyeHeight, height } = getMapPlayerMetrics(map);
-  const objects = map.objects.map(o => {
-    const size = o.assetId && placeholderDimensions?.get(o.assetId);
-    return size && !fitToDimensionsObjectIds?.has(o.id) && o.transform.size.every(v => Math.abs(v - 1) <= 0.05)
-      ? { ...o, transform: { ...o.transform, size } } : o;
-  });
-  const preview = { ...map, objects };
+  const preview = manduckPreviewMap(map, placeholderDimensions, fitToDimensionsObjectIds);
+  const objects = preview.objects;
   const boxes = getMapObjectAabbs(preview);
   if (boxes.length > 8192) return;
   function probe(x: number, y: number, z: number): Probe | null {
@@ -82,6 +78,20 @@ export function measureManduckGameplay(
     }
   }
   return { spawn, mostOpen, nearbySameAsset, visibleModels, peerRadiusMeters };
+}
+
+/** Discovery placeholders carry declared dimensions instead of unit cubes so collider rays see their real size. */
+export function manduckPreviewMap(
+  map: EditableMap,
+  placeholderDimensions?: ReadonlyMap<string, Vec3>,
+  fitToDimensionsObjectIds?: ReadonlySet<string>
+): EditableMap {
+  const objects = map.objects.map(o => {
+    const size = o.assetId && placeholderDimensions?.get(o.assetId);
+    return size && !fitToDimensionsObjectIds?.has(o.id) && o.transform.size.every(v => Math.abs(v - 1) <= 0.05)
+      ? { ...o, transform: { ...o.transform, size } } : o;
+  });
+  return { ...map, objects };
 }
 
 export function formatManduckGameplay(report: ManduckGameplay): string {

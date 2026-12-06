@@ -12,14 +12,15 @@ export interface MapRoomCut {
   z: number;
 }
 
-export const MAX_ROOM_OUTLINE_SIDES = 7;
+// Four notched corners: varied L/T/cross-like halls without fractal jaggedness.
+export const MAX_ROOM_OUTLINE_SIDES = 12;
 
 type Point = [number, number];
 
 // Corner sign and the cardinal walls it joins, walking nw → ne → se → sw.
 const CORNER_SIGNS: Record<RoomCorner, Point> = { nw: [-1, -1], ne: [1, -1], se: [1, 1], sw: [-1, 1] };
 
-/** Keeps at most one cut per corner, at most 7 outline sides, and ≥ 20% of each side as straight bounding wall. */
+/** Keeps at most one cut per corner, at most MAX_ROOM_OUTLINE_SIDES outline sides, and ≥ 20% of each side as straight bounding wall. */
 export function normalizeRoomCuts(value: unknown, width: number, depth: number): MapRoomCut[] {
   if (!Array.isArray(value)) return [];
   const result: MapRoomCut[] = [];
@@ -70,6 +71,21 @@ export function roomLocalOutline(room: Pick<MapRoom, 'size' | 'cuts'>): Point[] 
 /** World-space [x, z] outline of the room footprint. */
 export function roomOutline(room: Pick<MapRoom, 'position' | 'size' | 'cuts'>): Point[] {
   return roomLocalOutline(room).map(([x, z]) => [room.position[0] + x, room.position[2] + z]);
+}
+
+/** Floor area of the footprint polygon in square metres. */
+export function roomFloorArea(room: Pick<MapRoom, 'position' | 'size' | 'cuts'>): number {
+  return polygonArea(roomOutline(room));
+}
+
+export function polygonArea(points: ReadonlyArray<readonly [number, number]>): number {
+  let twice = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const [x0, z0] = points[index];
+    const [x1, z1] = points[(index + 1) % points.length];
+    twice += x0 * z1 - x1 * z0;
+  }
+  return Math.abs(twice) / 2;
 }
 
 export function roomHasCuts(room: Pick<MapRoom, 'cuts'> | null | undefined): boolean {

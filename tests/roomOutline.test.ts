@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildRoomShellSegments, createEmptyMap, getRoomShellAabbs, normalizeMapRoom } from '../src/shared/map';
-import { clampPointIntoRoom, roomContainsPoint, roomOutline } from '../src/shared/roomOutline';
+import { clampPointIntoRoom, roomContainsPoint, roomFloorArea, roomOutline } from '../src/shared/roomOutline';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
 
 describe('irregular room outline', () => {
@@ -10,10 +10,13 @@ describe('irregular room outline', () => {
     cuts: [{ corner: 'ne', kind: 'notch', x: 6, z: 5 }, { corner: 'sw', kind: 'chamfer', x: 4, z: 4 }, { corner: 'nw', kind: 'notch', x: 3, z: 3 }]
   }, [24, 10, 20]);
 
-  it('caps the outline at seven sides and keeps openings on the straight wall remainder', () => {
-    // notch (+2) + chamfer (+1) = 7 sides; the second notch would make 9 and is dropped.
-    expect(room.cuts).toEqual([{ corner: 'ne', kind: 'notch', x: 6, z: 5 }, { corner: 'sw', kind: 'chamfer', x: 4, z: 4 }]);
-    expect(roomOutline(room)).toHaveLength(7);
+  it('keeps one cut per corner up to twelve sides and keeps openings on the straight wall remainder', () => {
+    // notch (+2) + chamfer (+1) + notch (+2) = 9 sides.
+    expect(room.cuts).toEqual([{ corner: 'ne', kind: 'notch', x: 6, z: 5 }, { corner: 'sw', kind: 'chamfer', x: 4, z: 4 }, { corner: 'nw', kind: 'notch', x: 3, z: 3 }]);
+    expect(roomOutline(room)).toHaveLength(9);
+    expect(roomFloorArea(room)).toBeCloseTo(320 - 30 - 8 - 9, 6);
+    const allNotched = normalizeMapRoom({ size: [20, 7.5, 16], cuts: ['nw', 'ne', 'se', 'sw', 'ne'].map((corner) => ({ corner, kind: 'notch', x: 3, z: 3 })) } as never, [24, 10, 20]);
+    expect(roomOutline(allNotched)).toHaveLength(12);
     // North wall now ends at x = 10 - 6 = 4; the door must fit before it.
     expect(room.openings[0].offset + room.openings[0].width / 2).toBeLessThanOrEqual(4 - room.wallThickness + 1e-6);
   });
@@ -30,7 +33,7 @@ describe('irregular room outline', () => {
     const map = createEmptyMap('Hall', 'hall', [24, 10, 20], 'voxel', 'indoor', [20, 7.5, 16]);
     map.room = room;
     const segments = buildRoomShellSegments(map);
-    expect(segments.find((segment) => segment.surface === 'floor')?.outline).toHaveLength(7);
+    expect(segments.find((segment) => segment.surface === 'floor')?.outline).toHaveLength(9);
     const diagonal = segments.filter((segment) => segment.rotationY !== undefined);
     expect(diagonal).toHaveLength(1);
     // Notch inner walls exist: one north-facing wall at z = -8 + 5 between x = 4 and 10.

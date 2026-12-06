@@ -54,4 +54,22 @@ describe('outdoor draft gaps', () => {
     map.guides[0].width = 10;
     expect(improvesOutdoorDraft(before, measureOutdoorDraft(map, models, models.length)!, true)).toBe(false);
   });
+
+  it('measures indoor floor inside the room outline with tighter targets and clear door landings', () => {
+    const map = createEmptyMap('工坊', 'indoor-gaps', [20, 6, 16], 'voxel', 'indoor', [20, 6, 16]);
+    map.room!.openings.push({ id: 'door', kind: 'door', wall: 'south', offset: 0, bottom: 0, width: 1.2, height: 2.2 });
+    // Furniture fills only the western half.
+    const west = Array.from({ length: 24 }, (_, i) => box(-8 + i % 4 * 2, -6 + Math.floor(i / 4) * 2.4, 1.2, 1));
+    const half = measureOutdoorDraft(map, west, west.length)!;
+    expect(half.allowance.open).toBe(0.10);
+    expect(half.deficits.large).toBe(0);
+    expect(half.deficits.open).toBeGreaterThan(0);
+    expect(half.gaps[0].x).toBeGreaterThan(0);
+    // The door landing is reserved, and nothing outside the walls counts as floor.
+    expect(half.usableAreaM2).toBeLessThan(20 * 16 - 3);
+    const full = [...west, ...west.map((model) => ({ ...model, x: -model.x }))];
+    const filled = measureOutdoorDraft(map, full, west.length)!;
+    expect(filled.unassignedFraction).toBeLessThan(half.unassignedFraction);
+    expect(improvesOutdoorDraft(half, filled)).toBe(true);
+  });
 });

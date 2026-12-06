@@ -77,6 +77,7 @@ import {
   normalizeMapAiNewAssetRange
 } from '../shared/mapPlanning';
 import { isCompositionEmptyMap, type SceneCompositionPlan } from '../shared/sceneComposition';
+import { roomFloorArea } from '../shared/roomOutline';
 import {
   mapCompositionPlacementQuality,
   renderMapCodePlanApproval,
@@ -1833,6 +1834,11 @@ class MapEditor {
     this.updateToolbarState();
   }
 
+  // Indoor rooms always plan through Scene Code; outdoors density needs the scene agent.
+  private mapAiDensityEnabled(map: EditableMap): boolean {
+    return map.sceneMode === 'indoor' || (map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent);
+  }
+
   private gameplayProfile(map: EditableMap): 'manduck' | 'generic' | undefined {
     if (map.world || this.mapAiCodePromptMode !== 'main' || this.mapAiCodeRevisionMode === 'first-pass') return;
     if (map.sceneMode === 'indoor' || (map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent)) return this.mapAiGameplayProfile;
@@ -1887,13 +1893,15 @@ class MapEditor {
           </label>
           <p class="empty inspector-note">${this.mapAiGameplayProfile === 'manduck' ? '生成单份方案，额外调用一次规划模型。' + (map.sceneMode === 'outdoor' ? '确认后另生成一个主题围栏单体，整圈不计入密度。' : '') : '直接生成场景，无额外策划调用。'}</p>
         ` : ''}
-        ${map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent && compositionAvailable ? `
+        ${this.mapAiDensityEnabled(map) && compositionAvailable ? `
           <label class="field compact"><span>初始物件密度</span>
             <select id="map-ai-draft-density" ${this.state.busy || this.pendingCodeSuggestion || suggestion ? 'disabled' : ''}>
               ${DRAFT_DENSITY_PRESETS.map(d => `<option value="${d}" ${d === this.mapAiDraftDensity ? 'selected' : ''}>${d} 件 / 100 ㎡</option>`).join('')}
             </select>
           </label>
-          <p class="empty inspector-note" id="map-ai-density-target">本图至少 ${draftDensityMinimum(map.box.size, this.mapAiDraftDensity)} 件可见模型，按全图平均。</p>
+          <p class="empty inspector-note" id="map-ai-density-target">${map.sceneMode === 'indoor' && map.room
+            ? `首层至少 ${Math.ceil(roomFloorArea(map.room) * this.mapAiDraftDensity / 100)} 件可见模型；夹层和上层楼板按各自面积同密度追加。`
+            : `本图至少 ${draftDensityMinimum(map.box.size, this.mapAiDraftDensity)} 件可见模型，按全图平均。`}</p>
         ` : '<p class="empty inspector-note">建议只写一句场景描述；AI 会自行安排坐标、数量、密度和空间关系。</p>'}
         ${map.sceneMode === 'outdoor' ? `<details class="map-ai-advanced" ${map.world ? 'open' : ''}>
           <summary>连续大世界</summary>
@@ -3100,7 +3108,7 @@ class MapEditor {
             codePromptMode: this.mapAiCodePromptMode,
             codeRevisionMode: this.mapAiCodeRevisionMode,
             codeSpatialPolicy: this.mapAiCodeSpatialPolicy,
-            objectsPer100m2: map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent ? this.mapAiDraftDensity : undefined,
+            objectsPer100m2: this.mapAiDensityEnabled(map) ? this.mapAiDraftDensity : undefined,
             gameplayProfile: this.gameplayProfile(map),
             planOnly: true
           }),
@@ -3198,7 +3206,7 @@ class MapEditor {
             approvedCode,
             gameplayProfile: mode === 'generate' ? this.gameplayProfile(map) : undefined,
             levelDesign: approvedCode && this.gameplayProfile(map) === 'manduck' ? this.pendingCodeSuggestion?.codePlan?.levelDesign : undefined,
-            objectsPer100m2: mode === 'generate' && map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent
+            objectsPer100m2: mode === 'generate' && this.mapAiDensityEnabled(map)
               ? (approvedCode ? this.pendingCodeSuggestion?.codePlan?.density?.per100m2 : this.mapAiDraftDensity)
               : undefined,
             sceneAgent: map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent,

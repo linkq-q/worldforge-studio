@@ -25,6 +25,8 @@ export interface FoundationAccessReport {
   buried: string[];
   /** Share of each deck's footprint by what lies under it: standing room, crawl gap, or terrain above the top. */
   decks: Record<string, { walkUnder: number; crawl: number; buried: number }>;
+  /** Walkable surfaces the walk stepped between, as id pairs; 'ground' is the terrain or room floor. */
+  links: Array<[string, string]>;
 }
 
 interface Surface {
@@ -60,7 +62,8 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
       };
     })
     .filter((surface) => Number.isFinite(surface.bounds[0]));
-  const report: FoundationAccessReport = { unreachable: [], lowClearance: [], buried: [], decks: {} };
+  const report: FoundationAccessReport = { unreachable: [], lowClearance: [], buried: [], decks: {}, links: [] };
+  const links = new Set<string>();
   if (!surfaces.length) return report;
   const { height, radius } = getMapPlayerMetrics(map);
   const minX = -map.box.size[0] / 2;
@@ -141,13 +144,19 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
       if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
       const next = nr * cols + nc;
       cells[next].forEach((other, otherIndex) => {
-        if (visited[next][otherIndex] || Math.abs(other.y - layer.y) > maxRise) return;
+        if (Math.abs(other.y - layer.y) > maxRise) return;
+        if (other.surface !== layer.surface) links.add(Math.min(other.surface, layer.surface) + ',' + Math.max(other.surface, layer.surface));
+        if (visited[next][otherIndex]) return;
         visited[next][otherIndex] = true;
         queue.push([next, otherIndex]);
       });
     }
   }
 
+  for (const key of links) {
+    const [a, b] = key.split(',').map(Number);
+    report.links.push([a < 0 ? 'ground' : surfaces[a].id, surfaces[b].id]);
+  }
   surfaces.forEach((surface, index) => {
     const stats = underside[index];
     if (surface.foundation.support === 'deck' && stats.cells > 0) {

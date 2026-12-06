@@ -909,10 +909,10 @@ describe('map code planner', () => {
     const tall = createEmptyMap('Atrium', 'indoor-double', [12, 6.4, 10], 'voxel', 'indoor', [12, 6.4, 10]);
     const low = createEmptyMap('Classroom', 'indoor-single', [12, 3, 9], 'voxel', 'indoor', [12, 3, 9]);
     const tallPrompt = buildMapCodePlannerSystemPrompt(tall, [], 3, 8, 'scene');
-    expect(tallPrompt).toContain('Irregular double-height');
+    expect(tallPrompt).toContain('Irregular multi-level section');
     expect(tallPrompt).toContain("support:'deck'");
     expect(tallPrompt).toContain('switchback');
-    expect(buildMapCodePlannerSystemPrompt(low, [], 3, 8, 'scene')).not.toContain('Irregular double-height');
+    expect(buildMapCodePlannerSystemPrompt(low, [], 3, 8, 'scene')).not.toContain('Irregular multi-level section');
   });
 
   it('keeps indoor stairs inside the room and reaches a switchback mezzanine', () => {
@@ -936,6 +936,33 @@ describe('map code planner', () => {
     const codes = switchback.diagnostics?.map((issue) => issue.code) ?? [];
     expect(codes).not.toContain('foundation.unreachable');
     expect(codes).not.toContain('object.overlap');
+  });
+
+  it('spreads discovery attachments over placeholder parents instead of stacking them', () => {
+    const map = createEmptyMap('Shop', 'indoor-attach-preview', [12, 4, 10], 'voxel', 'indoor', [12, 4, 10]);
+    const suggestion = executeMapCodePlan(`function plan(api) {
+      api.requireAsset({key:'counter', name:'柜台', dimensions:[3,0.9,0.8], prompt:'柜台'});
+      api.requireAsset({key:'jar', name:'糖罐', dimensions:[0.2,0.3,0.2], prompt:'糖罐'});
+      const t = api.place({assetId:api.asset('counter'), position:api.roomPoint(0,0,0), rotationY:Math.PI/2});
+      api.attach({assetId:api.asset('jar'), parentId:t, kind:'supported', offset:[-1,0]});
+      api.attach({assetId:api.asset('jar'), parentId:t, kind:'supported', offset:[1,0]});
+    }`, map, [], { mode: 'discovery', maxNewAssets: 4 } as never);
+    const jars = suggestion.operations.flatMap((op) => op.type === 'object.add' && op.object.assetId?.startsWith('code-asset://jar') === true ? [op.object.transform!.position!] : []);
+    expect(jars).toHaveLength(2);
+    // Rotated 90°, the counter's local X runs along world -Z.
+    expect(jars.map((p) => Math.round(p[2] * 10) / 10).sort()).toEqual([-1, 1]);
+    expect(jars.every((p) => Math.abs(p[1] - 0.9) < 1e-6)).toBe(true);
+    expect(suggestion.diagnostics?.map((issue) => issue.code)).not.toContain('object.duplicate');
+  });
+
+  it('measures indoor density over the floor polygon plus elevated decks', () => {
+    const map = createEmptyMap('Hall', 'indoor-density', [20, 7.5, 16], 'voxel', 'indoor', [20, 7.5, 16]);
+    const suggestion = executeMapCodePlan(`function plan(api) {
+      api.roomShape([{corner:'ne', kind:'notch', x:6, z:5}]);
+      api.foundation({name:'夹层', shape:'polygon', points:[[-4,-3],[4,-3],[4,3],[-4,3]], position:[-4,3.4,3], support:'deck', thickness:0.3});
+    }`, map, [], { mode: 'discovery', objectsPer100m2: 7 } as never);
+    // 320 m² hall - 30 m² notch + 48 m² deck.
+    expect(suggestion.codePlan?.density).toMatchObject({ area: 338, minimum: 24 });
   });
 
   it('keeps mezzanine furniture and railings on the deck', () => {
@@ -1018,6 +1045,41 @@ describe('map code planner', () => {
     expect(objects[1].object.transform?.position?.[1]).toBeGreaterThan(0.9);
     expect(suggestion.codePlan?.functions).toEqual(expect.arrayContaining(['attach', 'place', 'roomPoint']));
     expect(suggestion.diagnostics?.some((issue) => issue.code === 'object.invalid-support')).toBe(false);
+  });
+
+  it('dresses a scaled table top with packed, stacked items that stay on the surface', () => {
+    const map = createEmptyMap('Lab', 'indoor-dress', [12, 4, 9], 'voxel', 'indoor', [12, 4, 9]);
+    const box = (id: string, name: string, w: number, h: number, d: number): MapAsset => ({
+      ...testAsset(id, name),
+      modelJson: { format: 2, nodes: [{ id, transform: { pos: [0, h / 2, 0] }, mesh: { type: 'box', params: { width: w, height: h, depth: d } } }] },
+      colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 0, fallbackUsed: false }
+    });
+    const assets = [box('asset-table', '桌', 1, 1, 1), box('asset-jar', '罐', 0.1, 0.15, 0.1), box('asset-book', '书', 0.3, 0.06, 0.22)];
+    const suggestion = executeMapCodePlan(`function plan(api) {
+      const t = api.place({ assetId: 'asset-table', name: '桌', position: api.roomPoint(0, 0), dimensions: [2.4, 0.9, 1.2], role: 'functional' });
+      api.dress({ hostId: t, items: [
+        { assetId: 'asset-jar', dimensions: [0.2, 0.3, 0.2] },
+        { assetId: 'asset-book', dimensions: [0.3, 0.06, 0.22], stack: 3 }
+      ] });
+    }`, map, assets);
+    const preview = { ...applyMapOperations(map, suggestion.operations), assets };
+    const table = preview.objects.find((object) => object.assetId === 'asset-table')!;
+    const children = preview.objects.filter((object) => object.id !== table.id);
+    const aabbs = new Map(getMapObjectVisualAabbs(preview).map((box) => [box.objectId, box]));
+    const top = aabbs.get(table.id)!;
+    expect(children.length).toBeGreaterThan(8);
+    expect(children.every((object) => object.parentId)).toBe(true);
+    expect(children.filter((object) => object.parentId !== table.id).length).toBeGreaterThan(0);
+    for (const child of children) {
+      const b = aabbs.get(child.id)!;
+      expect(b.min[0]).toBeGreaterThanOrEqual(top.min[0] - 1e-6);
+      expect(b.max[0]).toBeLessThanOrEqual(top.max[0] + 1e-6);
+      expect(b.min[2]).toBeGreaterThanOrEqual(top.min[2] - 1e-6);
+      expect(b.max[2]).toBeLessThanOrEqual(top.max[2] + 1e-6);
+      expect(b.min[1]).toBeGreaterThanOrEqual(top.max[1] - 1e-6);
+    }
+    expect(suggestion.diagnostics?.map((issue) => issue.code)).not.toContain('code.geometry-unresolved');
+    expect(suggestion.codePlan?.functions).toContain('dress');
   });
 
   it('mounts an outdoor entrance onto its authored structure instead of leaving it in world space', () => {

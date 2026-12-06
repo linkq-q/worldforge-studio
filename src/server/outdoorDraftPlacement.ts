@@ -5,9 +5,12 @@ import { terrainSlopeDegrees } from '../shared/mapTerrainAnalysis';
 import { waterBoundaryPoints } from '../shared/mapWater';
 import { foundationWorldBoundary } from '../shared/mapFoundationAccess';
 import type { VisualZoneRegion } from '../shared/visualDirection';
+import { roomContainsPoint } from '../shared/roomOutline';
 
 const UNASSIGNED_ALLOWANCE = 0.15;
 const SPARSE_GROUND_ALLOWANCE = 0.26;
+// Indoor targets are inferred from the shipped hAIde-seek alchemy workshop (about 1% of floor >3 m from furniture).
+const INDOOR_ALLOWANCE = { open: 0.10, sparse: 0.20, gap: 4 };
 
 export interface DraftFootprint {
   x: number;
@@ -21,6 +24,8 @@ export interface DraftFootprint {
 
 /** A sampled top-down comparison of two grayboxes on the same map, not a collider bake. */
 export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], referenceCount: number) {
+  const room = map.sceneMode === 'indoor' ? map.room : null;
+  const allowance = room ? INDOOR_ALLOWANCE : { open: UNASSIGNED_ALLOWANCE, sparse: SPARSE_GROUND_ALLOWANCE, gap: 5 };
   const [width, , depth] = map.box.size;
   const step = Math.max(0.5, width / 128, depth / 128);
   const cols = Math.ceil(width / step), rows = Math.ceil(depth / step);
@@ -91,9 +96,20 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
   for (const group of map.designSemantics.groups) {
     if (group.spatialRole === 'open-space' && group.region) reserves.push(group.region);
   }
-  // Ground under a deck is deliberate covered space (hiding, passage), not a gap to fill.
+  // Outdoors, ground under a deck is deliberate covered space; indoors it is ordinary floor that needs furniture.
   for (const object of map.objects) {
-    if (object.visible && object.foundation?.support === 'deck') reserves.push({ kind: 'polygon', points: foundationWorldBoundary(object) });
+    if (!room && object.visible && object.foundation?.support === 'deck') reserves.push({ kind: 'polygon', points: foundationWorldBoundary(object) });
+  }
+  // Keep a 1.6 x 2.4 m landing clear inside every door.
+  for (const opening of room?.openings ?? []) {
+    if (opening.kind !== 'door') continue;
+    const [rx, , rz] = room!.position, [rw, , rd] = room!.size;
+    const along = opening.wall === 'north' || opening.wall === 'south';
+    const x = along ? rx + opening.offset : rx + (opening.wall === 'east' ? rw / 2 - 1.2 : -rw / 2 + 1.2);
+    const z = along ? rz + (opening.wall === 'south' ? rd / 2 - 1.2 : -rd / 2 + 1.2) : rz + opening.offset;
+    const hw = Math.max(0.8, opening.width / 2 + 0.3), hd = 1.2;
+    const [ex, ez] = along ? [hw, hd] : [hd, hw];
+    reserves.push({ kind: 'polygon', points: [[x - ex, z - ez], [x + ex, z - ez], [x + ex, z + ez], [x - ex, z + ez]] });
   }
   for (const [x, , z] of map.spawnPoints) {
     reserves.push({ kind: 'circle', x, z, radius: Math.max(1, map.playerRadius * 2) });
@@ -109,7 +125,8 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
   let covered = 0, empty = 0, stacked = 0, usable = 0, unassigned = 0, sparse = 0;
   for (let i = 0; i < cells; i++) {
     const x = (i % cols + 0.5) * step - width / 2, z = (Math.floor(i / cols) + 0.5) * step - depth / 2;
-    const reserved = corridor[i] || reserves.some(region => regionContains(region, x, z))
+    const reserved = corridor[i] || (room !== null && !roomContainsPoint(room, x, z, -room.wallThickness / 2))
+      || reserves.some(region => regionContains(region, x, z))
       || (oceanLevel !== -Infinity && sampleTerrainHeight(map, x, z) <= oceanLevel + 0.02)
       || terrainSlopeDegrees(map, x, z) > 25;
     if (!reserved) {
@@ -135,15 +152,15 @@ export function measureOutdoorDraft(map: EditableMap, models: DraftFootprint[], 
   const sparseGroundFraction = usable ? sparse / usable : 0;
   const sparseAreas = largestEmptySquares(sparseMask, cols, rows, step, width, depth);
   const deficits = {
-    large: Math.max(0, Math.floor(width * depth * 5 / 3600) - mix.large),
-    medium: Math.max(0, Math.ceil(referenceCount / 5) - mix.medium),
+    large: room ? 0 : Math.max(0, Math.floor(width * depth * 5 / 3600) - mix.large),
+    medium: room ? 0 : Math.max(0, Math.ceil(referenceCount / 5) - mix.medium),
     small: Number(!mix.small),
     isolated: isolated.length,
-    open: Math.max(0, unassignedFraction - UNASSIGNED_ALLOWANCE),
-    largestGap: Math.max(0, (gaps[0]?.side ?? 0) - 5),
-    sparseGround: Math.max(0, sparseGroundFraction - SPARSE_GROUND_ALLOWANCE)
+    open: Math.max(0, unassignedFraction - allowance.open),
+    largestGap: Math.max(0, (gaps[0]?.side ?? 0) - allowance.gap),
+    sparseGround: Math.max(0, sparseGroundFraction - allowance.sparse)
   };
-  return { mix, deficits, coverage: covered / cells, openFraction: empty / cells, outside, stacked, blocked,
+  return { allowance, mix, deficits, coverage: covered / cells, openFraction: empty / cells, outside, stacked, blocked,
     unassignedFraction, gaps, usableAreaM2: usable * step * step, sparseGroundFraction, sparseAreas,
     familyArea, isolatedAnchors: isolated.slice(0, 8), usableMask, nearModel, nearFootprint };
 }
@@ -171,13 +188,16 @@ function largestEmptySquares(mask: Uint8Array, cols: number, rows: number, step:
 export type OutdoorDraftMeasurement = NonNullable<ReturnType<typeof measureOutdoorDraft>>;
 
 export function improvesOutdoorDraft(before: OutdoorDraftMeasurement, after: OutdoorDraftMeasurement, routeImproved = false): boolean {
-  if (after.outside > before.outside || after.stacked > before.stacked
+  // Indoor furniture sets (chairs tucked under tables, crates against counters) overlap on the floor by design;
+  // real interpenetration is left to map lint and colliders.
+  const indoor = before.allowance === INDOOR_ALLOWANCE;
+  if (after.outside > before.outside || (!indoor && after.stacked > before.stacked)
     || after.blocked.some((blocked, i) => blocked > before.blocked[i])
     || (!routeImproved && after.coverage < Math.min(0.30, before.coverage))
     || before.usableAreaM2 - after.usableAreaM2 > Math.max(4, before.usableAreaM2 * 0.08)) return false;
   for (const [family, area] of before.familyArea) {
     const revisedArea = after.familyArea.get(family);
-    if (revisedArea === undefined || revisedArea > area * 1.5) return false;
+    if (revisedArea === undefined || (!indoor && revisedArea > area * 1.5)) return false;
   }
   const deficits = { ...after.deficits };
   if (before.usableMask.some((usable, i) => usable !== after.usableMask[i])) {
@@ -191,8 +211,8 @@ export function improvesOutdoorDraft(before: OutdoorDraftMeasurement, after: Out
       if (!after.nearFootprint[i]) sparse++;
     }
     if (usable) {
-      deficits.open = Math.max(deficits.open, empty / usable - UNASSIGNED_ALLOWANCE);
-      deficits.sparseGround = Math.max(deficits.sparseGround, sparse / usable - SPARSE_GROUND_ALLOWANCE);
+      deficits.open = Math.max(deficits.open, empty / usable - before.allowance.open);
+      deficits.sparseGround = Math.max(deficits.sparseGround, sparse / usable - before.allowance.sparse);
     }
     if (!routeImproved && !before.nearModel.some((covered, i) => covered !== after.nearModel[i])
       && !before.nearFootprint.some((covered, i) => covered !== after.nearFootprint[i])) return false;
