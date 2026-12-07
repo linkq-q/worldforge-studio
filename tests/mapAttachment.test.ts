@@ -7,6 +7,7 @@ import {
 } from '../src/shared/map';
 import {
   MAX_MAP_OBJECT_HIERARCHY_DEPTH,
+  mapAssetSupportSurface,
   planMapObjectAttachment,
   reparentMapObjectInPlace
 } from '../src/shared/mapAttachment';
@@ -165,6 +166,50 @@ describe('map object attachments', () => {
     expect(() => planMapObjectAttachment(map, {
       id: 'too-deep', name: 'Too deep', parentId, asset: tierAsset, kind: 'supported'
     })).toThrow('map_attachment_depth_exceeded');
+  });
+
+  it('rests supported children on a table top under a decoration and reports the decoration footprint', () => {
+    const stall: MapAsset = {
+      ...asset('stall', 1.5, 1.6),
+      modelJson: { format: 2, nodes: [
+        { id: 'pedestal', transform: { pos: [0, 0.425, 0] }, mesh: { type: 'box', params: { width: 3, height: 0.85, depth: 2 } } },
+        { id: 'top', transform: { pos: [0, 0.925, 0] }, mesh: { type: 'box', params: { width: 3, height: 0.15, depth: 2 } } },
+        { id: 'roll', transform: { pos: [0.9, 1.3, -0.5] }, mesh: { type: 'box', params: { width: 0.5, height: 0.6, depth: 0.4 } } }
+      ] },
+      colliderPlan: { version: 1, boxes: [{ min: [-1.5, 0, -1], max: [1.5, 1.6, 1] }], sourceMeshCount: 3, candidateCount: 1, fallbackUsed: false }
+    };
+    const jar = boxedAsset('jar', 0.2, 0.3, 0.2);
+    const surface = mapAssetSupportSurface(stall)!;
+    expect(surface.y).toBeCloseTo(1);
+    expect(surface.blocked).toHaveLength(1);
+    expect(surface.blocked[0].min[0]).toBeCloseTo(0.65);
+    expect(surface.blocked[0].max[0]).toBeCloseTo(1.15);
+    expect(surface.blocked[0].min[1]).toBeCloseTo(-0.7);
+    expect(surface.blocked[0].max[1]).toBeCloseTo(-0.3);
+    const map = createEmptyMap('stall', 'stall-map');
+    const host = createMapObject('Stall', stall.id);
+    map.assets = [stall, jar];
+    map.objects = [host];
+    const child = planMapObjectAttachment(map, { id: 'jar', name: 'Jar', parentId: host.id, asset: jar, kind: 'supported' });
+    expect(child.transform.position[1]).toBeCloseTo(1.02);
+  });
+
+  it('keeps a deep container roof as the support instead of sinking items to its floor', () => {
+    const bin: MapAsset = {
+      ...asset('bin', 0.25, 0.55),
+      modelJson: { format: 2, nodes: [
+        { id: 'floor', transform: { pos: [0, 0.035, 0] }, mesh: { type: 'box', params: { width: 0.5, height: 0.07, depth: 0.5 } } },
+        { id: 'handle', transform: { pos: [0, 0.3, 0] }, mesh: { type: 'box', params: { width: 0.1, height: 0.5, depth: 0.1 } } }
+      ] },
+      colliderPlan: { version: 1, boxes: [{ min: [-0.25, 0, -0.25], max: [0.25, 0.55, 0.25] }], sourceMeshCount: 2, candidateCount: 1, fallbackUsed: false }
+    };
+    expect(mapAssetSupportSurface(bin)).toBeUndefined();
+    const map = createEmptyMap('bin', 'bin-map');
+    const host = createMapObject('Bin', bin.id);
+    map.assets = [bin];
+    map.objects = [host];
+    const stacked = planMapObjectAttachment(map, { id: 'bin2', name: 'Bin 2', parentId: host.id, asset: bin, kind: 'supported' });
+    expect(stacked.transform.position[1]).toBeCloseTo(0.57);
   });
 
   it('preserves world transforms while reparenting and rejects cycles', () => {

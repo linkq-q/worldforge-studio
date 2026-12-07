@@ -63,7 +63,8 @@ export function planMapObjectAttachment(map: EditableMap, input: MapObjectAttach
   }
   object.transform.position = input.kind === 'local' ? [...input.localPosition!]
     : input.kind === 'supported'
-    ? supportedPosition(parentBounds, childBounds, localScale, parentWorld, offset, contact)
+    ? supportedPosition(parentBounds, childBounds, localScale, parentWorld, offset, contact,
+        mapAssetSupportSurface(parentAsset))
     : mountedPosition(parentBounds, childBounds, localScale, parentWorld, input.side, offset, contact, input.anchorY);
 
   if (input.kind === 'local' && input.supportNodeId) {
@@ -114,13 +115,61 @@ export function reparentMapObjectInPlace(map: EditableMap, objectId: string, par
   object.transform.scale = divideVec3(divideVec3(world.scale, parentWorld.scale), object.transform.size);
 }
 
+export interface MapAssetSupportSurface {
+  /** Local unscaled Y of the usable top. */
+  y: number;
+  /** XZ extent of that top, local unscaled. */
+  min: [number, number];
+  max: [number, number];
+  /** Footprints of host parts standing above the top that a supported child must keep out of. */
+  blocked: { min: [number, number]; max: [number, number] }[];
+}
+
+/**
+ * The host's usable top, when its AABB top sits on a decoration (a tape roll on a stall table).
+ * Picks the highest large flat box top that nothing substantial covers; otherwise undefined, so the
+ * caller keeps the plain AABB top.
+ */
+export function mapAssetSupportSurface(asset: MapAsset): MapAssetSupportSurface | undefined {
+  const bounds = getMapAssetLocalBounds(asset);
+  const { parts, supportSurfaces } = inspectModelSpace(asset.modelJson);
+  const groups: { y: number; min: [number, number]; max: [number, number]; area: number }[] = [];
+  for (const surface of supportSurfaces) {
+    let group = groups.find((candidate) => Math.abs(candidate.y - surface.max[1]) <= 0.02);
+    if (!group) groups.push(group = { y: surface.max[1], min: [surface.min[0], surface.min[2]], max: [surface.max[0], surface.max[2]], area: 0 });
+    group.min[0] = Math.min(group.min[0], surface.min[0]);
+    group.min[1] = Math.min(group.min[1], surface.min[2]);
+    group.max[0] = Math.max(group.max[0], surface.max[0]);
+    group.max[1] = Math.max(group.max[1], surface.max[2]);
+  }
+  for (const group of groups) group.area = (group.max[0] - group.min[0]) * (group.max[1] - group.min[1]);
+  const boxArea = (bounds.max[0] - bounds.min[0]) * (bounds.max[2] - bounds.min[2]);
+  const above = (y: number) => parts.filter((part) => part.max[1] > y + 0.05);
+  // Only a top in the upper half is usable: a deep platform is the interior of a basket or bin, where the
+  // rim (the AABB top) stays the right support and stacked items must not sink to its floor.
+  const top = groups
+    .filter((group) => group.area >= boxArea * 0.25)
+    .filter((group) => group.y - bounds.min[1] >= (bounds.max[1] - bounds.min[1]) * 0.5)
+    .sort((a, b) => b.y - a.y)[0];
+  if (!top || Math.abs(top.y - bounds.max[1]) <= 0.02) return undefined;
+  return {
+    y: top.y,
+    min: [top.min[0], top.min[1]],
+    max: [top.max[0], top.max[1]],
+    blocked: above(top.y)
+      .filter((part) => part.max[0] > top.min[0] && part.min[0] < top.max[0] && part.max[2] > top.min[1] && part.min[2] < top.max[1])
+      .map((part) => ({ min: [part.min[0], part.min[2]] as [number, number], max: [part.max[0], part.max[2]] as [number, number] }))
+  };
+}
+
 function supportedPosition(
   parent: ReturnType<typeof getMapAssetLocalBounds>,
   child: ReturnType<typeof getMapAssetLocalBounds>,
   localScale: Vec3,
   parentWorld: WorldTransform,
   offset: [number, number],
-  contact: number
+  contact: number,
+  support?: MapAssetSupportSurface
 ): Vec3 {
   const x = (parent.min[0] + parent.max[0]) / 2 + finiteNumber(offset[0], 0);
   const z = (parent.min[2] + parent.max[2]) / 2 + finiteNumber(offset[1], 0);
@@ -129,7 +178,7 @@ function supportedPosition(
   }
   return [
     x - ((child.min[0] + child.max[0]) / 2) * localScale[0],
-    parent.max[1] - child.min[1] * localScale[1] + contact / safeScaleMagnitude(parentWorld.scale[1]),
+    (support ? support.y : parent.max[1]) - child.min[1] * localScale[1] + contact / safeScaleMagnitude(parentWorld.scale[1]),
     z - ((child.min[2] + child.max[2]) / 2) * localScale[2]
   ];
 }

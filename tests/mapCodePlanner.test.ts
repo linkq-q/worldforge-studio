@@ -366,7 +366,8 @@ describe('map code planner', () => {
     expect(main).toContain('Use api.sampleProbabilityField for vegetation');
     expect(main).toContain('api.foundation');
     expect(main).toContain('api.bridge');
-    expect(main).toContain('exactly these 20 keys');
+    expect(main).toContain('exactly these WorldForge API keys');
+    expect(main).toContain('api.dress');
     expect(main).toContain('Declare 2..5 useful asset families');
     expect(main).toContain('## Architectural composition');
     expect(main).toContain('## Settlement formation');
@@ -1080,6 +1081,82 @@ describe('map code planner', () => {
     }
     expect(suggestion.diagnostics?.map((issue) => issue.code)).not.toContain('code.geometry-unresolved');
     expect(suggestion.codePlan?.functions).toContain('dress');
+  });
+
+  it('stacks outdoor props on a crate top without clipping the host or each other', () => {
+    const map = createEmptyMap('Market', 'outdoor-dress', [20, 8, 20], 'voxel', 'outdoor');
+    const box = (id: string, name: string, w: number, h: number, d: number): MapAsset => ({
+      ...testAsset(id, name),
+      modelJson: { format: 2, nodes: [{ id, transform: { pos: [0, h / 2, 0] }, mesh: { type: 'box', params: { width: w, height: h, depth: d } } }] },
+      colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 0, fallbackUsed: false }
+    });
+    const assets = [box('asset-crate', '木箱', 1, 1, 1), box('asset-jar', '罐', 0.1, 0.15, 0.1), box('asset-book', '袋', 0.3, 0.06, 0.22)];
+    const suggestion = executeMapCodePlan(`function plan(api) {
+      const crate = api.place({ assetId: 'asset-crate', name: '木箱', position: [0, 0], dimensions: [1.2, 0.8, 1.2], role: 'functional' });
+      api.dress({ hostId: crate, items: [
+        { assetId: 'asset-jar', dimensions: [0.2, 0.3, 0.2] },
+        { assetId: 'asset-book', dimensions: [0.3, 0.06, 0.22], stack: 3, rotationY: 0.6 }
+      ] });
+    }`, map, assets);
+    const preview = { ...applyMapOperations(map, suggestion.operations), assets };
+    const crate = preview.objects.find((object) => object.assetId === 'asset-crate')!;
+    const children = preview.objects.filter((object) => object.id !== crate.id);
+    const bounds = new Map(getMapObjectVisualAabbs(preview).map((box) => [box.objectId, box]));
+    const top = bounds.get(crate.id)!;
+    // Outdoors dress must be offered to the plan, and every child must sit on the host top and stay inside its footprint.
+    expect(suggestion.codePlan?.functions).toContain('dress');
+    expect(children.length).toBeGreaterThan(6);
+    expect(children.every((object) => object.parentId)).toBe(true);
+    for (const child of children) {
+      const b = bounds.get(child.id)!;
+      expect(b.min[0]).toBeGreaterThanOrEqual(top.min[0] - 1e-6);
+      expect(b.max[0]).toBeLessThanOrEqual(top.max[0] + 1e-6);
+      expect(b.min[2]).toBeGreaterThanOrEqual(top.min[2] - 1e-6);
+      expect(b.max[2]).toBeLessThanOrEqual(top.max[2] + 1e-6);
+      expect(b.min[1]).toBeGreaterThanOrEqual(top.max[1] - 1e-6);
+    }
+    // No clipping: no child box intrudes into another child, including stacked pairs of different rotation.
+    const solids = children.map((child) => bounds.get(child.id)!);
+    for (let left = 0; left < solids.length; left++) {
+      for (let right = left + 1; right < solids.length; right++) {
+        const a = solids[left], b = solids[right];
+        const overlap = [0, 1, 2].map((axis) => Math.min(a.max[axis], b.max[axis]) - Math.max(a.min[axis], b.min[axis]));
+        expect(Math.min(...overlap)).toBeLessThanOrEqual(1e-6);
+      }
+    }
+    expect(suggestion.diagnostics?.map((issue) => issue.code)).not.toContain('code.geometry-unresolved');
+  });
+
+  it('dresses a stall tabletop around its decoration instead of sinking goods onto the decoration or through it', () => {
+    const map = createEmptyMap('Market', 'decor-dress', [20, 8, 20], 'voxel', 'outdoor');
+    const box = (id: string, name: string, nodes: MapAsset['modelJson'] extends infer _ ? any : never): MapAsset => ({
+      ...testAsset(id, name),
+      modelJson: { format: 2, nodes },
+      colliderPlan: { version: 1, boxes: [], sourceMeshCount: nodes.length, candidateCount: 0, fallbackUsed: false }
+    });
+    const stall = box('asset-stall', '摊', [
+      { id: 'pedestal', transform: { pos: [0, 0.425, 0] }, mesh: { type: 'box', params: { width: 3, height: 0.85, depth: 2 } } },
+      { id: 'top', transform: { pos: [0, 0.925, 0] }, mesh: { type: 'box', params: { width: 3, height: 0.15, depth: 2 } } },
+      { id: 'roll', transform: { pos: [0.9, 1.3, -0.5] }, mesh: { type: 'box', params: { width: 0.5, height: 0.6, depth: 0.4 } } }
+    ]);
+    const jar = box('asset-jar', '罐', [{ id: 'jar', transform: { pos: [0, 0.15, 0] }, mesh: { type: 'box', params: { width: 0.1, height: 0.3, depth: 0.1 } } }]);
+    const suggestion = executeMapCodePlan(`function plan(api) {
+      const stall = api.place({ assetId: 'asset-stall', name: '摊', position: [0, 0], dimensions: [3, 1.6, 2], role: 'functional' });
+      api.dress({ hostId: stall, items: [{ assetId: 'asset-jar', dimensions: [0.2, 0.3, 0.2] }], count: 12 });
+    }`, map, [stall, jar]);
+    const preview = { ...applyMapOperations(map, suggestion.operations), assets: [stall, jar] };
+    const host = preview.objects.find((object) => object.assetId === 'asset-stall')!;
+    const children = preview.objects.filter((object) => object.parentId === host.id);
+    const bounds = new Map(getMapObjectVisualAabbs(preview).map((box) => [box.objectId, box]));
+    expect(children.length).toBeGreaterThan(4);
+    for (const child of children) {
+      const b = bounds.get(child.id)!;
+      // Goods rest on the tabletop (1.0) rather than the AABB top, which is the tape roll at 1.6.
+      expect(b.min[1]).toBeCloseTo(1.02, 3);
+      // No goods inside the tape-roll footprint x 0.65..1.15, z -0.7..-0.3.
+      const clear = b.max[0] <= 0.65 + 1e-6 || b.min[0] >= 1.15 - 1e-6 || b.max[2] <= -0.7 + 1e-6 || b.min[2] >= -0.3 - 1e-6;
+      expect(clear).toBe(true);
+    }
   });
 
   it('mounts an outdoor entrance onto its authored structure instead of leaving it in world space', () => {

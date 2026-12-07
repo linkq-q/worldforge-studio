@@ -27,7 +27,7 @@ import { clampPointIntoRoom, polygonArea, roomContainsPoint, roomFloorArea, room
 import { rayAabbIntersection } from '../shared/math';
 import { foundationBoundary, foundationTopHeight, normalizeMapFoundation, type MapFoundation } from '../shared/mapFoundation';
 import { assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
-import { planMapObjectAttachment } from '../shared/mapAttachment';
+import { mapAssetSupportSurface, planMapObjectAttachment } from '../shared/mapAttachment';
 import { buildRawIndoorSceneCodeSystemPrompt, buildRawSceneCodeSystemPrompt } from './teacherCodePlanPrompts';
 import {
   sampleMapProbabilityField,
@@ -149,7 +149,7 @@ const MINIMAL_MAP_CODE_API_KEYS = [
 const MAIN_MAP_CODE_API_KEYS = [
   'seed', 'bounds', 'terrain', 'modifyTerrain', 'sculptTerrain', 'rampTerrain',
   'surface', 'water', 'route', 'grass', 'environmentSample', 'sampleProbabilityField',
-  'requireAsset', 'asset', 'place', 'cluster', 'foundation', 'ramp', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
+  'requireAsset', 'asset', 'place', 'dress', 'cluster', 'foundation', 'ramp', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
 ] as const;
 const URBAN_LAYOUT_CONTRACT = `Urban morphology: api.urbanLayout({id?,pattern:'grid'|'radial'|'branching'|'organic'|'compound',facing?:'outward'|'inward',center?,size?,rotation?,region?,blockSize?,roadWidth?,arterialWidth?,irregularity?,parcelWidth?,parcelDepth?,setback?,rings?,spokes?,seed?}) returns geometry only: roads {id,points,width,kind,closed}, blocks {id,points,center}, parcels {id,blockId,roadId,center,width,depth,rotationY,front,points}, and for compound the open court polygon. region is convex; compose districts for concave sites. Use api.seed plus district offsets, never constants. Nothing is emitted automatically.
 For settlements, city ruins or network-and-cell analogies, plan streets/blocks/parcels before landmarks; a city name asks for urban fabric. Choose grid for planned alignment, radial for hubs, branching for subdivision, organic for inherited irregular fabric; include organic fabric unless a uniform grid was requested. Follow river bends and develop both banks. A circuit maps traces to roads, components to parcels.
@@ -162,7 +162,7 @@ const RETIRED_OUTDOOR_MAP_CODE_API_KEYS = new Set([
   'clamp', 'lerp', 'remap', 'smoothstep', 'rotate2D', 'mirrorPoint', 'linePoint',
   'sampleBezier', 'sampleBezierFrames', 'sampleBezierFramesBySpacing', 'ellipsePoint',
   'keepDry', 'gridPoints', 'offsetPolygon', 'insetPolygon', 'gridInsideRegion',
-  'localToWorld3D', 'noise2D', 'fbm2D', 'optimizeLayout', 'assetSpace', 'connectionGap', 'placeRelative', 'attach', 'dress', 'design',
+  'localToWorld3D', 'noise2D', 'fbm2D', 'optimizeLayout', 'assetSpace', 'connectionGap', 'placeRelative', 'attach', 'design',
   'routeNetwork', 'passage', 'sightline', 'distance2D', 'bezierPoint', 'circlePoint', 'tangentYaw', 'faceYaw', 'waterPoint'
 ]);
 const MAP_CODE_ENVIRONMENT_FORM_CONTRACT = `Use these structured environment forms:
@@ -3392,7 +3392,13 @@ function executeMapCodePlanInternal(
       const limit = Math.max(1, Math.min(24, Math.trunc(finite(input.count ?? 24))));
       const halfW = hostSize[0] / 2 - edge, halfD = hostSize[2] / 2 - edge;
       // Shelf packing in the host's local XZ: rows along X, justified so the slack reads as spacing, not a grid.
-      const rows: { depth: number; cells: { item: typeof items[number]; width: number }[] }[] = [];
+      // Cells use each item's turned footprint (worst-case stacked yaw included) so no child clips a neighbour or overhangs the host top.
+      const extent = (item: typeof items[number]) => {
+        const yaw = Math.abs(finite(item.rotationY ?? 0)) + 0.2;
+        const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+        return [c * item.dimensions[0] + s * item.dimensions[2], s * item.dimensions[0] + c * item.dimensions[2]] as const;
+      };
+      const rows: { depth: number; cells: { item: typeof items[number]; width: number; depth: number }[] }[] = [];
       let used = 0, z = -halfD, count = 0;
       let order = Math.floor(random() * items.length);
       while (count < limit) {
@@ -3400,10 +3406,11 @@ function executeMapCodePlanInternal(
         let x = -halfW;
         for (let tries = 0; tries < items.length && count < limit;) {
           const item = items[order % items.length];
-          if (x + item.dimensions[0] > halfW + 1e-6 || z + item.dimensions[2] > halfD + 1e-6) { tries++; order++; continue; }
-          row.cells.push({ item, width: item.dimensions[0] });
-          row.depth = Math.max(row.depth, item.dimensions[2]);
-          x += item.dimensions[0] + gap;
+          const [w, d] = extent(item);
+          if (x + w > halfW + 1e-6 || z + d > halfD + 1e-6) { tries++; order++; continue; }
+          row.cells.push({ item, width: w, depth: d });
+          row.depth = Math.max(row.depth, d);
+          x += w + gap;
           order++; count++; tries = 0;
         }
         if (!row.cells.length) break;
@@ -3412,19 +3419,33 @@ function executeMapCodePlanInternal(
         used += row.depth;
       }
       const rowSlack = rows.length ? Math.max(0, 2 * halfD - used) / (rows.length + 1) : 0;
+      // Host parts standing above the usable top (a tape roll on a stall table) stay clear so goods never clip the host itself.
+      const support = hostAsset && hostBounds ? mapAssetSupportSurface(hostAsset) : undefined;
+      const centerX = hostBounds ? (hostBounds.min[0] + hostBounds.max[0]) / 2 : 0;
+      const centerZ = hostBounds ? (hostBounds.min[2] + hostBounds.max[2]) / 2 : 0;
+      // Model-local footprints reach world metres through scale * size (placement objects carry both).
+      const world = [0, 1, 2].map((axis) => host.size[axis] * host.scale[axis]);
+      const blocked = (support?.blocked ?? []).map((rect) => [
+        (rect.min[0] - centerX) * world[0], (rect.max[0] - centerX) * world[0],
+        (rect.min[1] - centerZ) * world[2], (rect.max[1] - centerZ) * world[2]
+      ]);
+      const hitsBlocked = (x: number, z: number, w: number, d: number) => blocked.some(([x0, x1, z0, z1]) =>
+        x < x1 + gap && x + w > x0 - gap && z < z1 + gap && z + d > z0 - gap);
       const references: string[] = [];
       let rowZ = -halfD + rowSlack;
       for (const row of rows) {
         const filled = row.cells.reduce((sum, cell) => sum + cell.width, 0);
         const slack = Math.max(0, 2 * halfW - filled) / (row.cells.length + 1);
         let cellX = -halfW + slack;
-        for (const { item, width } of row.cells) {
+        for (const { item, width, depth } of row.cells) {
           const jitter = (random() - 0.5) * Math.min(slack, 0.1);
+          const cellZ = rowZ + row.depth / 2 - (row.depth - depth) * random() / 2;
+          if (hitsBlocked(cellX, cellZ - depth / 2, width, depth)) { cellX += width + slack; continue; }
           let parentId = hostId;
           for (let level = 0; level < item.stack; level++) {
             const childId = api.attach({
               assetId: item.assetId, name: item.name, parentId, kind: 'supported', scale: item.scale,
-              offset: level ? [0, 0] : [cellX + width / 2 + jitter, rowZ + row.depth / 2 - (row.depth - item.dimensions[2]) * random() / 2],
+              offset: level ? [0, 0] : [cellX + width / 2 + jitter, cellZ],
               rotationY: finite(item.rotationY ?? 0) + (level ? (random() - 0.5) * 0.3 : 0),
               role: 'decor', groupId: input.groupId
             });
@@ -4934,13 +4955,13 @@ Where grass belongs, first cover broad suitable ground with one or more habitat-
 
 ${URBAN_LAYOUT_CONTRACT}
 
-The sandbox exposes exactly these 20 keys; write your own other helpers:
+The sandbox exposes exactly these WorldForge API keys; write your own other helpers:
 - Data: api.seed, api.bounds.
 - Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.
 - Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}) (ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
 - Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter,direction,dimensions}) crosses the actual water boundary; center lies inside it and direction crosses opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
 - Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?,maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
-- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?}) links levels (auto ≤28°). api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis.
+- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?}) links levels (auto ≤28°). api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis. api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects in world metres onto a flat api.place/api.placeBetween top and returns the child IDs; use it for market goods, stacked crates, firewood and sacks instead of hand-written attach offsets, on flat level tops only.
 
 Use one object for surface, e.g. api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); reuse it as {waterId:stream}. Keep display names separate from IDs.
 ${CODE_ASSET_PROMPT_CONTRACT}
@@ -5044,6 +5065,7 @@ Architectural geometry: api.subdividePathBySpan({points,span,closed?,startInset?
 ${MAP_CODE_GENERATIVE_ARCHITECTURE_CONTRACT}
 Assets: api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions:[width,height,depth]?,role:'structure'|'environment',optional?}) -> key; api.asset(key,index?) -> generated assetId. Use a count for unspecified variations, or a nonempty array of individual variation descriptions. role is required in unified scene ownership; only loose natural decoration may be optional. Give each new asset plausible canonical dimensions so the greybox has its intended size before the model exists; otherwise its pending placeholder is only 1x1x1. Choose dimensions from the scene plan, not to compensate for unknown model output.
 Output: api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,scale?,size?,terrain?,role?,groupId?,layer?:1|2|3|4}); terrain:true makes a three-component position terrain-relative, with y as its elevation offset. api.placeAlongRoute(...) uses existing routes. api.foundation(...) creates an independent editable foundation after its target objects are placed; pass their placement references or existing object IDs in under. Its bottom follows terrain and its top is level, sloped or stepped; keep maxThickness bounded. support:'deck' is an elevated slab (given thickness) with walkable space below; it needs position:[x,topY,z]. api.ramp({name?,from:[x,z]|[x,y,z],to,width?,stairs?,material?}) makes a ramp or stairs: [x,z] ends sit on terrain, [x,y,z] at height y; put the high end on a deck edge. Ramps over 28° are lengthened (about 1.8 m run per metre of rise). api.bridge({waterId,assetId?,name?,crossingCenter:[x,z],direction:[dx,dz],dimensions:[width,height,depth],kind?:'straight'|'curved',curveOffset?,segmentCount?,bankInset?,deckClearance?,abutments?,groupId?,layer?}) solves shoreline endpoints and water clearance.
+Stack outdoor props: api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects in world metres onto the flat top of an api.place/api.placeBetween result (crates, carts, stalls, tables, barrels, plinths) and returns the child IDs; it scales each item into its cell and keeps every footprint inside the host top, so nothing clips the host or its neighbours. Use it for market goods, loading yards, workshops and camp supplies — vendors with produce, crates stacked two to four high, firewood and sacks. Dress only flat, level tops; leave carts, boats and sloped or curved roofs alone.
 Include doors, windows, banners, signs and facade ornaments in their host asset when they must remain physically joined to it.
 Refine existing content: api.move({objectId,position?,rotationY?,scale?}); api.removeObject(objectId); api.updateWater({waterId,level?,depth?,width?,points?}); api.removeWater(waterId); api.noChange(reason). These APIs are available only during refinement. noChange is exclusive: use it only when no operation is needed.
 facing may be a direction [dx,dz], {direction:[dx,dz]}, {tangent:[dx,dz]}, {normal:[nx,nz]}, {target:[x,z]}, or any of those with offsetY; it overrides rotationY when present.

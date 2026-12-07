@@ -204,6 +204,27 @@ export function normalizeTerrainSurfaceParams(value: unknown, map: EditableMap):
   };
 }
 
+/**
+ * Voxel-style terrain: generated and modified heights snap to one platform grid, so slopes read as flat
+ * terraces split by crisp risers instead of continuous curves. The step stays under the player's jump apex
+ * so every terrace edge is climbable.
+ */
+export function terrainPlatformStep(map: EditableMap): number {
+  return Math.min(
+    1.2,
+    PLAYER_JUMP_SPEED ** 2 / (2 * PLAYER_GRAVITY) * 0.68,
+    map.box.size[0] / Math.max(1, map.terrain.resolutionX - 1) * 0.5
+  );
+}
+
+function snapTerrainToPlatforms(map: EditableMap): void {
+  const step = terrainPlatformStep(map);
+  const heights = map.terrain.heights;
+  for (let index = 0; index < heights.length; index += 1) {
+    heights[index] = Math.round(heights[index] / step) * step;
+  }
+}
+
 export function generateTerrainInPlace(map: EditableMap, value: unknown): TerrainGenerationParams {
   const params = normalizeTerrainGenerationParams(value, map);
   const terrain = map.terrain;
@@ -301,6 +322,7 @@ export function generateTerrainInPlace(map: EditableMap, value: unknown): Terrai
       terrain.heights[z * terrain.resolutionX + x] = clamp(height, TERRAIN_MIN_HEIGHT, maxHeight);
     }
   }
+  snapTerrainToPlatforms(map);
   return params;
 }
 
@@ -506,6 +528,7 @@ export function applyTerrainModifierInPlace(map: EditableMap, value: unknown): T
       terrain.heights[index] = clamp(next, TERRAIN_MIN_HEIGHT, maxHeight);
     }
   }
+  snapTerrainToPlatforms(map);
   return params;
 }
 
