@@ -21,6 +21,7 @@ export interface CollisionMeshInstance {
   bvh: MeshBVH;
   bounds: THREE.Box3;
   triangleCount: number;
+  closed: boolean;
 }
 
 export interface BuildMapMeshCollisionOptions {
@@ -73,6 +74,7 @@ const CAPSULE_EPSILON = 0.000001;
 const WALKABLE_NORMAL_Y = Math.cos(30 * Math.PI / 180);
 const IDENTITY_MATRIX = new THREE.Matrix4();
 const MODEL_GEOMETRY_CACHE = new WeakMap<object, THREE.BufferGeometry>();
+const CLOSED_GEOMETRY_CACHE = new WeakMap<THREE.BufferGeometry, boolean>();
 const MAP_WORLD_CACHE_LIMIT = 4;
 const MAP_WORLD_CACHE = new Map<string, MeshCollisionWorld>();
 let collisionMeshBvhBuildCount = 0;
@@ -256,7 +258,7 @@ export class MeshCollisionWorld {
           }
         });
         const instanceContact = surfaceContact
-          ?? (instance.kind === 'scene' && instance.bounds.containsBox(containmentBounds)
+          ?? (instance.kind === 'scene' && instance.closed && instance.bounds.containsBox(containmentBounds)
             ? capsuleContainedMeshContact(segment, radius, instance.bvh)
             : null);
         if (instanceContact && (!deepest || instanceContact.depth > deepest.depth)) {
@@ -387,6 +389,15 @@ export function buildMapMeshCollisionWorld(
         transform.equals(IDENTITY_MATRIX) ? matrix : transform.clone().multiply(matrix)));
       continue;
     }
+    // Unmodelled blockers are boxes in object space. Enclosing a rotated box
+    // in a world AABB makes diagonal walls occupy the adjoining walkable area.
+    if (!object.foundation && !asset) {
+      const geometry = boxGeometryFromBounds([-0.5, 0, -0.5], [0.5, 1, 0.5]);
+      instances.push(createCollisionMeshInstance(instanceId(`map:${object.id}`), 'scene', geometry,
+        transform.clone().multiply(matrix)));
+      geometry.dispose();
+      continue;
+    }
     const geometry = collisionGeometryFromBoxes(proxyBoxes.get(object.id) ?? []);
     if (!geometry) continue;
     instances.push(createCollisionMeshInstance(instanceId(`map:${object.id}`), 'scene', geometry, transform));
@@ -416,8 +427,39 @@ export function createCollisionMeshInstance(
     geometry,
     bvh,
     bounds,
-    triangleCount: geometry.index ? geometry.index.count / 3 : geometry.getAttribute('position').count / 3
+    triangleCount: geometry.index ? geometry.index.count / 3 : geometry.getAttribute('position').count / 3,
+    closed: isClosedCollisionGeometry(sourceGeometry)
   };
+}
+
+/** Open/decorative triangle soups cannot establish that a capsule is inside a solid. */
+function isClosedCollisionGeometry(geometry: THREE.BufferGeometry): boolean {
+  const cached = CLOSED_GEOMETRY_CACHE.get(geometry);
+  if (cached !== undefined) return cached;
+  const positions = geometry.getAttribute('position');
+  const indices = geometry.index;
+  const count = indices?.count ?? positions.count;
+  const edges = new Map<string, { count: number; balance: number }>();
+  const vertex = (index: number): string => {
+    const offset = indices ? indices.getX(index) : index;
+    return [positions.getX(offset), positions.getY(offset), positions.getZ(offset)]
+      .map(value => Math.round(value * 100000)).join(',');
+  };
+  for (let index = 0; index < count; index += 3) {
+    const triangle = [vertex(index), vertex(index + 1), vertex(index + 2)];
+    if (new Set(triangle).size < 3) continue;
+    for (let edge = 0; edge < 3; edge += 1) {
+      const a = triangle[edge], b = triangle[(edge + 1) % 3];
+      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const entry = edges.get(key) ?? { count: 0, balance: 0 };
+      entry.count += 1;
+      entry.balance += a < b ? 1 : -1;
+      edges.set(key, entry);
+    }
+  }
+  const closed = edges.size > 0 && [...edges.values()].every(edge => edge.count === 2 && edge.balance === 0);
+  CLOSED_GEOMETRY_CACHE.set(geometry, closed);
+  return closed;
 }
 
 export function getCollisionMeshBvhBuildStats(): { count: number; totalMs: number } {

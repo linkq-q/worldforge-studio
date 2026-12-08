@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { createEmptyMap, getMapCollisionBake, movePlayerPositionForMap } from '../src/shared/map';
+import { createEmptyMap, createMapObject, getMapCollisionBake, movePlayerPositionForMap } from '../src/shared/map';
 import { MAP_ASSET_COLLIDER_PROFILE, buildModelColliderPlan } from '../src/shared/modelBounds';
-import { createCollisionMeshInstance, getMapMeshCollisionWorld, MeshCollisionWorld } from '../src/client/mapMeshCollision';
+import { buildMapMeshCollisionWorld, createCollisionMeshInstance, getMapMeshCollisionWorld, MeshCollisionWorld } from '../src/client/mapMeshCollision';
 
 const VERTICAL_RING = {
   format: 2,
@@ -19,6 +19,58 @@ const VERTICAL_RING = {
 };
 
 describe('map mesh collision', () => {
+  it('keeps a rotated unmodelled wall narrow, including its parent transform', () => {
+    const map = createEmptyMap('diagonal blocker');
+    const parent = createMapObject('parent');
+    parent.transform.position = [3, 0, 2];
+    parent.transform.rotation[1] = Math.PI / 4;
+    const wall = createMapObject('wall');
+    wall.parentId = parent.id;
+    wall.transform.scale = [10, 4, 0.2];
+    map.objects = [parent, wall];
+    const world = buildMapMeshCollisionWorld(map, new Set(['scene']));
+    const moved = world.moveCapsule([3, 0, 4], [0, 0, -1], 0.2, 1.6, { groundProbe: 0 });
+    expect(moved.position[0]).toBeCloseTo(3, 8);
+    expect(moved.position[1]).toBeCloseTo(0, 8);
+    expect(moved.position[2]).toBeCloseTo(3, 8);
+    const hit = world.raycastFirst([3, 2, 4], [0, 0, -1], 4);
+    expect(hit?.meshId).toBe(`map:${wall.id}`);
+    expect(hit?.point[2]).toBeCloseTo(2 + Math.SQRT2 * 0.1, 4);
+    world.dispose();
+  });
+
+  it('does not eject a capsule from the empty space enclosed by open canopy bounds', () => {
+    const roof = new THREE.PlaneGeometry(16, 16).rotateX(-Math.PI / 2).translate(0, 4, 0).toNonIndexed();
+    const post = new THREE.BoxGeometry(0.3, 4, 0.3).translate(7, 2, 7).toNonIndexed();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+      ...roof.getAttribute('position').array, ...post.getAttribute('position').array
+    ], 3));
+    const instance = createCollisionMeshInstance('open canopy', 'scene', geometry);
+    const world = new MeshCollisionWorld([instance]);
+    expect(instance.closed).toBe(false);
+    expect(world.moveCapsule([0, 0.1, 0], [0.2, 0, 0], 0.3, 1.8, { groundProbe: 0 }).position)
+      .toEqual([0.2, 0.1, 0]);
+    // The same open mesh still blocks contact with its visible roof.
+    expect(world.moveCapsule([0, 2, 0], [0, 1, 0], 0.3, 1.8, { groundProbe: 0 }).position[1])
+      .toBeLessThanOrEqual(2.20001);
+    roof.dispose();
+    post.dispose();
+    geometry.dispose();
+    world.dispose();
+  });
+
+  it('retains inside-solid recovery for closed boxes', () => {
+    const geometry = new THREE.BoxGeometry(8, 6, 8).translate(0, 3, 0);
+    const instance = createCollisionMeshInstance('solid', 'scene', geometry);
+    const world = new MeshCollisionWorld([instance]);
+    expect(instance.closed).toBe(true);
+    const moved = world.moveCapsule([0, 1, 0], [0, 0, 0], 0.3, 1.8, { groundProbe: 0 });
+    expect(new THREE.Vector3(...moved.position).distanceTo(new THREE.Vector3(0, 1, 0))).toBeGreaterThan(1);
+    geometry.dispose();
+    world.dispose();
+  });
+
   it('does not dispose resident instance geometry from a non-owning aggregate index', () => {
     const source = new THREE.BoxGeometry(1, 1, 1);
     const instance = createCollisionMeshInstance('shared', 'scene', source);
