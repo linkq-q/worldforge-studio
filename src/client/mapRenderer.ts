@@ -2238,7 +2238,8 @@ function buildTerrainSkirtGeometry(
     for (let index = 0; index < skirtVertexCount * 3; index += 3) {
       colors.push(...vertexColor(vertices[index], vertices[index + 1], vertices[index + 2]));
     }
-    colors.push(...wallColors);
+    // Wall colours can exceed the argument-spread limit on steep maps.
+    for (const value of wallColors) colors.push(value);
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   }
   geometry.setIndex(indices);

@@ -21,21 +21,85 @@ export function terraceLevelHeight(level: number): number {
   return (level + 0.5) * TERRACE_STEP;
 }
 
-function rawLevel(terrain: MapTerrain, x: number, z: number): number {
-  return Math.floor((terrain.heights[z * terrain.resolutionX + x] ?? 0) / TERRACE_STEP);
+function rawHeight(terrain: MapTerrain, x: number, z: number): number {
+  const cx = Math.min(terrain.resolutionX - 1, Math.max(0, x));
+  const cz = Math.min(terrain.resolutionZ - 1, Math.max(0, z));
+  return terrain.heights[cz * terrain.resolutionX + cx] ?? 0;
 }
 
-/** A vertex whose four neighbours agree on another level is noise, not a platform; it joins them. */
-export function terraceVertexLevel(terrain: MapTerrain, x: number, z: number): number {
-  const own = rawLevel(terrain, x, z);
-  let shared: number | undefined;
-  for (const [nx, nz] of [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]) {
-    if (nx < 0 || nz < 0 || nx >= terrain.resolutionX || nz >= terrain.resolutionZ) continue;
-    const level = rawLevel(terrain, nx, nz);
-    if (shared === undefined) shared = level;
-    else if (shared !== level) return own;
+const NEIGHBOURS = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;
+
+/**
+ * Levels merged per step on steep ground. Once the slope climbs a level per grid step, 1 m ledges get narrower
+ * than half a cell and their 45° outlines interleave into sawtooth shards; merging 2, 4 or 8 levels turns them into
+ * cliffs with ledges at least one cell wide. Measured over the 3×3 neighbourhood so a cliff band shares one factor.
+ */
+function steepFactor(terrain: MapTerrain, x: number, z: number): number {
+  const { heights, resolutionX, resolutionZ } = terrain;
+  let min = Infinity;
+  let max = -Infinity;
+  for (let pz = Math.max(0, z - 1); pz <= Math.min(resolutionZ - 1, z + 1); pz += 1) {
+    for (let px = Math.max(0, x - 1); px <= Math.min(resolutionX - 1, x + 1); px += 1) {
+      const h = heights[pz * resolutionX + px] ?? 0;
+      if (h < min) min = h;
+      if (h > max) max = h;
+    }
   }
-  return shared ?? own;
+  // The 3×3 range spans two grid steps.
+  const levelsPerStep = (max - min) / 2 / TERRACE_STEP;
+  return levelsPerStep <= 1 ? 1 : levelsPerStep <= 2 ? 2 : levelsPerStep <= 4 ? 4 : 8;
+}
+
+function coarseLevel(terrain: MapTerrain, x: number, z: number): number {
+  const factor = steepFactor(terrain, x, z);
+  return Math.floor(Math.floor(rawHeight(terrain, x, z) / TERRACE_STEP) / factor) * factor;
+}
+
+/** Same-level patches up to this many vertices are noise (spikes, pits, slivers) and join their surroundings. */
+const MIN_REGION_VERTICES = 2;
+
+/** Final level of a grid vertex: steep merging, then tiny patches absorbed by the level that borders them most. */
+export function terraceVertexLevel(terrain: MapTerrain, x: number, z: number): number {
+  const inside = (px: number, pz: number) => px >= 0 && pz >= 0 && px < terrain.resolutionX && pz < terrain.resolutionZ;
+  const own = coarseLevel(terrain, x, z);
+  // Fast path (almost every vertex): two same-level neighbours already make the patch bigger than noise.
+  let same = 0;
+  if (x > 0 && coarseLevel(terrain, x - 1, z) === own) same += 1;
+  if (x < terrain.resolutionX - 1 && coarseLevel(terrain, x + 1, z) === own) same += 1;
+  if (same < MIN_REGION_VERTICES && z > 0 && coarseLevel(terrain, x, z - 1) === own) same += 1;
+  if (same < MIN_REGION_VERTICES && z < terrain.resolutionZ - 1 && coarseLevel(terrain, x, z + 1) === own) same += 1;
+  if (same >= MIN_REGION_VERTICES) return own;
+  const region = new Set([z * terrain.resolutionX + x]);
+  const queue: Array<[number, number]> = [[x, z]];
+  const contacts = new Map<number, number>();
+  while (queue.length) {
+    const [px, pz] = queue.pop()!;
+    for (const [dx, dz] of NEIGHBOURS) {
+      const nx = px + dx;
+      const nz = pz + dz;
+      if (!inside(nx, nz)) continue;
+      const key = nz * terrain.resolutionX + nx;
+      if (region.has(key)) continue;
+      const level = coarseLevel(terrain, nx, nz);
+      if (level !== own) {
+        contacts.set(level, (contacts.get(level) ?? 0) + 1);
+        continue;
+      }
+      region.add(key);
+      if (region.size > MIN_REGION_VERTICES) return own;
+      queue.push([nx, nz]);
+    }
+  }
+  let best = own;
+  let bestCount = 0;
+  for (const [level, count] of contacts) {
+    const closer = Math.abs(level - own) < Math.abs(best - own) || (Math.abs(level - own) === Math.abs(best - own) && level < best);
+    if (count > bestCount || (count === bestCount && closer)) {
+      best = level;
+      bestCount = count;
+    }
+  }
+  return best;
 }
 
 function median(a: number, b: number, c: number): number {
@@ -43,14 +107,11 @@ function median(a: number, b: number, c: number): number {
 }
 
 /** Cell corners in order (0,0),(1,0),(1,1),(0,1); inner[i] is the central-diamond quarter next to corner i. */
-function cellLevels(terrain: MapTerrain, x: number, z: number): { corner: number[]; inner: number[] } {
-  const corner = [
-    terraceVertexLevel(terrain, x, z),
-    terraceVertexLevel(terrain, x + 1, z),
-    terraceVertexLevel(terrain, x + 1, z + 1),
-    terraceVertexLevel(terrain, x, z + 1)
-  ];
+function cellLevels(level: (x: number, z: number) => number, x: number, z: number): { corner: number[]; inner: number[] } {
+  const corner = [level(x, z), level(x + 1, z), level(x + 1, z + 1), level(x, z + 1)];
   const inner = corner.map((level, i) => median(level, corner[(i + 3) % 4], corner[(i + 1) % 4]));
+  // Saddle: alternating quarters would leave a pinwheel of shards; the high diagonal takes the whole centre.
+  if (inner[0] === inner[2] && inner[1] === inner[3] && inner[0] !== inner[1]) inner.fill(Math.max(inner[0], inner[1]));
   return { corner, inner };
 }
 
@@ -63,7 +124,7 @@ export function sampleTerraceHeight(map: TerraceField, x: number, z: number): nu
   const iz = Math.min(terrain.resolutionZ - 2, Math.floor(gz));
   const u = gx - ix;
   const v = gz - iz;
-  const { corner, inner } = cellLevels(terrain, ix, iz);
+  const { corner, inner } = cellLevels((vx, vz) => terraceVertexLevel(terrain, vx, vz), ix, iz);
   if (u + v < 0.5) return terraceLevelHeight(corner[0]);
   if (1 - u + v < 0.5) return terraceLevelHeight(corner[1]);
   if (2 - u - v < 0.5) return terraceLevelHeight(corner[2]);
@@ -88,6 +149,11 @@ export function buildTerraceMesh(map: TerraceField, includeCell?: (x: number, z:
   const stepX = width / Math.max(1, terrain.resolutionX - 1);
   const stepZ = depth / Math.max(1, terrain.resolutionZ - 1);
   const mesh: TerraceMesh = { tops: [], walls: [], wallTops: [] };
+  const grid = new Int32Array(terrain.resolutionX * terrain.resolutionZ);
+  for (let z = 0; z < terrain.resolutionZ; z += 1) {
+    for (let x = 0; x < terrain.resolutionX; x += 1) grid[z * terrain.resolutionX + x] = terraceVertexLevel(terrain, x, z);
+  }
+  const gridLevel = (x: number, z: number) => grid[z * terrain.resolutionX + x];
   const top = (a: P2, b: P2, c: P2, level: number): void => {
     const y = terraceLevelHeight(level);
     // Upward normal in a right-handed Y-up frame needs (c-a)x(b-a) to point +y.
@@ -112,7 +178,7 @@ export function buildTerraceMesh(map: TerraceField, includeCell?: (x: number, z:
       const px = -width / 2 + x * stepX;
       const pz = -depth / 2 + z * stepZ;
       if (includeCell && !includeCell(px + stepX / 2, pz + stepZ / 2)) continue;
-      const { corner, inner } = cellLevels(terrain, x, z);
+      const { corner, inner } = cellLevels(gridLevel, x, z);
       const p: P2[] = [[px, pz], [px + stepX, pz], [px + stepX, pz + stepZ], [px, pz + stepZ]];
       if (corner.every((level) => level === corner[0])) {
         top(p[0], p[1], p[2], corner[0]);

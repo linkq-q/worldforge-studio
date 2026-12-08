@@ -12,6 +12,35 @@ function terraceMap(height: (x: number, z: number) => number) {
   return map;
 }
 
+/** Areas (m²) of 4-connected same-height patches clear of the map edge (which may cut any patch short), sampled every 0.25 m. */
+function levelRegionAreas(map: ReturnType<typeof terraceMap>): number[] {
+  const [w, , d] = map.box.size;
+  const s = 0.25;
+  const nx = Math.floor(w / s);
+  const nz = Math.floor(d / s);
+  const h = Array.from({ length: nx * nz }, (_, i) => sampleTerrainHeight(map, -w / 2 + (i % nx + 0.5) * s, -d / 2 + (Math.floor(i / nx) + 0.5) * s));
+  const seen = new Uint8Array(nx * nz);
+  const areas: number[] = [];
+  for (let i = 0; i < h.length; i += 1) {
+    if (seen[i]) continue;
+    seen[i] = 1;
+    const stack = [i];
+    let count = 0;
+    let edge = false;
+    while (stack.length) {
+      const j = stack.pop()!;
+      count += 1;
+      const x = j % nx;
+      if (x === 0 || x === nx - 1 || j < nx || j >= h.length - nx) edge = true;
+      for (const k of [x > 0 ? j - 1 : -1, x < nx - 1 ? j + 1 : -1, j - nx, j + nx]) {
+        if (k >= 0 && k < h.length && !seen[k] && h[k] === h[j]) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    if (!edge) areas.push(count * s * s);
+  }
+  return areas;
+}
+
 describe('terrace terrain', () => {
   it('reads a diagonal hill as flat levels split by vertical, 0°/45° walls', () => {
     const map = terraceMap((x, z) => Math.max(0, 6 - Math.hypot(x, z) * 0.6));
@@ -42,6 +71,20 @@ describe('terrace terrain', () => {
     const loaded = normalizeMap(JSON.parse(JSON.stringify(map)));
     expect(loaded.terrain.style).toBe('terrace');
     expect(sampleTerrainHeight(loaded, 0, 0)).toBe(0.5);
+  });
+
+  it('merges steep slopes into wide ledges and keeps saddles whole', () => {
+    // ~1.6 m per grid step with cross noise: plain 1 m levels leave interleaved sub-cell shards.
+    const map = terraceMap((x, z) => 20 + x * 1.1 + Math.sin(z * 1.3 + x * 0.4) * 1.2);
+    expect(Math.min(...levelRegionAreas(map))).toBeGreaterThanOrEqual(1);
+    // Saddle: two high corners on one diagonal; the centre joins them instead of a pinwheel.
+    const saddle = terraceMap(() => 0.2);
+    const { resolutionX } = saddle.terrain;
+    const cx = Math.floor(resolutionX / 2);
+    for (const [x, z] of [[cx, cx], [cx + 1, cx + 1], [cx - 1, cx], [cx + 2, cx + 1], [cx, cx - 1], [cx + 1, cx + 2]]) saddle.terrain.heights[z * resolutionX + x] = 1.2;
+    const cell = saddle.box.size[0] / (resolutionX - 1);
+    const centre = -saddle.box.size[0] / 2 + (cx + 0.5) * cell;
+    expect(sampleTerrainHeight(saddle, centre, centre)).toBe(terraceLevelHeight(1));
   });
 
   it('leaves legacy maps smooth', () => {
