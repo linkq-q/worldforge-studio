@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "kind": "worldforge-map-release",
+  "file": "cruise-ship.worldforge-map.json",
+  "sha256": "62bac7f72ae23ad007d3f4da524e1d4b48f2fac7b8ea67d346dc2dab6309697e",
+  "mapId": "map-78a93a1c-c0a8-401f",
+  "mapVersion": 48,
+  "name": "潮汐假日号 · 甲板功能分区调整 · 12-08",
+  "savedAt": "2026-12-08T12:45:48.120Z",
+  "objectCount": 351,
+  "assetCount": 146,
+  "renderSchemeId": null,
+  "baseCommit": "fed96439c83bcd4d98c9f7877a0addd17c65c964",
+  "collisionFixCommit": "e779fd5d332f9933cd6a8634b95cd90a14e77351"
+}
