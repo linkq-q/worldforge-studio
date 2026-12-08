@@ -10,6 +10,7 @@ import {
 import { applyMapOperations, type CodePlanAssetReadyPayload, type CodePlanPreviewPayload } from '../src/shared/mapOperations';
 import { isPointInsideWaterBody } from '../src/shared/mapWater';
 import { mapGuidePolyline } from '../src/shared/mapGuide';
+import { fitBoundsToBox, foundationSkinBox } from '../src/shared/mapFoundation';
 import {
   MAX_MAP_CODE_LENGTH,
   MAX_MAP_CODE_SCENE_OPERATIONS,
@@ -937,6 +938,37 @@ describe('map code planner', () => {
     const codes = switchback.diagnostics?.map((issue) => issue.code) ?? [];
     expect(codes).not.toContain('foundation.unreachable');
     expect(codes).not.toContain('object.overlap');
+  });
+
+  it('skins stairs and decks with tagged library assets fitted to the slot', () => {
+    const map = createEmptyMap('Yard', 'outdoor-slot-skin', [24, 12, 24]);
+    const stairsAsset: MapAsset = {
+      ...testAsset('asset-stairs', '木楼梯'),
+      tags: ['slot:stairs'],
+      modelJson: { format: 2, nodes: [{ id: 's', transform: { pos: [0, 0.5, 0] }, mesh: { type: 'box', params: { width: 1, height: 1, depth: 2 } } }] }
+    };
+    const plan = executeMapCodePlan(`function plan(api) {
+      api.foundation({name:'高台', position:[0,2.4,0], width:4, depth:4, support:'deck', thickness:0.3});
+      api.ramp({name:'楼梯', from:[0,0,8], to:[0,2.4,2], width:1.2, stairs:true});
+      api.ramp({name:'坡道', from:[6,0,8], to:[6,2.4,2], width:1.2});
+    }`, map, [stairsAsset]);
+    const byName = (name: string) => plan.operations.find((op) => op.type === 'object.add' && op.object.name === name);
+    const stair = byName('楼梯');
+    if (stair?.type !== 'object.add') throw new Error('missing stair');
+    expect(stair.object.assetId).toBe('asset-stairs');
+    expect(stair.object.foundation?.top).toBe('steps');
+    const deck = byName('高台');
+    const ramp = byName('坡道');
+    // No slot:deck / slot:ramp asset in the library: those stay procedural.
+    expect(deck?.type === 'object.add' && deck.object.assetId).toBeFalsy();
+    expect(ramp?.type === 'object.add' && ramp.object.assetId).toBeFalsy();
+
+    const skin = foundationSkinBox(stair.object.foundation!)!;
+    expect(skin.min[1]).toBeCloseTo(0);
+    expect(skin.max[1]).toBeCloseTo(2.4, 1);
+    const fit = fitBoundsToBox({ min: [-0.5, 0, -1], max: [0.5, 1, 1] }, skin);
+    expect(fit.scale[0]).toBeCloseTo(1.2);
+    expect(fit.offset[1] + 1 * fit.scale[1]).toBeCloseTo(skin.max[1]);
   });
 
   it('spreads discovery attachments over placeholder parents instead of stacking them', () => {

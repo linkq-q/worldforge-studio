@@ -38,7 +38,8 @@ import {
 } from './terrainAppearance';
 import { buildMapGrassField, deriveContactAwareGrassMap, grassSurfaceCoverage } from './mapGrassRenderer';
 import { combinedGrassDensity } from '../shared/mapGrass';
-import type { MapFoundation } from '../shared/mapFoundation';
+import { fitBoundsToBox, foundationSkinBox, type MapFoundation } from '../shared/mapFoundation';
+import { calculateModelVisualBounds, type Aabb } from '../shared/modelBounds';
 import { buildFoundationGeometry } from './foundationGeometry';
 import {
   DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE,
@@ -79,6 +80,7 @@ import { resolveMapModelZFighting } from './modelZFighting';
 import { SceneArtRuntime, validateSceneArtTargets } from './sceneArtRuntime';
 import type { SceneArtPlan } from '../shared/sceneArt';
 import { createMapObjectLight } from '../shared/map';
+import { buildTerraceMesh, isTerraceTerrain, terraceVertexLevel, terraceLevelHeight } from '../shared/terrainTerrace';
 
 export interface RenderedMapDebugStats extends MapPrimitiveBatchStats {
   grassLayers: number;
@@ -356,7 +358,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   const instancing = await buildMapPrimitiveBatches(map.objects.flatMap((object) => {
     const asset = object.visible && object.assetId ? assets.get(object.assetId) : undefined;
     const objectGroup = objectGroups.get(object.id);
-    return asset && objectGroup && !object.behavior?.animation
+    // Foundation skins are stretched to their slot in populateObjectVisuals, not batched at the raw asset size.
+    return asset && objectGroup && !object.behavior?.animation && !object.foundation
       ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset) }]
       : [];
   }), {
@@ -723,7 +726,7 @@ function applyTerrainGrassTint(
   const coverage = authoredTerrainCoverage.get((mesh.material as THREE.MeshStandardMaterial).map?.image);
   const white = new THREE.Color(0xffffff);
   const sampleColor = (x: number, y: number, z: number): THREE.Color => {
-    const base = terrainColor(x, y, z, geometry.userData.oceanCoast ? y : undefined);
+    const base = terrainColor(x, y, z, geometry.userData.oceanCoast || isTerraceTerrain(map) ? y : undefined);
     color.setRGB(base[0], base[1], base[2]);
     if (style.groundTint && (!geometry.userData.oceanCoast || y >= sampleTerrainHeight(map, x, z) - 0.05)) {
       const grassDensity = combinedGrassDensity(map, x, z);
@@ -904,7 +907,10 @@ function buildRoadSurfaceOverlays(
   let textures: ReturnType<typeof createBrickRoadOverlayTextures> | undefined;
   const coast = terrainGeometry?.userData.oceanCoast as OceanCoastField | undefined;
   const terrainGrid = coast ?? {
-    heights: map.terrain.heights,
+    // shortcut: on terraces roads follow per-vertex levels, so they slope across a riser; fine on flat tops.
+    heights: isTerraceTerrain(map)
+      ? map.terrain.heights.map((_, index) => terraceLevelHeight(terraceVertexLevel(map.terrain, index % map.terrain.resolutionX, Math.floor(index / map.terrain.resolutionX))))
+      : map.terrain.heights,
     width: map.terrain.resolutionX,
     depth: map.terrain.resolutionZ,
     minX: -map.box.size[0] / 2,
@@ -2114,6 +2120,7 @@ function buildTerrainGeometry(
   coast: OceanCoastField | null,
   surfaceWeight?: TerrainSurfaceWeightSampler
 ): THREE.BufferGeometry {
+  if (isTerraceTerrain(map)) return buildTerraceTopGeometry(map, surfaceWeight);
   const terrain = map.terrain;
   const vertices: number[] = [], uvs: number[] = [], indices: number[] = [];
   const width = coast?.width ?? terrain.resolutionX;
@@ -2161,16 +2168,65 @@ function buildTerrainGeometry(
   return geometry;
 }
 
+function terraceCellFilter(map: EditableMap): ((x: number, z: number) => boolean) | undefined {
+  return map.layout.edgeMask.kind === 'none' ? undefined
+    : (x, z) => isPointInsidePlayableArea(map.layout, map.box.size, x, z);
+}
+
+// shortcut: terrace tops ignore the derived ocean-coast apron; upgrade if terrace maps need an open-sea shelf.
+function buildTerraceTopGeometry(map: EditableMap, surfaceWeight?: TerrainSurfaceWeightSampler): THREE.BufferGeometry {
+  const vertices = buildTerraceMesh(map, terraceCellFilter(map)).tops;
+  const uvs: number[] = [], colors: number[] = [];
+  const vertexColor = createTerrainColorSampler(map, undefined, Boolean(surfaceWeight), surfaceWeight);
+  for (let index = 0; index < vertices.length; index += 3) {
+    const [x, y, z] = [vertices[index], vertices[index + 1], vertices[index + 2]];
+    uvs.push(x / map.box.size[0] + 0.5, z / map.box.size[2] + 0.5);
+    colors.push(...vertexColor(x, y, z, y));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  geometry.userData.oceanCoast = null;
+  geometry.setAttribute('terrainSurface', new THREE.Float32BufferAttribute(new Float32Array(vertices.length / 3).fill(1), 1));
+  return geometry;
+}
+
+const TERRACE_WALL_COLOR = new THREE.Color('#8a7a64');
+
+/** Terrace risers share the skirt mesh: vertical, untextured by the sand shader, tinted from the top above. */
+function addTerraceWalls(vertices: number[], uvs: number[], indices: number[], colors: number[], map: EditableMap, surfaceWeight?: TerrainSurfaceWeightSampler): void {
+  const { walls, wallTops } = buildTerraceMesh(map, terraceCellFilter(map));
+  const vertexColor = createTerrainColorSampler(map, undefined, Boolean(surfaceWeight), surfaceWeight);
+  const color = new THREE.Color();
+  const start = vertices.length / 3;
+  for (let index = 0; index < walls.length; index += 3) {
+    const [x, y, z] = [walls[index], walls[index + 1], walls[index + 2]];
+    const topY = wallTops[index / 3];
+    color.setRGB(...vertexColor(x, topY, z, topY)).lerp(TERRACE_WALL_COLOR, 0.72);
+    if (y < topY) color.multiplyScalar(0.78);
+    vertices.push(x, y, z);
+    uvs.push(x / map.box.size[0] + 0.5 + z / map.box.size[2] * 0.5, y / Math.max(1, map.box.size[1]));
+    colors.push(color.r, color.g, color.b);
+  }
+  for (let index = start; index < vertices.length / 3; index += 1) indices.push(index);
+}
+
 function buildTerrainSkirtGeometry(
   map: EditableMap,
   borderSides: boolean | readonly TerrainBorderSide[],
   borderDepth?: number,
   surfaceWeight?: TerrainSurfaceWeightSampler
 ): THREE.BufferGeometry | null {
-  if (borderSides === false || (Array.isArray(borderSides) && borderSides.length === 0)) return null;
   const vertices: number[] = [], uvs: number[] = [], indices: number[] = [];
-  if (map.layout.edgeMask.kind === 'none') addBorderSides(vertices, uvs, indices, map, borderDepth, borderSides);
+  if (borderSides === false || (Array.isArray(borderSides) && borderSides.length === 0)) {
+    // Terrace walls are terrain, not border dressing; they still render without a skirt.
+  } else if (map.layout.edgeMask.kind === 'none') addBorderSides(vertices, uvs, indices, map, borderDepth, borderSides);
   else addMaskBorderSides(vertices, uvs, indices, map);
+  const wallColors: number[] = [];
+  const skirtVertexCount = vertices.length / 3;
+  if (isTerraceTerrain(map)) addTerraceWalls(vertices, uvs, indices, wallColors, map, surfaceWeight);
   if (!indices.length) return null;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('terrainSurface', new THREE.Float32BufferAttribute(new Float32Array(vertices.length / 3), 1));
@@ -2179,9 +2235,10 @@ function buildTerrainSkirtGeometry(
   if (borderDepth === undefined) {
     const colors: number[] = [];
     const vertexColor = createTerrainColorSampler(map, undefined, Boolean(surfaceWeight), surfaceWeight);
-    for (let index = 0; index < vertices.length; index += 3) {
+    for (let index = 0; index < skirtVertexCount * 3; index += 3) {
       colors.push(...vertexColor(vertices[index], vertices[index + 1], vertices[index + 2]));
     }
+    colors.push(...wallColors);
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   }
   geometry.setIndex(indices);
@@ -2216,6 +2273,18 @@ function addBorderSides(
   // lowest point on the map instead of always stopping at y=0.
   const base = depth === undefined ? terrain.heights.reduce((lowest, height) => Math.min(lowest, height), 0) : 0;
   const addBorder = (a: number[], b: number[]): void => {
+    if (isTerraceTerrain(map)) {
+      // Terrace edges step at the segment midpoint, matching the flat tops beside them.
+      const level = (p: number[]): number[] => [p[0], sampleTerrainHeight(map, p[0], p[2]), p[2]];
+      const mid = [(a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2];
+      const [la, lb] = [level(a), level(b)];
+      addBorderSegment(la, [mid[0], la[1], mid[2]]);
+      addBorderSegment([mid[0], lb[1], mid[2]], lb);
+      return;
+    }
+    addBorderSegment(a, b);
+  };
+  const addBorderSegment = (a: number[], b: number[]): void => {
     if (depth === undefined) {
       addSideToBase(vertices, uvs, indices, map, base, a, b);
       return;
@@ -2305,7 +2374,10 @@ async function populateObjectVisuals(
     if (!group) continue;
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
     if (asset) group.userData.assetTags = deriveAssetTags(asset);
-    const visual = object.foundation
+    const skin = object.foundation && asset?.modelJson ? foundationSkinBox(object.foundation) : undefined;
+    const visual = skin && asset
+      ? await buildFoundationSkin(asset, skin, templates)
+      : object.foundation
       ? buildFoundationObject(map, object)
       : asset?.modelJson
       ? await takeAssetVisual(asset, templates)
@@ -2351,6 +2423,23 @@ async function takeAssetVisual(
     return entry.group;
   }
   return cloneAssetVisual(entry.group);
+}
+
+/** A library asset (stairs, deck, platform) stretched over a foundation slot in place of procedural geometry. */
+async function buildFoundationSkin(
+  asset: MapAsset,
+  skin: Aabb,
+  templates: Map<string, { group: THREE.Group; used: boolean }>
+): Promise<THREE.Group> {
+  const fit = fitBoundsToBox(calculateModelVisualBounds(asset.modelJson), skin);
+  const fitted = new THREE.Group();
+  fitted.position.set(...fit.offset);
+  fitted.scale.set(...fit.scale);
+  fitted.add(await takeAssetVisual(asset, templates));
+  const group = new THREE.Group();
+  group.name = 'foundation-skin';
+  group.add(fitted);
+  return group;
 }
 
 function cloneAssetVisual(template: THREE.Group): THREE.Group {

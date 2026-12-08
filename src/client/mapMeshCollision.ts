@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { buildTerraceMesh, isTerraceTerrain } from '../shared/terrainTerrace';
+import { fitBoundsToBox, foundationSkinBox } from '../shared/mapFoundation';
+import { calculateModelVisualBounds } from '../shared/modelBounds';
 import { MeshBVH, type ExtendedTriangle } from 'three-mesh-bvh';
 import {
   getMapBounds,
@@ -385,6 +388,14 @@ export function buildMapMeshCollisionWorld(
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
     const worldMatrix = transform.equals(IDENTITY_MATRIX) ? matrix : transform.clone().multiply(matrix);
     if (object.foundation) {
+      const skin = asset?.modelJson ? foundationSkinBox(object.foundation) : undefined;
+      if (skin && asset) {
+        // A library skin collides as its own mesh, fitted to the slot exactly as the renderer draws it.
+        const fit = fitBoundsToBox(calculateModelVisualBounds(asset.modelJson), skin);
+        const local = new THREE.Matrix4().compose(new THREE.Vector3(...fit.offset), new THREE.Quaternion(), new THREE.Vector3(...fit.scale));
+        instances.push(createModelCollisionInstance(instanceId(`map:${object.id}`), 'scene', asset.modelJson, worldMatrix.clone().multiply(local)));
+        continue;
+      }
       // Exact outline and ramp surface: an AABB would seal concave notches and turn ramps into walls.
       const foundation = buildFoundationGeometry(map, object, true);
       if (!foundation) continue;
@@ -510,6 +521,10 @@ export function buildModelCollisionGeometry(modelJson: unknown): THREE.BufferGeo
 }
 
 function buildTerrainCollisionGeometry(map: EditableMap): THREE.BufferGeometry {
+  if (isTerraceTerrain(map)) {
+    const terrace = buildTerraceMesh(map);
+    return geometryFromVertices([...terrace.tops, ...terrace.walls]);
+  }
   const terrain = map.terrain;
   const vertices: number[] = [];
   const indices: number[] = [];

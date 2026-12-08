@@ -253,6 +253,8 @@ export class MapStore {
       input.playerHeight,
       input.worldScaleProfile
     );
+    // New outdoor maps use flat voxel terraces; older maps keep their smooth terrain untouched.
+    if (map.sceneMode !== 'indoor') map.terrain.style = 'terrace';
     return this.saveMap(map);
   }
 

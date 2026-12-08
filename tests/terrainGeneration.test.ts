@@ -15,8 +15,7 @@ import {
   TERRAIN_CAPABILITIES,
   TERRAIN_SURFACE_RECIPES,
   generateTerrainInPlace,
-  refineTerrainInPlace,
-  terrainPlatformStep
+  refineTerrainInPlace
 } from '../src/shared/terrainGeneration';
 
 describe('deterministic terrain generation', () => {
@@ -159,8 +158,6 @@ describe('deterministic terrain generation', () => {
     refineTerrainInPlace(map, { erosion: 0.2, drainage: 0.55, iterations: 8, talus: 46 });
     const { resolutionX: width, resolutionZ: depth, heights } = map.terrain;
     const cut = heights.map((height, index) => original[index] - height);
-    // Platform risers legitimately cut one step more than their neighbours; only deeper isolated cuts are spikes.
-    const spikeThreshold = terrainPlatformStep(map);
     let isolatedCuts = 0;
     let middleCut = 0;
     let middleDetail = 0;
@@ -168,7 +165,7 @@ describe('deterministic terrain generation', () => {
     for (let z = 1; z < depth - 1; z += 1) for (let x = 1; x < width - 1; x += 1) {
       const index = z * width + x;
       const adjacent = (cut[index - 1] + cut[index + 1] + cut[index - width] + cut[index + width]) / 4;
-      if (cut[index] - adjacent > spikeThreshold) isolatedCuts += 1;
+      if (cut[index] - adjacent > 0.2) isolatedCuts += 1;
       if (original[index] >= 8 && original[index] < 20) {
         middleCut += cut[index];
         middleDetail += Math.abs(cut[index] - adjacent);
@@ -289,9 +286,7 @@ describe('deterministic terrain generation', () => {
     const peaks = [-16, -8, 0, 8, 16].map((x) => sampleTerrainHeight(map, x, 0));
     const shoulders = [-12, 0, 12].map((x) => sampleTerrainHeight(map, x, 5));
 
-    // Platform terrain keeps the summit as one flat terrace, so peak samples agree within a single step.
-    expect(Math.max(...peaks) - Math.min(...peaks)).toBeLessThanOrEqual(terrainPlatformStep(map));
-    expect(Math.max(...peaks)).toBeGreaterThan(1);
+    expect(Math.max(...peaks) - Math.min(...peaks)).toBeGreaterThan(0.08);
     expect(Math.min(...shoulders)).toBeGreaterThan(0.4);
     expect(sampleTerrainHeight(map, 0, 11)).toBeLessThan(sampleTerrainHeight(map, 0, 5));
   });
@@ -434,8 +429,7 @@ describe('deterministic terrain generation', () => {
     ]);
     expect(island.waterBodies).toContainEqual(expect.objectContaining({ type: 'ocean', level: 0 }));
 
-    // Fixed id: the map seed drives the island relief, and platform snapping quantises it to whole steps.
-    const stampedIsland = applyMapOperations(createEmptyMap('stamped island', 'stamped-island'), [{
+    const stampedIsland = applyMapOperations(createEmptyMap('stamped island'), [{
       type: 'terrain.modify', modifier: 'island',
       region: { kind: 'circle', x: 0, z: 0, radius: 10 }, amplitude: 5
     }]);
@@ -470,9 +464,7 @@ describe('deterministic terrain generation', () => {
       type: 'terrain.modify', modifier: 'island',
       region: { kind: 'circle', x: 0, z: 0, radius: 8 }, amplitude: 3
     }]);
-    // Preserved ground keeps its height, quantised onto the platform grid.
-    const step = terrainPlatformStep(preserved);
-    expect(sampleTerrainHeight(preserved, 20, 20)).toBeCloseTo(Math.round(2 / step) * step);
+    expect(sampleTerrainHeight(preserved, 20, 20)).toBeCloseTo(2);
   });
 
   it('uses coast layout to create a deterministic non-circular island shoreline', () => {

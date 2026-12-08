@@ -4756,10 +4756,10 @@ class MapEditor {
         <div class="triple">${numberField('宽', 'size', 0, object.transform.size[0])}${numberField('高', 'size', 1, object.transform.size[1])}${numberField('深', 'size', 2, object.transform.size[2])}</div>
         ${object.foundation ? renderFoundationEditor(object.foundation) : ''}
         <label class="field compact">
-          <span>资产</span>
+          <span>${object.foundation ? '外观资产' : '资产'}</span>
           <select data-object-asset>
-            <option value="">未绑定</option>
-            ${availableAssets.map((asset) => `<option value="${asset.id}" ${object.assetId === asset.id ? 'selected' : ''}>${escapeHtml(asset.name)} · ${escapeHtml(asset.mode.toUpperCase())}</option>`).join('')}
+            <option value="">${object.foundation ? '程序化外观' : '未绑定'}</option>
+            ${(object.foundation ? slotAssetsFirst(availableAssets) : availableAssets).map((asset) => `<option value="${asset.id}" ${object.assetId === asset.id ? 'selected' : ''}>${escapeHtml(asset.name)} · ${escapeHtml(asset.mode.toUpperCase())}</option>`).join('')}
           </select>
         </label>
         ${this.renderObjectLightEditor(object, resolvedLight, inheritedLight)}
@@ -8482,6 +8482,12 @@ function roadSmoothingOperations(
       (heights[index - 1] ?? heights[index]) + heights[index] + (heights[index + 1] ?? heights[index])
     ) / 3
   }));
+}
+
+/** Stairs, decks and platforms list library assets tagged slot:* first; picking one skins the slot. */
+function slotAssetsFirst(assets: readonly MapAssetSummary[]): MapAssetSummary[] {
+  const isSlot = (asset: MapAssetSummary) => Boolean(asset.tags?.some((tag) => tag.startsWith('slot:')));
+  return [...assets.filter(isSlot), ...assets.filter((asset) => !isSlot(asset))];
 }
 
 function renderFoundationEditor(foundation: MapFoundation): string {

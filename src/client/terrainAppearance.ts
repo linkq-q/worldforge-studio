@@ -70,7 +70,8 @@ export function createTerrainColorSampler(
     if (y < surfaceY - 0.05) return colorTuple(base.multiplyScalar(0.42));
 
     const heightRatio = Math.max(0, surfaceY) / Math.max(0.01, map.box.size[1]);
-    const slope = terrainSlopeDegrees(map, x, z);
+    // Terrace tops are flat by construction; risers get their own wall tint.
+    const slope = map.terrain.style === 'terrace' ? 0 : terrainSlopeDegrees(map, x, z);
     if (surfaceY < 0.35) base.lerp(shore, clamp01((0.35 - surfaceY) / 0.7));
     if (slope > 24) base.lerp(slopeColor, clamp01((slope - 24) / 28));
     if (heightRatio > 0.58) base.lerp(high, clamp01((heightRatio - 0.58) / 0.28));

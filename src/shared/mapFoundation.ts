@@ -89,6 +89,31 @@ export function foundationTopHeight(foundation: MapFoundation, x: number, z: num
   return 0;
 }
 
+/**
+ * Box a library asset fills when it skins this slot (stairs, ramp, deck, platform). Assets are authored rising
+ * toward local +Z, so a stair model's low end meets the slot's low end. The fitted model is also its collider.
+ */
+export function foundationSkinBox(foundation: MapFoundation): Aabb | undefined {
+  // shortcut: path foundations (sea walls) keep procedural geometry; skin them per segment if a library needs it.
+  if (foundation.shape === 'path') return undefined;
+  const points = foundationBoundary(foundation);
+  if (points.length < 3) return undefined;
+  const tops = points.map(([x, z]) => foundationTopHeight(foundation, x, z));
+  const minTop = Math.min(...tops);
+  const bottom = foundation.support === 'deck' ? minTop - foundation.thickness
+    : foundation.top === 'level' ? -foundation.maxThickness : minTop;
+  return {
+    min: [Math.min(...points.map((point) => point[0])), bottom, Math.min(...points.map((point) => point[1]))],
+    max: [Math.max(...points.map((point) => point[0])), Math.max(...tops), Math.max(...points.map((point) => point[1]))]
+  };
+}
+
+/** Scale and offset that map a model's bounds onto a target box, per axis. */
+export function fitBoundsToBox(model: Aabb, box: Aabb): { scale: [number, number, number]; offset: [number, number, number] } {
+  const scale = [0, 1, 2].map((axis) => (box.max[axis] - box.min[axis]) / Math.max(0.000001, model.max[axis] - model.min[axis])) as [number, number, number];
+  return { scale, offset: [0, 1, 2].map((axis) => box.min[axis] - model.min[axis] * scale[axis]) as [number, number, number] };
+}
+
 /** Height a walker follows: stairs are walked as the ramp through their treads, like most game stairs. */
 export function foundationWalkHeight(foundation: MapFoundation, x: number, z: number): number {
   if (foundation.top !== 'steps') return foundationTopHeight(foundation, x, z);

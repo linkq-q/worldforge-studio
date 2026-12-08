@@ -39,7 +39,8 @@ import {
 } from './mapLayout';
 import { normalizeMapGuides, type MapGuide } from './mapGuide';
 import { normalizeMapDesignSemantics, type MapCompositionLayer, type MapDesignSemantics } from './mapDesign';
-import { foundationLocalColliderBoxes, normalizeMapFoundation, type MapFoundation } from './mapFoundation';
+import { isTerraceTerrain, sampleTerraceHeight } from './terrainTerrace';
+import { foundationLocalColliderBoxes, foundationSkinBox, normalizeMapFoundation, type MapFoundation } from './mapFoundation';
 
 export type MapSurface = 'floor' | 'ceiling' | 'north' | 'south' | 'east' | 'west' | 'terrain';
 export type TerrainBrushMode = 'raise' | 'lower' | 'flatten' | 'smooth';
@@ -121,6 +122,8 @@ export interface MapTerrain {
   resolutionX: number;
   resolutionZ: number;
   heights: number[];
+  /** 'terrace' reads heights as flat voxel levels with vertical walls; absent keeps legacy smooth terrain. */
+  style?: 'terrace';
 }
 
 export interface TerrainCliffSegment {
@@ -1038,6 +1041,7 @@ export function sampleTerrainHeight(map: EditableMap, x: number, z: number): num
   // EditableMap is normalized when loaded/saved. Re-normalizing here used to
   // allocate and copy the complete height field for every collision candidate
   // during every movement tick.
+  if (isTerraceTerrain(map)) return sampleTerraceHeight(map, x, z);
   const terrain = map.terrain;
   const [width, , depth] = map.box.size;
   const u = clamp((x + width / 2) / width, 0, 1);
@@ -1554,7 +1558,9 @@ export function getMapObjectVisualAabbs(map: EditableMap): MapObjectAabb[] {
     const world = transforms.get(object.id);
     if (!world) continue;
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
-    const local = asset ? calculateModelVisualBounds(asset.modelJson) : FALLBACK_OBJECT_BOUNDS;
+    // A skinned foundation is drawn stretched over its slot, not at the asset's raw size.
+    const skin = object.foundation && asset ? foundationSkinBox(object.foundation) : undefined;
+    const local = skin ?? (asset ? calculateModelVisualBounds(asset.modelJson) : FALLBACK_OBJECT_BOUNDS);
     const transformed = transformBounds(local, world);
     boxes.push({ objectId: object.id, min: transformed.min, max: transformed.max });
   }
@@ -2124,7 +2130,7 @@ function normalizeTerrain(input: Partial<MapTerrain> | undefined, fallbackX: num
   const heights = sourceX === resolutionX && sourceZ === resolutionZ
     ? sourceHeights
     : resampleTerrainHeights(sourceHeights, sourceX, sourceZ, resolutionX, resolutionZ);
-  return { resolutionX, resolutionZ, heights };
+  return { resolutionX, resolutionZ, heights, ...(input?.style === 'terrace' ? { style: 'terrace' as const } : {}) };
 }
 
 export function refineTerrainResolution(terrain: MapTerrain, factor: 2 | 4): MapTerrain {
@@ -2132,6 +2138,7 @@ export function refineTerrainResolution(terrain: MapTerrain, factor: 2 | 4): Map
   const resolutionZ = Math.min(MAX_TERRAIN_RESOLUTION, (terrain.resolutionZ - 1) * factor + 1);
   if (resolutionX === terrain.resolutionX && resolutionZ === terrain.resolutionZ) return terrain;
   return {
+    ...terrain,
     resolutionX,
     resolutionZ,
     heights: resampleTerrainHeights(terrain.heights, terrain.resolutionX, terrain.resolutionZ, resolutionX, resolutionZ)
