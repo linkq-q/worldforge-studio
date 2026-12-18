@@ -1,0 +1,762 @@
+{
+  "editor": "b66fdbb",
+  "game": "3b98170f 工作区文件快照，地图含本地文件，以哈希前缀识别",
+  "inputs": "室外为 output/ugc/{run} 已存的首稿，以 trace 和 seed 识别。室内为 hAIde-seek 主目录 data/map-editor/maps，不合并旧工作树文件。",
+  "method": "室外按主干快/隐线同起终区成对读取，blocked 为中心线疑点数，exposed 为单点可见采样比例。seen 代表第二次请求含完整原策划。visits 在 V10 最终 preview 上用现有函数重算，eyeBase 是脚底，并非眼球。原点和四向 ±2 米只是敏感性试探，不是游戏标准。support 表示地或结构顶高差小于 0.1 米，clear 是 1.8 米高、0.45 米半径的 isSpawnPositionSafe 初筛。未核实可从猎方出生到达，坐标未写回。室内直接读取文件调用 measureIndoorLevel，空结果不是通过。",
+  "indoor": [
+    {
+      "id": "map-ff627f67-c402-40b2",
+      "name": "炼金工坊",
+      "objects": 166,
+      "sha256Prefix": "ede793f86dc5",
+      "eligibleFoundations": 0,
+      "indoorLevelResult": "undefined"
+    },
+    {
+      "id": "map-76974e8c-b874-4041",
+      "name": "炼金工坊-2",
+      "objects": 155,
+      "sha256Prefix": "ed3056d2b533",
+      "eligibleFoundations": 0,
+      "indoorLevelResult": "undefined"
+    },
+    {
+      "id": "map-ae8a3f07-ac20-422c",
+      "name": "炼金工坊-1",
+      "objects": 169,
+      "sha256Prefix": "99cbbf690037",
+      "eligibleFoundations": 0,
+      "indoorLevelResult": "undefined"
+    },
+    {
+      "id": "map-c131ec2e-0354-4d1c",
+      "name": "胡闹卧室-2",
+      "objects": 92,
+      "sha256Prefix": "8f04505ab871",
+      "eligibleFoundations": 0,
+      "indoorLevelResult": "undefined"
+    },
+    {
+      "id": "map-06ed9e4a-68ca-4af7",
+      "name": "胡闹卧室-2-夕阳",
+      "objects": 92,
+      "sha256Prefix": "f2d7408c774a",
+      "eligibleFoundations": 0,
+      "indoorLevelResult": "undefined"
+    },
+    {
+      "id": "map-e1e967df-2e1b-433e",
+      "name": "胡闹卧室-1",
+      "objects": 86,
+      "sha256Prefix": "ac82b8d668b6",
+      "eligibleFoundations": 0,
+      "indoorLevelResult": "undefined"
+    },
+    {
+      "id": "map-ce3aecec-6688-48b9",
+      "name": "胡闹卧室-1-夕阳",
+      "objects": 86,
+      "sha256Prefix": "dc2c8e518a22",
+      "eligibleFoundations": 0,
+      "indoorLevelResult": "undefined"
+    }
+  ],
+  "outdoor": [
+    {
+      "run": "v8/farm-0",
+      "seed": 1171851993,
+      "trace": "c085f134-068a-4750-a44a-f561d02f04cd",
+      "chars": 907,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "a",
+            "to": "e",
+            "linked": true,
+            "length": 47.68,
+            "blocked": 0,
+            "samples": 75,
+            "exposed": 0.76,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "a",
+            "to": "e",
+            "linked": true,
+            "length": 85.4,
+            "blocked": 2,
+            "samples": 129,
+            "exposed": 0.341,
+            "rise": 2
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 5,
+      "mediumMet": 4
+    },
+    {
+      "run": "v8/farm-1",
+      "seed": 1171851994,
+      "trace": "c888eb47-9cc7-4fdd-ad59-c0b434d20722",
+      "chars": 827,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "barn",
+            "to": "grove",
+            "linked": true,
+            "length": 66.4,
+            "blocked": 0,
+            "samples": 104,
+            "exposed": 0.702,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "barn",
+            "to": "grove",
+            "linked": true,
+            "length": 86.96,
+            "blocked": 3,
+            "samples": 129,
+            "exposed": 0.674,
+            "rise": 2
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 5,
+      "mediumMet": 4
+    },
+    {
+      "run": "v8/farm-2",
+      "seed": 1171851995,
+      "trace": "da077b2a-ff3e-44aa-907f-135e510d5f37",
+      "chars": 860,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "barn",
+            "to": "grove",
+            "linked": true,
+            "length": 39.21,
+            "blocked": 0,
+            "samples": 62,
+            "exposed": 0.887,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "barn",
+            "to": "grove",
+            "linked": true,
+            "length": 78.09,
+            "blocked": 2,
+            "samples": 122,
+            "exposed": 0.418,
+            "rise": 2
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 5,
+      "mediumMet": 5
+    },
+    {
+      "run": "v8/market-0",
+      "seed": 2878792640,
+      "trace": "0ee2abd9-9986-40ab-b819-1d0a01b551e5",
+      "chars": 1039,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "gate",
+            "to": "book",
+            "linked": true,
+            "length": 52.23,
+            "blocked": 2,
+            "samples": 82,
+            "exposed": 0.927,
+            "rise": 1
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "gate",
+            "to": "book",
+            "linked": true,
+            "length": 97.17,
+            "blocked": 6,
+            "samples": 129,
+            "exposed": 0.372,
+            "rise": 6.64
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 6,
+      "mediumMet": 5
+    },
+    {
+      "run": "v8/market-1",
+      "seed": 2878792641,
+      "trace": "fa7b46d3-6173-4916-baa1-e6287260ab45",
+      "chars": 955,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "gate",
+            "to": "store",
+            "linked": true,
+            "length": 52.65,
+            "blocked": 0,
+            "samples": 82,
+            "exposed": 0.78,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "gate",
+            "to": "store",
+            "linked": true,
+            "length": 62.57,
+            "blocked": 1,
+            "samples": 98,
+            "exposed": 0.735,
+            "rise": 2
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 5,
+      "mediumMet": 4
+    },
+    {
+      "run": "v8conn/market-2",
+      "seed": 2878792642,
+      "trace": "51548962-a51d-4729-843a-ae3691642bf4",
+      "chars": 986,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "gate",
+            "to": "books",
+            "linked": true,
+            "length": 49.3,
+            "blocked": 0,
+            "samples": 77,
+            "exposed": 0.403,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "gate",
+            "to": "books",
+            "linked": true,
+            "length": 72.7,
+            "blocked": 4,
+            "samples": 113,
+            "exposed": 0.558,
+            "rise": 4.83
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 5,
+      "mediumMet": 5
+    },
+    {
+      "run": "v8/ski-0",
+      "seed": 1416801179,
+      "trace": "2de88b2b-95a6-4452-bb6f-0fa2fa27d652",
+      "chars": 1028,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "a",
+            "to": "b",
+            "linked": true,
+            "length": 57.08,
+            "blocked": 0,
+            "samples": 89,
+            "exposed": 0.753,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "a",
+            "to": "b",
+            "linked": true,
+            "length": 93.62,
+            "blocked": 6,
+            "samples": 129,
+            "exposed": 0.24,
+            "rise": 2
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 5,
+      "mediumMet": 5
+    },
+    {
+      "run": "v8/ski-1",
+      "seed": 1416801180,
+      "trace": "5a5354fc-d5bb-4078-a498-b97b1c911310",
+      "chars": 980,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "rent",
+            "to": "lift",
+            "linked": true,
+            "length": 35.13,
+            "blocked": 0,
+            "samples": 56,
+            "exposed": 0.786,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "rent",
+            "to": "lift",
+            "linked": true,
+            "length": 71.73,
+            "blocked": 0,
+            "samples": 112,
+            "exposed": 0.357,
+            "rise": 2
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 4,
+      "mediumMet": 3
+    },
+    {
+      "run": "v8/ski-2",
+      "seed": 1416801181,
+      "trace": "28c3e72e-1173-465b-ab20-7fe69905d2f1",
+      "chars": 942,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "rent",
+            "to": "lift",
+            "linked": true,
+            "length": 48.5,
+            "blocked": 0,
+            "samples": 76,
+            "exposed": 0.526,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "rent",
+            "to": "lift",
+            "linked": true,
+            "length": 73.66,
+            "blocked": 2,
+            "samples": 115,
+            "exposed": 0.087,
+            "rise": 2
+          }
+        }
+      ],
+      "visits": [],
+      "zoneCount": 4,
+      "mediumMet": 4
+    },
+    {
+      "run": "v10/market-0",
+      "seed": 2878792640,
+      "trace": "bf7f6c00-600f-4e11-bd68-79ebafd9553f",
+      "chars": 992,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "gate",
+            "to": "book",
+            "linked": true,
+            "length": 46.05,
+            "blocked": 0,
+            "samples": 72,
+            "exposed": 1,
+            "rise": 1
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "gate",
+            "to": "book",
+            "linked": true,
+            "length": 100.83,
+            "blocked": 0,
+            "samples": 129,
+            "exposed": 0.814,
+            "rise": 1
+          }
+        }
+      ],
+      "visits": [
+        {
+          "eyeBase": [
+            5,
+            2.5,
+            -14
+          ],
+          "support": false,
+          "clear": false,
+          "exposed": [
+            [
+              "rush",
+              1
+            ],
+            [
+              "back",
+              0.814
+            ]
+          ]
+        },
+        {
+          "eyeBase": [
+            3,
+            2.5,
+            -14
+          ],
+          "support": false,
+          "clear": false
+        },
+        {
+          "eyeBase": [
+            7,
+            2.5,
+            -14
+          ],
+          "support": false,
+          "clear": false
+        },
+        {
+          "eyeBase": [
+            5,
+            2.5,
+            -16
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              1
+            ],
+            [
+              "back",
+              0.822
+            ]
+          ]
+        },
+        {
+          "eyeBase": [
+            5,
+            2.5,
+            -12
+          ],
+          "support": false,
+          "clear": false
+        }
+      ],
+      "zoneCount": 5,
+      "mediumMet": 3
+    },
+    {
+      "run": "v10/market-1",
+      "seed": 2878792641,
+      "trace": "ffd1fa74-842d-4a28-b22f-72c959885994",
+      "chars": 918,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "gate",
+            "to": "book",
+            "linked": true,
+            "length": 47.67,
+            "blocked": 0,
+            "samples": 75,
+            "exposed": 0.587,
+            "rise": 1
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "gate",
+            "to": "book",
+            "linked": true,
+            "length": 77.16,
+            "blocked": 12,
+            "samples": 120,
+            "exposed": 0.825,
+            "rise": 1
+          }
+        }
+      ],
+      "visits": [
+        {
+          "eyeBase": [
+            17,
+            7,
+            -3
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              0.587
+            ],
+            [
+              "back",
+              0.825
+            ]
+          ]
+        },
+        {
+          "eyeBase": [
+            15,
+            7,
+            -3
+          ],
+          "support": true,
+          "clear": false
+        },
+        {
+          "eyeBase": [
+            19,
+            7,
+            -3
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              0
+            ],
+            [
+              "back",
+              0.758
+            ]
+          ]
+        },
+        {
+          "eyeBase": [
+            17,
+            7,
+            -5
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              0.573
+            ],
+            [
+              "back",
+              0.817
+            ]
+          ]
+        },
+        {
+          "eyeBase": [
+            17,
+            7,
+            -1
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              0.56
+            ],
+            [
+              "back",
+              0.817
+            ]
+          ]
+        }
+      ],
+      "zoneCount": 5,
+      "mediumMet": 3
+    },
+    {
+      "run": "v10/market-2",
+      "seed": 2878792642,
+      "trace": "74ef50bf-79e6-4b27-a84f-179cdd744f47",
+      "chars": 805,
+      "seen": true,
+      "repair": 0,
+      "pairs": [
+        {
+          "fast": {
+            "id": "rush",
+            "kind": "fast",
+            "from": "gate",
+            "to": "store",
+            "linked": true,
+            "length": 48.72,
+            "blocked": 0,
+            "samples": 76,
+            "exposed": 0.882,
+            "rise": 2
+          },
+          "hide": {
+            "id": "back",
+            "kind": "hide",
+            "from": "gate",
+            "to": "store",
+            "linked": true,
+            "length": 88.06,
+            "blocked": 6,
+            "samples": 129,
+            "exposed": 0.426,
+            "rise": 5.81
+          }
+        }
+      ],
+      "visits": [
+        {
+          "eyeBase": [
+            13,
+            1.5,
+            -8
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              0.882
+            ],
+            [
+              "back",
+              0.426
+            ]
+          ]
+        },
+        {
+          "eyeBase": [
+            11,
+            1.5,
+            -8
+          ],
+          "support": false,
+          "clear": true
+        },
+        {
+          "eyeBase": [
+            15,
+            1.5,
+            -8
+          ],
+          "support": true,
+          "clear": false
+        },
+        {
+          "eyeBase": [
+            13,
+            1.5,
+            -10
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              0.829
+            ],
+            [
+              "back",
+              0.45
+            ]
+          ]
+        },
+        {
+          "eyeBase": [
+            13,
+            1.5,
+            -6
+          ],
+          "support": true,
+          "clear": true,
+          "exposed": [
+            [
+              "rush",
+              0.908
+            ],
+            [
+              "back",
+              0.504
+            ]
+          ]
+        }
+      ],
+      "zoneCount": 5,
+      "mediumMet": 4
+    }
+  ]
+}
