@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MapStore } from '../src/server/mapStore';
 import { normalizeAssetLibraryMetadata } from '../src/shared/assetLibrary';
+import { assetPlacementSize, footprintClass } from '../src/shared/assetPlacementSize';
 
 const tempDirs: string[] = [];
 
@@ -70,6 +71,45 @@ describe('asset libraries', () => {
       scaleRange: [2, 2],
       rotation: 'fixed'
     });
+  });
+
+  it('keeps an artist’s class separate from physical size and survives export, reanalysis and reset', async () => {
+    const store = await createStore();
+    const source = await store.saveAsset({ name: 'Table', prompt: 'desk', modelJson: simpleModel() });
+    const library = await store.createAssetLibrary({ name: 'Furniture' });
+    const { asset } = await store.addAssetLibrarySnapshot(library.id, source, { scaleRange: [2, 3] });
+    expect(assetPlacementSize(asset)).toEqual({ sizeClass: 'small', scale: 1, dimensions: [1, 1, 1] });
+    const labeled = await store.updateAssetLibraryEntry(library.id, asset.id, {
+      metadata: { recommendedSizeClass: 'medium' }
+    });
+    expect(assetPlacementSize(labeled)).toEqual({ sizeClass: 'medium', scale: 1, dimensions: [1, 1, 1] });
+    expect(labeled.sizeClass).toBe('small');
+    await store.updateAssetLibraryEntry(library.id, asset.id, { metadata: { recommendedScale: 1.5 } });
+    await store.updateAssetLibraryEntry(library.id, asset.id, { metadata: normalizeAssetLibraryMetadata({ tags: ['desk'] }) });
+    const copy = await store.importAssetLibrary(await store.exportAssetLibrary(library.id));
+    expect(assetPlacementSize(copy.assets[0])).toEqual({ sizeClass: 'medium', scale: 1.5, dimensions: [1.5, 1.5, 1.5] });
+    expect(copy.assets[0].colliderPlan).toEqual(source.colliderPlan);
+    expect(copy.assets[0].modelJson).toEqual(source.modelJson);
+    const reset = await store.updateAssetLibraryEntry(library.id, asset.id, {
+      metadata: JSON.parse('{"recommendedScale":null,"recommendedSizeClass":null}')
+    });
+    expect(assetPlacementSize(reset)).toEqual(assetPlacementSize(source));
+  });
+
+  it('scales uniformly, infers the unset class from scaled collision radius, and counts real footprint separately', async () => {
+    const store = await createStore();
+    const asset = await store.saveAsset({ name: 'Sign', prompt: 'Sign', modelJson: {
+      nodes: [{ id: 'sign', mesh: { type: 'box', params: { width: 1, height: 2, depth: 0.25 } } }]
+    } });
+    const sized = assetPlacementSize({ ...asset, libraryMetadata: normalizeAssetLibraryMetadata({ recommendedScale: 2 }) });
+    expect(sized).toEqual({ sizeClass: 'medium', scale: 2, dimensions: [2, 4, 0.5] });
+    expect(footprintClass(sized.dimensions[0], sized.dimensions[2])).toBe('small');
+    expect(footprintClass(2, 2)).toBe('medium');
+    expect(footprintClass(5, 5)).toBe('large');
+    for (const recommendedScale of [NaN, Infinity, 0, -1, 21]) {
+      expect(normalizeAssetLibraryMetadata({ recommendedScale })).not.toHaveProperty('recommendedScale');
+    }
+    expect(normalizeAssetLibraryMetadata(JSON.parse('{"recommendedSizeClass":"giant"}'))).not.toHaveProperty('recommendedSizeClass');
   });
 });
 

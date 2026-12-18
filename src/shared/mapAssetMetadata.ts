@@ -1,6 +1,33 @@
 import type { ModelColliderPlan } from './modelBounds';
 
 export type MapAssetSizeClass = 'small' | 'medium' | 'large';
+export type AssetSlot = 'stairs' | 'ramp' | 'deck' | 'platform';
+
+// Older library saves removed colons from tags.
+const SLOT_TAG = /^slot:?(stairs|ramp|deck|platform)$/;
+type SlotSource = { name?: string; tags?: string[]; libraryMetadata?: { tags?: string[] } };
+
+export function assetSlots(asset: SlotSource, inferName = true): AssetSlot[] {
+  for (const tags of [asset.libraryMetadata?.tags, asset.tags]) {
+    if (!tags) continue;
+    const found = new Set<AssetSlot>();
+    for (const tag of tags) {
+      const match = SLOT_TAG.exec(tag);
+      if (match) found.add(match[1] as AssetSlot);
+    }
+    if (found.size) return [...found];
+  }
+  // Exact names of the original alchemy library pieces, never substring matches.
+  if (inferName && asset.name === '木梯') return ['stairs'];
+  if (inferName && asset.name === '木质夹层') return ['deck'];
+  return [];
+}
+
+/** Semantic analysis must not silently reassign the artist's structural slots. */
+export function withAssetSlots(asset: SlotSource, tags: unknown = asset.tags): string[] {
+  const plain = normalizeAssetTags(Array.isArray(tags) ? tags : asset.tags) ?? [];
+  return [...assetSlots(asset, false).map((slot) => 'slot:' + slot), ...plain.filter((tag) => !SLOT_TAG.test(tag))].slice(0, 16);
+}
 
 export interface MapAssetLight {
   kind: 'point' | 'spot';
@@ -17,7 +44,11 @@ export function normalizeAssetTags(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const tags = [...new Set(value
     .filter((tag): tag is string => typeof tag === 'string')
-    .map((tag) => tag.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48))
+    .map((tag) => {
+      const key = tag.trim().toLowerCase();
+      if (key.startsWith('slot:')) return SLOT_TAG.test(key) ? key : '';
+      return key.replace(/[^a-z0-9_-]/g, '').slice(0, 48);
+    })
     .filter(Boolean))]
     .slice(0, 16);
   return tags.length > 0 ? tags : undefined;

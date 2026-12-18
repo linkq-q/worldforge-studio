@@ -3,6 +3,7 @@ import {
   type AssetLibraryMetadata
 } from '../shared/assetLibrary';
 import type { MapAsset } from '../shared/map';
+import { withAssetSlots } from '../shared/mapAssetMetadata';
 import type { ChatProvider } from '../shared/protocol';
 import { parseLlmJsonObject } from './llmJson';
 import { llmChat } from './modelApi';
@@ -49,7 +50,7 @@ export async function analyzeAssetForLibrary(
   });
   const result = parseLlmJsonObject(content, 'invalid_asset_library_analysis');
   return normalizeAssetLibraryMetadata({
-    tags: result.tags as string[],
+    tags: withAssetSlots(asset, result.tags),
     applicableZones: result.applicableZones as AssetLibraryMetadata['applicableZones'],
     repeatable: result.repeatable !== false,
     landmark: result.landmark === true,
@@ -60,9 +61,9 @@ export async function analyzeAssetForLibrary(
   }, asset.tags);
 }
 
-export function pendingAssetLibraryMetadata(asset: Pick<MapAsset, 'tags'>): AssetLibraryMetadata {
+export function pendingAssetLibraryMetadata(asset: Pick<MapAsset, 'tags' | 'libraryMetadata'>): AssetLibraryMetadata {
   return normalizeAssetLibraryMetadata({
-    tags: asset.tags ?? [],
+    tags: withAssetSlots(asset),
     applicableZones: ['any'],
     repeatable: true,
     landmark: false,

@@ -166,6 +166,7 @@ import {
 import type { ProjectExportProfile } from '../shared/projectExport';
 import {
   applyMapOperations,
+  isCodePlanPlaceholderAssetId,
   type CodePlanAssetReadyPayload,
   type CodePlanPlacementPreview,
   type CodePlanPreviewPayload,
@@ -235,6 +236,8 @@ import {
   type AssetLibraryMetadata,
   type AssetLibraryPack
 } from '../shared/assetLibrary';
+import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize';
+import { assetSlots } from '../shared/mapAssetMetadata';
 import {
   MODEL_GENERATION_MODES,
   normalizeModelGenerationMode,
@@ -1511,6 +1514,18 @@ class MapEditor {
       .finally(() => this.assetHydrationRequests.delete(assetId));
     this.assetHydrationRequests.set(assetId, request);
     return request;
+  }
+
+  /** A code plan can reuse library models without returning any newly generated assets. */
+  private async loadPlanModels(suggestion: MapAiSuggestion): Promise<void> {
+    if (!suggestion.codePlan || suggestion.blocked) return;
+    const ids = new Set(suggestion.operations.flatMap(op =>
+      op.type === 'object.add' && op.object.assetId && !isCodePlanPlaceholderAssetId(op.object.assetId)
+        ? [op.object.assetId] : []));
+    for (const asset of this.state.libraryAssets) {
+      if (ids.delete(asset.id)) this.rememberHydratedAsset(asset);
+    }
+    await this.loadEditorAssets([...ids]);
   }
 
   private async loadEditorAssets(assetIds: readonly string[]): Promise<MapAsset[]> {
@@ -3284,6 +3299,7 @@ class MapEditor {
         await this.reloadLists();
         await this.loadEditorAssets(suggestion.generatedAssets.map((asset) => asset.id));
       }
+      if (mode === 'generate') await this.loadPlanModels(suggestion);
       const addedObjects = suggestion.operations.filter((operation) => operation.type === 'object.add').length;
       const removedObjects = suggestion.operations.filter((operation) => operation.type === 'object.remove').length;
       const continuedComposition = previousSuggestion?.composition && !suggestion.composition
@@ -3386,6 +3402,7 @@ class MapEditor {
       );
       await this.reloadLists();
       await this.loadEditorAssets(suggestion.generatedAssets.map((asset) => asset.id));
+      await this.loadPlanModels(suggestion);
       const combinedSuggestion = previousSuggestion ? {
         ...suggestion,
         operations: [...previousSuggestion.operations, ...suggestion.operations],
@@ -4757,6 +4774,7 @@ class MapEditor {
         <summary><span><b>物体</b><small>${escapeHtml(object.name)}</small></span></summary>
         <section class="editor-section inspector-body">
         <label class="field compact"><span>名称</span><input data-object-name value="${escapeHtml(object.name)}" /></label>
+        ${object.foundation ? renderFoundationAppearance(object.foundation, selectedAsset, this.state.assetSummaries, this.state.libraryAssets) : ''}
         <label class="field compact">
           <span>父级</span>
           <select data-parent>
@@ -4780,13 +4798,13 @@ class MapEditor {
         <div class="triple">${numberField('SX', 'scale', 0, object.transform.scale[0])}${numberField('SY', 'scale', 1, object.transform.scale[1])}${numberField('SZ', 'scale', 2, object.transform.scale[2])}</div>
         <div class="triple">${numberField('宽', 'size', 0, object.transform.size[0])}${numberField('高', 'size', 1, object.transform.size[1])}${numberField('深', 'size', 2, object.transform.size[2])}</div>
         ${object.foundation ? renderFoundationEditor(object.foundation) : ''}
-        <label class="field compact">
-          <span>${object.foundation ? '外观资产' : '资产'}</span>
+        ${object.foundation ? '' : `<label class="field compact">
+          <span>资产</span>
           <select data-object-asset>
-            <option value="">${object.foundation ? '程序化外观' : '未绑定'}</option>
-            ${(object.foundation ? slotAssetsFirst(availableAssets) : availableAssets).map((asset) => `<option value="${asset.id}" ${object.assetId === asset.id ? 'selected' : ''}>${escapeHtml(asset.name)} · ${escapeHtml(asset.mode.toUpperCase())}</option>`).join('')}
+            <option value="">未绑定</option>
+            ${availableAssets.map((asset) => `<option value="${asset.id}" ${object.assetId === asset.id ? 'selected' : ''}>${escapeHtml(asset.name)} · ${escapeHtml(asset.mode.toUpperCase())}</option>`).join('')}
           </select>
-        </label>
+        </label>`}
         ${this.renderObjectLightEditor(object, resolvedLight, inheritedLight)}
         <button id="delete-object" class="secondary small">删除物体</button>
         </section>
@@ -4807,18 +4825,26 @@ class MapEditor {
         this.renderPanels();
       }
     });
-    host.querySelector<HTMLSelectElement>('[data-object-asset]')?.addEventListener('change', async (event) => {
-      const assetId = (event.target as HTMLSelectElement).value || null;
+    const changeAsset = async (assetId: string | null) => {
+      if (object.assetId === assetId) return;
       try {
-        if (assetId) await this.loadEditorAsset(assetId);
+        const fromLibrary = this.state.libraryAssets.find((item) => item.id === assetId);
+        if (fromLibrary) this.rememberHydratedAsset(fromLibrary);
+        else if (assetId) await this.loadEditorAsset(assetId);
+        if (this.state.map !== map || this.selectedObject() !== object) return;
         object.assetId = assetId;
         this.markDirty();
+        this.renderObjectInspector();
         await this.refreshScene();
       } catch (error) {
         this.state.message = `资产载入失败：${error instanceof Error ? error.message : '未知错误'}`;
         this.renderPanels();
       }
+    };
+    host.querySelector<HTMLSelectElement>('[data-object-asset]')?.addEventListener('change', (event) => {
+      void changeAsset((event.target as HTMLSelectElement).value || null);
     });
+    host.querySelector('[data-reset-foundation-appearance]')?.addEventListener('click', () => void changeAsset(null));
     host.querySelector<HTMLSelectElement>('[data-object-height-mode]')?.addEventListener('change', (event) => {
       object.heightMode = (event.target as HTMLSelectElement).value === 'fixed' ? 'fixed' : 'terrain';
       if (object.heightMode === 'terrain' && !object.parentId) {
@@ -5072,10 +5098,22 @@ class MapEditor {
       </details>
       ${this.renderAssetLibraryManager(selectedAsset, assetLibraryOpen)}
     `;
-    const previewHost = host.querySelector<HTMLElement>(this.previewingLibraryAsset ? '#library-asset-preview' : '#asset-preview');
-    if (previewHost && this.previewRenderer) {
+    const showPreview = (library: boolean) => {
+      const previewHost = host.querySelector<HTMLElement>(library ? '#library-asset-preview' : '#asset-preview');
+      if (!previewHost || !this.previewRenderer) return;
+      this.previewingLibraryAsset = library;
       previewHost.appendChild(this.previewRenderer.domElement);
       this.resizePreview();
+      void this.renderAssetPreview();
+    };
+    showPreview(this.previewingLibraryAsset);
+    for (const panel of host.querySelectorAll<HTMLDetailsElement>(':scope > [data-inspector-section]')) {
+      let open = panel.open;
+      panel.addEventListener('toggle', () => {
+        if (!panel.isConnected || open === panel.open) return;
+        open = panel.open;
+        if (open) showPreview(panel.dataset.inspectorSection === 'asset-library');
+      });
     }
     host.querySelector('#generate-asset')?.addEventListener('click', () => void this.generateAsset());
     host.querySelector<HTMLSelectElement>('#asset-list')?.addEventListener('change', (event) => {
@@ -5108,7 +5146,6 @@ class MapEditor {
       }
     });
     this.bindAssetLibraryManager(host);
-    void this.renderAssetPreview();
   }
 
   private renderAssetLibraryManager(selectedAsset: MapAssetSummary | null, open: boolean): string {
@@ -5151,10 +5188,25 @@ class MapEditor {
             <div id="library-asset-preview" class="asset-preview"></div>
             <label class="field compact"><span>名称</span><input id="library-asset-name" maxlength="48" value="${escapeHtml(libraryAsset.name)}" /></label>
             <label class="field compact"><span>语义标签（逗号分隔）</span><input id="library-asset-tags" value="${escapeHtml(metadata.tags.join(', '))}" /></label>
+            <div class="asset-library-inline">
+              <label class="field compact"><span>推荐体量</span>
+                <select id="library-asset-size-class">
+                  <option value="">自动</option>
+                  <option value="small" ${metadata.recommendedSizeClass === 'small' ? 'selected' : ''}>小型</option>
+                  <option value="medium" ${metadata.recommendedSizeClass === 'medium' ? 'selected' : ''}>中型</option>
+                  <option value="large" ${metadata.recommendedSizeClass === 'large' ? 'selected' : ''}>大型</option>
+                </select>
+              </label>
+              <label class="field compact"><span>推荐倍率（等比）</span>
+                <input id="library-asset-scale" type="number" min="0.05" max="20" step="any" placeholder="1" value="${metadata.recommendedScale ?? ''}" />
+              </label>
+            </div>
+            <p id="library-asset-size-result" class="empty" aria-live="polite"></p>
+            <p class="empty">体量只供策划选材。主模式按推荐倍率摆放，留空按原尺寸。</p>
             <fieldset class="asset-library-zones"><legend>适用区域</legend>
               ${ASSET_LIBRARY_ZONE_TAGS.map((zone) => `<label><input type="checkbox" data-library-zone="${zone}" ${metadata.applicableZones.includes(zone) ? 'checked' : ''} />${zone}</label>`).join('')}
             </fieldset>
-            <p class="empty">尺寸 ${libraryAsset.sizeClass ?? '未分类'} · 占地半径 ${(libraryAsset.footprintRadius ?? 0.5).toFixed(2)}m · ${metadata.analysisStatus === 'ready' ? 'AI 标签已就绪' : 'AI 分析待重试，当前不会供生成使用'}</p>
+            <p class="empty">原始占地半径 ${(libraryAsset.footprintRadius ?? 0.5).toFixed(2)}m · ${metadata.analysisStatus === 'ready' ? 'AI 标签已就绪' : 'AI 分析待重试，当前不会供生成使用'}</p>
             <div class="asset-library-flags">
               <label><input id="library-asset-repeatable" type="checkbox" ${metadata.repeatable ? 'checked' : ''} />可重复</label>
               <label><input id="library-asset-landmark" type="checkbox" ${metadata.landmark ? 'checked' : ''} />地标</label>
@@ -5172,7 +5224,7 @@ class MapEditor {
               </div>
             </details>
             <div class="asset-library-actions">
-              <button id="save-library-asset" type="button">保存标签</button>
+              <button id="save-library-asset" type="button">保存设置</button>
               <button id="analyze-library-asset" class="secondary small" type="button">重新 AI 分析</button>
               <button id="remove-library-asset" class="secondary small" type="button">从库移除</button>
             </div>
@@ -5207,6 +5259,27 @@ class MapEditor {
       this.previewingLibraryAsset = true;
       this.renderPanels();
     });
+    const asset = this.state.libraryAssets.find((item) => item.id === this.selectedLibraryAssetId);
+    const metadata = asset?.libraryMetadata;
+    const scale = host.querySelector<HTMLInputElement>('#library-asset-scale');
+    const size = host.querySelector<HTMLSelectElement>('#library-asset-size-class');
+    const result = host.querySelector<HTMLElement>('#library-asset-size-result');
+    if (asset && metadata && scale && size && result) {
+      const updateSize = () => {
+        if (!scale.validity.valid) {
+          result.textContent = '请输入 0.05 至 20 之间的倍率。';
+          return;
+        }
+        const { sizeClass, dimensions: [width, height, depth] } = assetPlacementSize({
+          ...asset, libraryMetadata: { ...metadata, recommendedScale: scale.valueAsNumber || 1, recommendedSizeClass: undefined }
+        });
+        const labels = { small: '小型', medium: '中型', large: '大型' };
+        size.options[0].textContent = `自动 · ${labels[sizeClass]}`;
+        result.textContent = `宽 ${width.toFixed(2)} × 高 ${height.toFixed(2)} × 深 ${depth.toFixed(2)} 米 · 占地约 ${(width * depth).toFixed(2)} ㎡（${labels[footprintClass(width, depth)]}）`;
+      };
+      scale.addEventListener('input', updateSize);
+      updateSize();
+    }
     host.querySelector('#save-library-asset')?.addEventListener('click', () => void this.saveLibraryAssetMetadata(host));
     host.querySelector('#analyze-library-asset')?.addEventListener('click', () => void this.analyzeLibraryAsset());
     host.querySelector('#remove-library-asset')?.addEventListener('click', () => void this.removeLibraryAsset());
@@ -5336,6 +5409,7 @@ class MapEditor {
     };
     const scaleMin = numberOrUndefined('#library-asset-scale-min');
     const scaleMax = numberOrUndefined('#library-asset-scale-max');
+    if (!host.querySelector<HTMLInputElement>('#library-asset-scale')?.reportValidity()) return;
     const metadata: Partial<AssetLibraryMetadata> = {
       tags: (host.querySelector<HTMLInputElement>('#library-asset-tags')?.value ?? '').split(',').map((tag) => tag.trim()).filter(Boolean),
       applicableZones: [...host.querySelectorAll<HTMLInputElement>('[data-library-zone]:checked')].map((input) => input.dataset.libraryZone as AssetLibraryMetadata['applicableZones'][number]),
@@ -5350,11 +5424,18 @@ class MapEditor {
     };
     await editorFetch(`/api/editor/asset-libraries/${encodeURIComponent(this.activeAssetLibraryId)}/assets/${encodeURIComponent(assetId)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ name: host.querySelector<HTMLInputElement>('#library-asset-name')?.value, metadata })
+      body: JSON.stringify({
+        name: host.querySelector<HTMLInputElement>('#library-asset-name')?.value,
+        metadata: {
+          ...metadata,
+          recommendedSizeClass: host.querySelector<HTMLSelectElement>('#library-asset-size-class')?.value || null,
+          recommendedScale: numberOrUndefined('#library-asset-scale') ?? null
+        }
+      })
     });
     await this.selectAssetLibrary(this.activeAssetLibraryId);
     this.selectedLibraryAssetId = this.state.libraryAssets.find((asset) => asset.id === assetId)?.id ?? this.state.libraryAssets[0]?.id ?? '';
-    this.state.message = '资产库标签已保存';
+    this.state.message = '资产库设置已保存';
     this.renderPanels();
   }
 
@@ -7505,7 +7586,7 @@ class MapEditor {
   }
 
   private resizePreview(): void {
-    const host = this.app.querySelector<HTMLElement>('#asset-preview');
+    const host = this.previewRenderer?.domElement.parentElement;
     if (!host || !this.previewRenderer || !this.previewCamera) return;
     const rect = host.getBoundingClientRect();
     const size = Math.max(1, Math.floor(Math.min(rect.width, rect.height || 180)));
@@ -8509,10 +8590,35 @@ function roadSmoothingOperations(
   }));
 }
 
-/** Stairs, decks and platforms list library assets tagged slot:* first; picking one skins the slot. */
-function slotAssetsFirst(assets: readonly MapAssetSummary[]): MapAssetSummary[] {
-  const isSlot = (asset: MapAssetSummary) => Boolean(asset.tags?.some((tag) => tag.startsWith('slot:')));
-  return [...assets.filter(isSlot), ...assets.filter((asset) => !isSlot(asset))];
+export function renderFoundationAppearance(
+  foundation: MapFoundation, current: MapAsset | undefined,
+  localAssets: MapAssetSummary[], libraryAssets: MapAsset[]
+): string {
+  const restricted = foundation.shape === 'path' ? '路径地基使用程序化外观。'
+    : foundation.top !== 'level' && Math.cos(foundation.slopeDirection) < 1 - 1e-9
+      ? '仅支持局部坡向 0°（+Z）的外观。其他朝向可旋转整个物体。' : '';
+  if (restricted && !current) return `<p class="empty">${restricted}</p>`;
+  const slot = foundation.top === 'steps' ? 'stairs' : foundation.top === 'slope' ? 'ramp'
+    : foundation.support === 'deck' ? 'deck' : 'platform';
+  const label = foundation.shape === 'path' ? '路径地基' : { stairs: '楼梯', ramp: '坡道', deck: '架空地台', platform: '实心地台' }[slot];
+  const library = restricted ? [] : libraryAssets.filter((item) => item.modelJson && item.libraryMetadata?.enabled !== false && assetSlots(item).includes(slot));
+  const local = restricted ? [] : localAssets.filter((item) => assetSlots(item).includes(slot));
+  const option = (asset: Pick<MapAsset, 'id' | 'name'>) =>
+    `<option value="${escapeHtml(asset.id)}" ${current?.id === asset.id ? 'selected' : ''}>${escapeHtml(asset.name)}</option>`;
+  const unlisted = current && ![...library, ...local].some((item) => item.id === current.id);
+  const fixed = foundation.top !== 'level' && foundation.walkSurface === 'continuous';
+  return `
+    <label class="field compact"><span>${label}外观</span>
+      <select data-object-asset>
+        <option value="">程序化外观</option>
+        ${unlisted ? `<optgroup label="当前绑定">${option(current)}</optgroup>` : ''}
+        ${library.length ? `<optgroup label="当前资产库">${library.map(option).join('')}</optgroup>` : ''}
+        ${local.length ? `<optgroup label="本地资产">${local.map(option).join('')}</optgroup>` : ''}
+      </select>
+    </label>
+    <p class="empty">${restricted || (fixed ? '换外观保留通行面。' : '碰撞随外观变化，建议换后试走。')}${restricted || library.length || local.length ? '' : `在资产库添加标签 slot:${slot} 即可匹配。`}</p>
+    ${current ? '<button type="button" class="secondary small" data-reset-foundation-appearance>恢复程序化外观</button>' : ''}
+  `;
 }
 
 function renderFoundationEditor(foundation: MapFoundation): string {

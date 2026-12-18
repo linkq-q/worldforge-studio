@@ -40,7 +40,7 @@ export interface MapLintIssue {
     | 'scene.group-massing-flat' | 'scene.unassigned-ground' | 'scene.circulation-incomplete' | 'scene.level-circulation' | 'scene.object-budget' | 'scene.cluster-adjusted'
     | 'scene.group-route-unbound' | 'scene.group-route-disconnected' | 'scene.vegetation-uniform'
     | 'foundation.max-thickness' | 'foundation.unreachable' | 'foundation.low-clearance' | 'foundation.buried' | 'foundation.ramp-terrain'
-    | 'foundation.ramp-adjusted' | 'water.flooded' | 'scene.refine-scope'
+    | 'foundation.ramp-adjusted' | 'foundation.landing' | 'water.flooded' | 'scene.refine-scope'
     | 'settlement.building-coverage-low' | 'settlement.frontage-low'
     | 'settlement.unassigned-open-space'
     | 'roadside.route-unbound' | 'roadside.route-bound';
@@ -788,8 +788,13 @@ function roomDoorInsidePoint(
 }
 
 function lintFoundationAccess(map: EditableMap, issues: MapLintIssue[]): void {
-  const { unreachable, lowClearance, buried, rampIntrusions } = measureFoundationAccess(map);
+  const { unreachable, lowClearance, buried, rampIntrusions, unsafeLandings } = measureFoundationAccess(map);
   const names = (ids: string[]) => ids.map((id) => map.objects.find((object) => object.id === id)?.name ?? id).join('、');
+  const causes = { unsupported: '缺少同高的干燥落脚点', blocked: '落脚区有障碍或高度不足', narrow: '通行宽度不足' };
+  for (const { id, end, x, z, reason } of unsafeLandings) issues.push({
+    code: 'foundation.landing', severity: 'warning', objectIds: [id], repaired: false,
+    message: `「${names([id])}」${end === 'low' ? '低' : '高'}端（X ${x.toFixed(2)}、Z ${z.toFixed(2)}）${causes[reason]}，请检查站姿通行。`
+  });
   for (const { id, x, z, meters } of rampIntrusions) issues.push({
     code: 'foundation.ramp-terrain', severity: 'warning', objectIds: [id], repaired: false,
     message: `「${names([id])}」在 X ${x.toFixed(2)}、Z ${z.toFixed(2)} 处的地形高出通行面 ${meters.toFixed(2)} 米，请检查能否不跳跃走过。`

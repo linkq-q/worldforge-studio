@@ -1,3 +1,4 @@
+import { MANDUCK_ROUTE_CRITERIA, parseManduckPlan } from '../shared/manduckPlan';
 import type { MapAiSuggestion } from '../shared/mapOperations';
 import type { EditableMap } from '../shared/map';
 import type { SceneCompositionPlan } from '../shared/sceneComposition';
@@ -174,6 +175,9 @@ export function renderMapCompositionSummary(suggestion: MapAiSuggestion): string
 export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '实际落位'): string {
   const codePlan = suggestion.codePlan;
   if (!codePlan) return '';
+  const brief = parseManduckPlan(codePlan.levelDesign);
+  const report = codePlan.manduckReport;
+  const percent = (v:number) => Math.round(v*100)+'%';
   const failedAssetIssues = (suggestion.diagnostics ?? [])
     .filter((issue) => (issue.code === 'asset.generation-degraded' || issue.code === 'asset.unplaced') && !issue.repaired);
   return `
@@ -182,7 +186,13 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '�
       <details class="inspector-disclosure compact">
         <summary><span><b>曼德鸭关卡策划</b><small>伪装躲藏与追逐摆脱</small></span></summary>
         <div class="inspector-body">
-          ${codePlan.levelDesign ? `<p>${escapeHtml(codePlan.levelDesign).replace(/\n/g, '<br>')}</p>` : ''}
+          ${codePlan.levelDesign ? `<p>${escapeHtml(brief?.idea ?? codePlan.levelDesign).replace(/\n/g, '<br>')}</p>` : ''}
+          ${report ? `<p><b>${stage} · 中件实占与分区</b><br>按实际宽 × 深计中件（4 至不足 25 ㎡）。覆盖与眼高遮挡取干地样点，伪装同款按邻近模型估算。</p>
+          ${report.zones.map(z=>`<p><b>${escapeHtml(z.name)}</b>　中件 ${z.actual[1]} / ${z.mediumMin}–${z.mediumMax}<br>
+            覆盖 ${percent(z.coverage)}（计划 ${percent(z.coverTarget)}） · 眼高遮挡 ${percent(z.eyeCoverage)} · 同款邻居 ${z.nearTwins} 件</p>`).join('')}
+          <p><b>追逃路线 · 几何估算</b><br>${MANDUCK_ROUTE_CRITERIA}</p>
+          ${report.routes.map(r=>`<p>${escapeHtml(r.id)} · ${r.kind==='fast'?'快线':r.kind==='hide'?'绕行':'拦截'}　${r.linked?`${r.length} 米 · 高差 ${r.rise} 米 · 暴露 ${percent(r.exposed)} · 疑似阻挡 ${r.blocked} / ${r.samples}`:'未连接目标区'}</p>`).join('')}
+          ${report.findings.map(f=>`<p class="map-composition-quality-warning">${escapeHtml(f)}</p>`).join('')}` : ''}
           ${codePlan.gameplayReview ? `<p><b>${stage} · 玩法估算</b><br>${escapeHtml(codePlan.gameplayReview).replace(/\n/g, '<br>')}</p>` : ''}
         </div>
       </details>` : ''}

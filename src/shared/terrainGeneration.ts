@@ -64,6 +64,8 @@ export interface TerrainModifierParams {
   region: TerrainRegion;
   seed: number;
   amplitude: number;
+  /** Explicitly lowered shelf. Historic operations always build terraces upwards. */
+  lowerTerrace?: true;
   softness: number;
   direction: number;
   variation: number;
@@ -166,6 +168,7 @@ export function normalizeTerrainModifierParams(value: unknown, map: EditableMap)
     region,
     seed: normalizeSeed(input.seed, map.seed),
     amplitude: clamp(finiteNumber(input.amplitude, map.box.size[1] * 0.3), 0.05, map.box.size[1] - 0.05),
+    ...(modifier === 'terrace' && input.lowerTerrace === true ? { lowerTerrace: true as const } : {}),
     softness: clamp(finiteNumber(input.softness, 0.2), 0, 1),
     direction: wrapDegrees(finiteNumber(input.direction, map.seed % 360)),
     variation: clamp(finiteNumber(input.variation, 0.45), 0, 1),
@@ -476,9 +479,9 @@ export function applyTerrainModifierInPlace(map: EditableMap, value: unknown): T
           break;
         }
         case 'terrace': {
-          const lifted = current + effectiveAmplitude * weight;
-          const terraced = softTerrace(lifted, terraceStep, Math.max(0.06, params.softness));
-          next = lerp(current, terraced, weight);
+          const target = current + (params.lowerTerrace ? -effectiveAmplitude : effectiveAmplitude) * weight;
+          const terraced = softTerrace(target, terraceStep, Math.max(0.06, params.softness));
+          next = lerp(current, params.lowerTerrace ? Math.min(current, terraced) : terraced, weight);
           break;
         }
         case 'dune': {

@@ -1,8 +1,13 @@
 import * as THREE from 'three';
+import { modelSideRailBoxes } from '../shared/modelBounds';
 import {
+  DECK_POST_SIZE,
+  deckPostCenters,
+  fitBoundsToBox,
   foundationBoundary,
   foundationStepRange,
   foundationTopHeight,
+  foundationVisualSkinBox,
   foundationWalkHeight,
   type MapFoundation
 } from '../shared/mapFoundation';
@@ -54,6 +59,24 @@ export function buildFoundationGeometry(map: EditableMap, object: MapObject, wal
     }
   }
   if (foundation.support === 'deck') appendDeckPosts(map, object, boundary, topAt, vertices, indices);
+  if (walkSurface && source.walkSurface === 'continuous' && object.assetId) {
+    const model = map.assets?.find(asset => asset.id === object.assetId)?.modelJson;
+    const rail = modelSideRailBoxes(model);
+    const skin = rail && foundationVisualSkinBox(source, model);
+    if (skin && rail) {
+      const fit = fitBoundsToBox(rail.bounds, skin);
+      // Corner order in modelBounds varies Z first, then Y, then X. Keep each post independent.
+      for (const corners of rail.parts) {
+        const base = vertices.length / 3;
+        for (const corner of corners) {
+          vertices.push(...corner.map((v, axis) => v * fit.scale[axis] + fit.offset[axis]));
+        }
+        for (const [a,b,c,d] of [[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]]) {
+          indices.push(base+a, base+b, base+c, base+a, base+c, base+d);
+        }
+      }
+    }
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setIndex(indices);
@@ -324,13 +347,11 @@ function clipFoundationSegment(
   ];
 }
 
-const POST_SIZE = 0.28;
-const POST_SPACING = 3;
-const POST_INSET = 0.3;
+
 
 /**
  * Square posts from a raised deck's underside down to the terrain: at outline corners and at most
- * POST_SPACING apart along the edges, inset so they stay under the slab. They share the mesh, so the
+ * 3 m apart along the edges, inset so they stay under the slab. They share the mesh, so the
  * collision world blocks them exactly where they are drawn.
  */
 function appendDeckPosts(
@@ -351,58 +372,8 @@ function appendDeckPosts(
   const sin = Math.sin(rotation[1]);
   // Work in local metres so spacing and post size ignore object scale.
   const ring = boundary.map(([x, z]): [number, number] => [x * sx, z * sz]);
-  const count = ring.length;
-  if (count < 3) return;
-  const area = ring.reduce((sum, [x, z], index) => {
-    const [nx, nz] = ring[(index + 1) % count];
-    return sum + x * nz - nx * z;
-  }, 0);
-  const inward = area > 0 ? 1 : -1;
-  const normal = (a: [number, number], b: [number, number]): [number, number] => {
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    return [-(b[1] - a[1]) / length * inward, (b[0] - a[0]) / length * inward];
-  };
-  const turns = ring.map((point, index) => {
-    const previous = ring[(index - 1 + count) % count];
-    const next = ring[(index + 1) % count];
-    const a = Math.atan2(point[1] - previous[1], point[0] - previous[0]);
-    const b = Math.atan2(next[1] - point[1], next[0] - point[0]);
-    return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
-  });
-  let corners = ring.map((_, index) => index).filter((index) => turns[index] > Math.PI / 4);
-  // Curved outlines (capsules, rounded paths) have no sharp corners: space posts evenly from vertex 0.
-  if (corners.length < 2) corners = [0];
-  const posts: Array<[number, number]> = [];
-  corners.forEach((corner, cornerIndex) => {
-    const end = corners[(cornerIndex + 1) % corners.length];
-    const chain: Array<[number, number]> = [ring[corner]];
-    for (let index = (corner + 1) % count; ; index = (index + 1) % count) {
-      chain.push(ring[index]);
-      if (index === end) break;
-    }
-    const lengths = chain.slice(1).map((point, index) => Math.hypot(point[0] - chain[index][0], point[1] - chain[index][1]));
-    const total = lengths.reduce((sum, value) => sum + value, 0);
-    const segments = foundation.posts === 'corners' ? (corners.length === 1 ? 4 : 1)
-      : Math.max(1, Math.ceil(total / POST_SPACING));
-    for (let segment = 0; segment < segments; segment += 1) {
-      let distance = total * segment / segments;
-      let edge = 0;
-      while (edge < lengths.length - 1 && distance > lengths[edge]) distance -= lengths[edge++];
-      const a = chain[edge];
-      const b = chain[edge + 1];
-      const t = lengths[edge] > 0 ? distance / lengths[edge] : 0;
-      let [nx, nz] = normal(a, b);
-      if (segment === 0 && edge === 0) {
-        // Corner posts sit on the bisector of both edges.
-        const previous = ring[(corner - 1 + count) % count];
-        const [px, pz] = normal(previous, a);
-        const length = Math.hypot(nx + px, nz + pz) || 1;
-        [nx, nz] = [(nx + px) / length, (nz + pz) / length];
-      }
-      posts.push([a[0] + (b[0] - a[0]) * t + nx * POST_INSET, a[1] + (b[1] - a[1]) * t + nz * POST_INSET]);
-    }
-  });
-  const half = POST_SIZE / 2;
+  const posts = deckPostCenters(foundation, ring);
+  const half = DECK_POST_SIZE / 2;
   for (const [mx, mz] of posts) {
     const lx = mx / sx;
     const lz = mz / sz;

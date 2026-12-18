@@ -1,0 +1,211 @@
+import { expect, it } from 'vitest';
+import { createEmptyMap, type MapAsset } from '../src/shared/map';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+import { parseManduckPlan, measureManduckPlan } from '../src/shared/manduckPlan';
+import { renderMapCodePlanSummary } from '../src/client/mapCompositionPanel';
+
+import { furnishZone } from '../src/server/manduckFurnish';
+
+const raw = {
+  idea: '过街快，书柜后安全，猎人从塔上拦截。',
+  zones: [
+    ['a', '书市', -8, 0, 14, 24, 0, 3, 5, 0, 18],
+    ['b', '塔楼', 8, 0, 14, 24, 0, 1, 0, 1, 22]
+  ],
+  routes: [
+    ['f', 'fast', 'a', 'b'],
+    ['h', 'hide', 'a', 'b'],
+    ['c', 'cut', 'b', 'a']
+  ],
+  watch: [8, 0, 4]
+};
+const levelDesign = JSON.stringify(raw);
+const options = { promptMode: 'main' as const, scope: 'scene' as const, legacyApis: false, levelDesign };
+const asset = (id: string, w: number, h: number, d: number, scale = 1): MapAsset => ({
+  id,
+  name: id,
+  prompt: id,
+  mode: 'voxel',
+  createdAt: 1,
+  updatedAt: 1,
+  sizeClass: 'medium',
+  libraryMetadata: { recommendedScale: scale } as MapAsset['libraryMetadata'],
+  modelJson: { nodes: [{ id: 'node', mesh: { type: 'box', params: { width: w, height: h, depth: d } } }] },
+  colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 1, fallbackUsed: false }
+});
+const models = [asset('case', 1, 1, 1, 2), asset('book', 0.3, 0.1, 0.4), asset('house', 7, 4, 5)];
+const routes = `
+ api.terrain('plain');
+ api.route({id:'f',points:[[-9,0],[9,0]],width:2,surface:'none'});
+ api.route({id:'h',points:[[-9,0],[-9,5],[9,5],[9,0]],width:2,surface:'none'});
+ api.route({id:'c',points:[[9,1],[-9,1]],width:2,surface:'none'});
+`;
+
+it('keeps old prose readable and rejects malformed, duplicated or dangling design IDs', () => {
+  expect(parseManduckPlan('旧策划')).toBeUndefined();
+  expect(parseManduckPlan(' 故事\n```json\n' + levelDesign + '\n```')).toBeDefined();
+  for (const changes of [
+    { zones: [raw.zones[0], raw.zones[0]] },
+    { routes: [['x', 'fast', 'a', 'typo']] },
+    { watch: [0, NaN, 4] },
+    { zones: [['a', 'x', 1, 2, 3, 4, 5, -1, 0, 0, 0]] },
+    { routes: [raw.routes[0], raw.routes[0]] }
+  ]) {
+    expect(parseManduckPlan(JSON.stringify({ ...raw, ...changes }))).toBeUndefined();
+  }
+});
+it('tracks real footprint after recommended sizing, route center obstructions and spatially assigned objects', () => {
+  const map = createEmptyMap('书市', 'test', [36, 16, 36]);
+  const result = executeMapCodePlan(
+    'function plan(api){' +
+      routes +
+      `
+    api.place({assetId:'case',position:[-6,0]});
+    api.place({assetId:'case',position:[-6,8],dimensions:[1,1,1]});
+    api.place({assetId:'book',position:[-5,9]});
+  }`,
+    map,
+    models,
+    options
+  );
+  const report = result.codePlan?.manduckReport!;
+  expect(report.zones[0]).toMatchObject({ id: 'a', actual: [2, 1, 0], mediumMin: 4, mediumMax: 6 });
+  expect(report.zones[0].coverage).toBeGreaterThan(0);
+  expect(report.zones[0].eyeCoverage).toBeGreaterThan(0);
+  expect(report.routes[0].linked).toBe(true);
+  expect(report.routes[0].blocked).toBeGreaterThan(0);
+  expect(report.routes[1].length).toBeGreaterThan(report.routes[0].length);
+  expect(applyMapOperations(map, result.operations).designSemantics.groups[0].guideIds).toContain('f');
+  expect(renderMapCodePlanSummary(result)).toContain('书市');
+  expect(renderMapCodePlanSummary(result)).toContain('4–6');
+  expect(renderMapCodePlanSummary(result)).not.toContain('&quot;zones&quot;');
+});
+it('selects only real medium candidates at natural scale, reserves routes and does not fill a shortfall with small props', () => {
+  const map = createEmptyMap('书市', 'test', [36, 16, 36]);
+  for (const pattern of ['stall', 'yard', 'aisle']) {
+    const code =
+      'function plan(api){' +
+      routes +
+      `
+      api.furnish({zone:'a',pattern:'${pattern}',items:['book','case','house'],count:50});
+      api.furnish({zone:'a',pattern:'${pattern}',items:['case'],count:50});
+    }`;
+    const run = () => executeMapCodePlan(code, map, models, options);
+    const result = run();
+    const report = result.codePlan!.manduckReport!;
+    expect(
+      applyMapOperations(map, result.operations).objects.every((o) => Math.abs(o.transform.rotation[1]) <= Math.PI)
+    ).toBe(true);
+    expect(report.zones[0].actual[1]).toBeGreaterThanOrEqual(4);
+    expect(report.zones[0].actual[1]).toBeLessThanOrEqual(6);
+    expect(report.zones[0].actual[0] + report.zones[0].actual[2]).toBe(0);
+    expect(report.routes.every((r) => !r.blocked)).toBe(true);
+    expect(run().codePlan?.manduckReport).toEqual(report);
+  }
+});
+it('reports missing routes and no-capacity without moving or stretching a model', () => {
+  const map = createEmptyMap('书市', 'test', [36, 16, 36]);
+  const code =
+    "function plan(api){api.terrain('plain');api.place({assetId:'book',position:[-5,5]});api.furnish({zone:'a',items:['book']});}";
+  const r = executeMapCodePlan(code, map, models, options);
+  const report = r.codePlan!.manduckReport!;
+  expect(report.routes.every((x) => !x.linked)).toBe(true);
+  expect(report.zones[0].actual).toEqual([1, 0, 0]);
+  expect(report.findings.join('')).toContain('书市');
+  expect(measureManduckPlan(map, parseManduckPlan(levelDesign)!).zones[0].coverage).toBe(0);
+});
+
+it('accepts all nine planned links from a five district layout, including the local connectors', () => {
+  const routes = Array.from({ length: 9 }, (_, i) => [
+    'walk' + i,
+    i === 0 ? 'fast' : i === 1 ? 'hide' : 'cut',
+    'a',
+    'b'
+  ]);
+  expect(parseManduckPlan(JSON.stringify({ ...raw, routes }))?.routes).toHaveLength(9);
+});
+
+it('does not reserve a 12m placeholder twice when the author specified a 12m footprint', () => {
+  const map = createEmptyMap('雪站', 'test', [36, 16, 36]);
+  const code = `function plan(api){
+    api.terrain('plain');
+    api.requireAsset({key:'hall',name:'站房',dimensions:[12,5,9],prompt:'hall',role:'structure'});
+    api.requireAsset({key:'booth',name:'售票亭',dimensions:[3,2,2],prompt:'ticket hut',role:'environment'});
+    api.place({assetId:api.asset('hall'),position:[8,0],dimensions:[12,5,9]});
+    api.furnish({zone:'a',pattern:'yard',items:[api.asset('booth')]});
+  }`;
+  const result = executeMapCodePlan(code, map, [], { ...options, mode: 'discovery', maxNewAssets: 2 });
+  expect(result.codePlan?.manduckReport?.zones[0].actual[1]).toBeGreaterThanOrEqual(4);
+});
+
+it('accepts a compact grouped brief and keeps the core pair when there is an extra deck guide', () => {
+  const zones = raw.zones.map(([key, name, x, z, w, d, y, s, m, l, c]) => [key, name, [x, z, w, d], y, [s, m, l], c]);
+  const parsed = parseManduckPlan(
+    JSON.stringify({ ...raw, zones, routes: [...raw.routes, ['balcony', 'deck', 'b', 'a']] })
+  );
+  expect(parsed?.zones[0].target).toEqual([3, 5, 0]);
+  expect(parsed?.routes).toHaveLength(3);
+  expect(parsed?.ignoredRoutes).toEqual(['balcony']);
+});
+
+it('uses usable space under an open high deck, with headroom, but leaves the declared spawn and low ceilings free', () => {
+  const map = createEmptyMap('平台', 'test', [36, 16, 36]);
+  const run = (y: number) =>
+    executeMapCodePlan(
+      `function plan(api){
+    api.terrain('plain');api.spawn([-8,-10],0);
+    api.foundation({position:[-8,${y},0],width:14,depth:24,support:'deck',posts:'none'});
+    api.furnish({zone:'a',pattern:'yard',items:['case']});
+  }`,
+      map,
+      models,
+      options
+    );
+  expect(run(2).codePlan?.manduckReport?.zones[0].actual[1]).toBe(0);
+  expect(run(6).codePlan?.manduckReport?.zones[0].actual[1]).toBeGreaterThanOrEqual(4);
+  for (const o of applyMapOperations(map, run(6).operations).objects.filter((o) => !o.foundation)) {
+    const [x, , z] = o.transform.position;
+    expect(Math.max(Math.abs(x + 8), Math.abs(z + 10))).toBeGreaterThanOrEqual(2);
+  }
+});
+it('keeps the same 2m aisle when a later trial rotates a shelf', () => {
+  const map = createEmptyMap('书市', 'test', [64, 16, 64]);
+  map.seed = 1;
+  const zone = {
+    ...parseManduckPlan(levelDesign)!.zones[0],
+    x: 0,
+    depth: 14,
+    target: [0, 25, 0] as [number, number, number]
+  };
+  const shelves = furnishZone(map, zone, [{ assetId: 'case', dimensions: [2, 2, 2] }], [], 'aisle', 25, 0, [22, 22]);
+  expect(shelves.length).toBeGreaterThan(0);
+  for (const shelf of shelves) expect(Math.abs(shelf.position[0])).toBeGreaterThanOrEqual(2);
+});
+
+it('allows a market under a high deck with corner posts without placing inside posts', () => {
+  const map = createEmptyMap('平台', 'test', [36, 16, 36]);
+  const run = (y:number) => executeMapCodePlan(`function plan(api){
+    api.terrain('plain');
+    api.foundation({position:[-8,${y},0],width:14,depth:24,cornerRadius:0,support:'deck',posts:'corners'});
+    api.furnish({zone:'a',pattern:'yard',items:['case']});
+  }`,map,models,options);
+  const result = run(6);
+  expect(result.codePlan?.manduckReport?.zones[0].actual[1]).toBeGreaterThanOrEqual(4);
+  expect(run(2).codePlan?.manduckReport?.zones[0].actual[1]).toBe(0);
+  for (const obj of applyMapOperations(map,result.operations).objects.filter(o=>!o.foundation)) {
+    const [x,,z] = obj.transform.position;
+    expect(Math.abs(x+8) < 5.7 || Math.abs(z) < 10.7).toBe(true);
+  }
+});
+
+it('keeps the ground usable under furniture placed on an upper floor with enough clearance', () => {
+  const map = createEmptyMap('双层', 'test', [36, 16, 36]);
+  const run = (y:number) => executeMapCodePlan(`function plan(api){
+    api.terrain('plain');
+    api.place({assetId:'house',position:[-8,${y},0],dimensions:[14,3,24],terrain:false});
+    api.furnish({zone:'a',pattern:'yard',items:['case']});
+  }`,map,models,options);
+  expect(run(5).codePlan?.manduckReport?.zones[0].actual[1]).toBeGreaterThanOrEqual(4);
+  expect(run(1).codePlan?.manduckReport?.zones[0].actual[1]).toBe(0);
+});

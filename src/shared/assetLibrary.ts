@@ -1,5 +1,5 @@
 import { createId, type MapAsset } from './map';
-import { normalizeAssetTags } from './mapAssetMetadata';
+import { normalizeAssetTags, type MapAssetSizeClass } from './mapAssetMetadata';
 
 export const ASSET_LIBRARY_ZONE_TAGS = [
   'any',
@@ -27,6 +27,9 @@ export interface AssetLibraryMetadata {
   density?: number;
   minSpacing?: number;
   scaleRange?: [number, number];
+  /** Artist guidance for the main planner. A class alone never resizes a model. */
+  recommendedSizeClass?: MapAssetSizeClass;
+  recommendedScale?: number;
   rotation: AssetLibraryRotationPolicy;
 }
 
@@ -57,6 +60,8 @@ export function normalizeAssetLibraryMetadata(
       ))
     : [];
   const scaleRange = normalizeScaleRange(input?.scaleRange);
+  const size = input?.recommendedSizeClass;
+  const scale = input?.recommendedScale;
   return {
     tags: normalizeAssetTags(input?.tags ?? fallbackTags) ?? [],
     applicableZones: [...new Set<AssetLibraryZoneTag>(zones.length > 0 ? zones : ['any'])],
@@ -72,6 +77,8 @@ export function normalizeAssetLibraryMetadata(
       ? { minSpacing: clampNumber(input?.minSpacing, 0.1, 100, 1) }
       : {}),
     ...(scaleRange ? { scaleRange } : {}),
+    ...(size === 'small' || size === 'medium' || size === 'large' ? { recommendedSizeClass: size } : {}),
+    ...(typeof scale === 'number' && scale >= 0.05 && scale <= 20 ? { recommendedScale: scale } : {}),
     rotation: input?.rotation === 'fixed' ? 'fixed' : 'random'
   };
 }

@@ -20,6 +20,7 @@
     "seed:goldens": "tsx scripts/buildStarterSeed.ts",
     "backup:data": "tsx scripts/backupMapData.ts",
     "test": "vitest run",
+    "eval:manduck": "tsx scripts/evaluateManduck.ts",
     "server": "tsx src/server/index.ts -- --release",
     "service": "tsx src/server/index.ts -- --service",
     "map": "tsx src/server/mapCli.ts",

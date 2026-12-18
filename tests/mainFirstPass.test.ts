@@ -11,14 +11,14 @@ function model(id: string, name: string, width: number, height: number, depth: n
 }
 const models = [model('asset-11223344-7890','货棚',7,3,4),model('asset-22334455-7890','货垛',2,1,2),model('asset-33445566-7890','提灯',0.2,0.6,0.2)];
 const source = "function plan(api){api.terrain('plain');api.place({assetId:'@11223344',position:[9,9]});api.place({assetId:'@22334455',position:[-7,8]});}";
-function capture(){
+function capture(brief='从南口绕到高坡，北侧退路有遮蔽。'){
   const map = createEmptyMap('集市','test',[60,16,60]);
   map.terrain.style='terrace';
   const calls:string[][]=[];
   const fetchImpl: typeof fetch=async (_url,init)=>{
     const {messages}=JSON.parse(String(init?.body));
     calls.push(messages.map((m:{content:string})=>m.content));
-    return Response.json({ok:true,content:messages[0].content.includes('关卡策划。只写')?'从南口绕到高坡，北侧退路有遮蔽。':source});
+    return Response.json({ok:true,content:messages[0].content.includes('关卡策划。只写')?brief:source});
   };
   const options={sceneAgent:true,codePromptMode:'main' as const,gameplayProfile:'manduck' as const,
     createAsset:vi.fn(),maxNewAssets:0,reuseExistingAssets:true,objectsPer100m2:7,fetchImpl};
@@ -34,6 +34,10 @@ it('keeps spatial guidance and measures sizes without reintroducing a numeric fl
   expect(brief).toMatchObject({minimumInstances:200,maximumInstances:240,player:{height:1.8,radius:0.45,eyeHeight:1.55}});
   expect(brief).not.toHaveProperty('outdoorDensityPer100UsableM2');
   expect(brief.terrain).toContain('terrace');
+  expect(brief.terrain).toContain('0.5, 1.5, 2.5');
+  expect(calls[1][0]).toContain('0.5, 1.5, 2.5');
+  expect(calls[1][0]).toContain('api.environmentSample([x,z]).height');
+  expect(calls[1][0]).not.toContain('snap to whole');
   expect(brief.furnishing).toContainEqual(['货棚',7,3,4]);
   expect(brief.furnishing).toContainEqual(['货垛',2,1,2]);
   expect(brief.availableModels).toContain('提灯');
@@ -70,4 +74,29 @@ it('shows actual final-size mix and explicit budget shortfall after new model re
   expect(createAsset.mock.calls[0][0].prompt).toContain('appears 4 times');
   expect(result.diagnostics?.filter(d=>d.code==='scene.object-budget')).toHaveLength(1);
   expect(result.codePlan?.footprintMix?.medium).toBe(4);
+});
+
+it('passes the recommended artist role and scaled dimensions to both Astra stages, preserving measured class',async()=>{
+  const {map,calls,options}=capture();
+  const crate={...models[1],libraryMetadata:{analysisStatus:'ready',recommendedSizeClass:'large',recommendedScale:1.5} as MapAsset['libraryMetadata']};
+  await runMapAgent('农庄，全图 20–40 件',map,[models[0],crate],options);
+  expect(JSON.parse(calls[0][1]).artistSizes).toContainEqual(['货垛','large',3,1.5,3]);
+  expect(calls[1][0]).toContain('["@22334455","货垛",3,1.5,3,"M","L"');
+});
+
+it('carries actual area capacity into both stages when the only large library model is a staircase',async()=>{
+  const {map,calls,options}=capture(JSON.stringify({
+    idea:'入口有交叉，桥下回接',
+    zones:[['a','入口',[-15,0,30,60],.5,[100,10,0],10],['b','作坊',[15,0,30,60],1.5,[95,15,0],12]],
+    routes:[['f','fast','a','b'],['h','hide','a','b']],watch:[0,.5,0]
+  }));
+  const stairs={...models[0],tags:['slot:stairs']};
+  await runMapAgent('热闹市集 200–240 件',map,[stairs,models[1]],options);
+  const brief=JSON.parse(calls[0][1]);
+  expect(brief.footprintBudget).toMatchObject({groundM2:3600,typicalMediumM2:4,largeCandidates:0});
+  expect(calls[0][0]).not.toContain('平地标高也要填0');
+  expect(calls[1][1]).toContain('districts imply 11%');
+  expect(calls[1][1]).toContain('never use a guide to reserve a prop');
+  expect(calls[1][1]).not.toContain('wraps the boundary');
+  expect(calls).toHaveLength(2);
 });

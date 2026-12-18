@@ -39,7 +39,7 @@ import {
 } from './terrainAppearance';
 import { buildMapGrassField, deriveContactAwareGrassMap, grassSurfaceCoverage } from './mapGrassRenderer';
 import { combinedGrassDensity } from '../shared/mapGrass';
-import { fitBoundsToBox, foundationSkinBox } from '../shared/mapFoundation';
+import { fitBoundsToBox, foundationVisualSkinBox } from '../shared/mapFoundation';
 import { calculateModelVisualBounds, type Aabb } from '../shared/modelBounds';
 import { buildFoundationGeometry } from './foundationGeometry';
 import {
@@ -274,7 +274,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   applyTerrainGrassTint(terrain, grassMap, DEFAULT_RUNTIME_GRASS_STYLE, undefined, terrainSurfaceWeight);
   root.add(terrain);
   pickables.push(terrain);
-  let snowLayer = buildTerrainSnowLayer(map, sandFlow.snowSurface, terrain.material as THREE.MeshStandardMaterial);
+  let snowLayer = buildTerrainSnowLayer(map, sandFlow.snowSurface, terrain.material as THREE.MeshStandardMaterial,
+    terrain.geometry.getAttribute('position').array);
   if (snowLayer) root.add(snowLayer);
   const disposeSnowLayer = (): void => {
     snowLayer?.removeFromParent();
@@ -562,7 +563,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       sandFlow.mapSize.set(next.box.size[0], next.box.size[2]);
       updateTerrainSandZones(sandFlow, next);
       disposeSnowLayer();
-      snowLayer = buildTerrainSnowLayer(next, sandFlow.snowSurface, material);
+      snowLayer = buildTerrainSnowLayer(next, sandFlow.snowSurface, material, terrain.geometry.getAttribute('position').array);
       if (snowLayer) root.add(snowLayer);
       rebuildRoadMaterials(next);
       // Blades sample terrain height, so they have to follow the new surface.
@@ -2377,7 +2378,7 @@ async function populateObjectVisuals(
     if (!group) continue;
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
     if (asset) group.userData.assetTags = deriveAssetTags(asset);
-    const skin = object.foundation && asset?.modelJson ? foundationSkinBox(object.foundation) : undefined;
+    const skin = object.foundation && asset?.modelJson ? foundationVisualSkinBox(object.foundation, asset.modelJson) : undefined;
     const visual = skin && asset
       ? await buildFoundationSkin(asset, skin, templates)
       : object.foundation

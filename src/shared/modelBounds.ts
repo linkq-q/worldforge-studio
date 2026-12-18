@@ -55,6 +55,8 @@ export const PLAYER_MODEL_COLLIDER_PROFILE: ModelColliderProfile = {
 
 interface ModelNode {
   id?: string;
+  name?: string;
+  tags?: unknown[];
   parent?: string;
   transform?: {
     pos?: Vec3;
@@ -106,6 +108,41 @@ export function calculateModelHitBounds(modelJson: unknown): Aabb {
 /** Matches the renderer's centered X/Z and floor-aligned Y model group exactly. */
 export function calculateModelVisualBounds(modelJson: unknown): Aabb {
   return calculateModelVisualFrame(modelJson).bounds;
+}
+
+/** Individual side-rail parts in the visual model frame, preserving angled rails and gaps.
+ * Reuse the primitive bounds rather than surrounding a whole railing with one solid wall. */
+export function modelSideRailBoxes(modelJson: unknown): { bounds: Aabb; parts: Vec3[][] } | undefined {
+  const nodes = (modelJson as ModelJson)?.nodes;
+  if (!Array.isArray(nodes)) return;
+  const rail = /扶手|栏杆|护栏|handrail|guardrail|balust(?:er|rade)|banister|(?:^|left|right|[\s_.-])rail(?:ing)?s?(?:$|[\s_.\d-])/i;
+  const labelled = (node: ModelNode) => rail.test(node.id ?? '') || rail.test(node.name ?? '')
+    || (Array.isArray(node.tags) && node.tags.some(tag => typeof tag === 'string'
+      ? rail.test(tag) : tag && typeof tag === 'object' && 'tag' in tag && typeof tag.tag === 'string' && rail.test(tag.tag)));
+  if (!nodes.some(labelled)) return;
+  const byId = new Map<string, ModelNode>();
+  for (const node of nodes) if (node.id) byId.set(node.id, node);
+  const marked = new Set(nodes.filter(labelled));
+  const frame = calculateModelVisualFrame(modelJson);
+  const cache = new Map<ModelNode, NodeTransform>();
+  const parts: Vec3[][] = [];
+  for (const node of nodes) {
+    if (!node.mesh) continue;
+    let ancestor: ModelNode | undefined = node;
+    const visited = new Set<ModelNode>();
+    while (ancestor && !marked.has(ancestor) && !visited.has(ancestor)) {
+      visited.add(ancestor);
+      ancestor = ancestor.parent ? byId.get(ancestor.parent) : undefined;
+    }
+    if (!ancestor || !marked.has(ancestor)) continue;
+    const local = localMeshBounds(node.mesh.type ?? 'box', node.mesh.params ?? {});
+    const world = worldTransformFor(node, byId, cache, new Set());
+    const corners = boundsCorners(local).map(corner => addVec3(transformPoint(corner, world), frame.rootOffset));
+    // A group named "railings" can also include treads. Do not reintroduce them across the walking lane.
+    if (corners.every(([x]) => x <= frame.bounds.min[0] * 0.5)
+      || corners.every(([x]) => x >= frame.bounds.max[0] * 0.5)) parts.push(corners);
+  }
+  return { bounds: frame.bounds, parts };
 }
 
 /** Bounds plus the root translation used by the client to center and floor-align a model. */

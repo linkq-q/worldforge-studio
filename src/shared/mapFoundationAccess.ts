@@ -1,5 +1,6 @@
 import { roomContainsPoint } from './roomOutline';
-import { getMapPlayerMetrics, sampleTerrainHeight, type EditableMap, type MapObject } from './map';
+import { getMapObjectAabbs, getMapPlayerMetrics, sampleTerrainHeight, type EditableMap, type MapObject } from './map';
+import { isPointInsideWaterBody } from './mapWater';
 import {
   foundationBoundary,
   foundationContainsLocalPoint,
@@ -27,6 +28,8 @@ export interface FoundationAccessReport {
   buried: string[];
   /** Worst sampled terrain protrusion near each outdoor flight's axis, not a proof of blockage. */
   rampIntrusions: Array<{ id: string; x: number; z: number; meters: number }>;
+  /** No clear standing spot on three sampled approaches to a new straight flight. */
+  unsafeLandings: Array<{ id: string; end: 'low' | 'high'; x: number; z: number; reason: 'unsupported' | 'blocked' | 'narrow' }>;
   /** Share of each deck's footprint by what lies under it: standing room, crawl gap, or terrain above the top. */
   decks: Record<string, { walkUnder: number; crawl: number; buried: number }>;
   /** Walkable surfaces the walk stepped between, as id pairs; 'ground' is the terrain or room floor. */
@@ -66,10 +69,11 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
       };
     })
     .filter((surface) => Number.isFinite(surface.bounds[0]));
-  const report: FoundationAccessReport = { unreachable: [], lowClearance: [], buried: [], rampIntrusions: [], decks: {}, links: [] };
+  const report: FoundationAccessReport = { unreachable: [], lowClearance: [], buried: [], rampIntrusions: [], unsafeLandings: [], decks: {}, links: [] };
   const links = new Set<string>();
   if (!surfaces.length) return report;
   const { height, radius } = getMapPlayerMetrics(map);
+  if (map.sceneMode === 'outdoor') checkFlightLandings(map, surfaces, radius, height, report);
   const minX = -map.box.size[0] / 2;
   const minZ = -map.box.size[2] / 2;
   const maxX = map.box.size[0] / 2;
@@ -108,7 +112,8 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
         // Reuse the bounded grid. Ignore bank cuts along the sides of a wide flight.
         if (inside && map.sceneMode === 'outdoor' && surface.foundation.top !== 'level') {
           const meters = terrainY - top;
-          if (meters > (intrusions[index]?.meters ?? RAMP_INTRUSION_METERS)) {
+          const tolerance = surface.foundation.walkSurface === 'continuous' ? radius * 0.25 : RAMP_INTRUSION_METERS;
+          if (meters > (intrusions[index]?.meters ?? tolerance)) {
             const angle = surface.foundation.slopeDirection;
             const offset = Math.abs(local[0] * Math.cos(angle) - local[1] * Math.sin(angle));
             if (offset * localScale(surface) <= Math.max(radius, cell * Math.SQRT1_2)) {
@@ -189,6 +194,60 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
     }
   });
   return report;
+}
+
+/** Local clearance check, independent of the coarser flood fill. Test the three lanes separately
+ * so a post at one edge doesn't veto an otherwise open stair. No prop or terrain edits. */
+function checkFlightLandings(
+  map: EditableMap, surfaces: Surface[], radius: number, height: number, report: FoundationAccessReport
+) {
+  const flights = surfaces.filter(s => s.foundation.walkSurface === 'continuous' && s.foundation.top !== 'level'
+    && s.foundation.shape === 'rounded-rectangle' && s.foundation.slopeDirection === 0);
+  if (!flights.length) return;
+  const props = new Set(map.objects.filter(o => !o.foundation && o.behavior?.locomotion !== 'air').map(o => o.id));
+  const boxes = getMapObjectAabbs(map).filter(b => props.has(b.objectId));
+  const tolerance = radius * 0.25;
+  for (const {id, object, foundation} of flights) {
+    const {rotation, scale, size} = object.transform;
+    const sin = Math.sin(rotation[1]), cos = Math.cos(rotation[1]);
+    const span = foundation.width * scale[0] * size[0] / 2 - radius;
+    // Sample the same apron and side lanes as the game probe. Keep the whole capsule off the seam.
+    const apron = Math.max(0.7, radius + 0.25);
+    const lane = Math.max(0, span - 0.08) * 0.85;
+    for (const sign of [-1, 1]) {
+      const [edgeX, edgeZ] = toWorld(object, 0, sign * foundation.depth / 2);
+      const y = object.transform.position[1] + foundationWalkHeight(foundation, 0, sign * foundation.depth / 2) * scale[1] * size[1];
+      const x = edgeX + sign * sin * apron;
+      const z = edgeZ + sign * cos * apron;
+      let supported = false;
+      const clear = span >= 0 && [0, -lane, lane].some(offset => {
+        const cx = x + offset * cos, cz = z - offset * sin;
+        if (Math.abs(cx) + radius > map.box.size[0] / 2 || Math.abs(cz) + radius > map.box.size[2] / 2) return false;
+        if (map.waterBodies.some(w => y <= w.level + 0.02 && isPointInsideWaterBody(w, cx, cz, map))) return false;
+        const ground = sampleTerrainHeight(map, cx, cz);
+        let floor = Math.abs(ground - y) <= tolerance;
+        let blocked = ground > y + tolerance;
+        for (const surface of surfaces) {
+          if (surface.id === id) continue;
+          const [x0,z0,x1,z1] = surface.bounds;
+          if (cx < x0-radius || cx > x1+radius || cz < z0-radius || cz > z1+radius) continue;
+          const top = foundationSurfaceHeightAt(surface.object, cx, cz);
+          if (top !== null && Math.abs(top - y) <= tolerance) floor = true;
+          const [lx,lz] = toLocal(surface.object, cx, cz);
+          if (!foundationContainsLocalPoint(surface.foundation, lx, lz, radius / localScale(surface))) continue;
+          const level = top ?? worldWalkHeight(surface, cx, cz);
+          const bottom = surface.foundation.support === 'deck' ? level - surface.foundation.thickness : -Infinity;
+          if (level > y + tolerance && bottom < y + height) blocked = true;
+        }
+        if (!floor) return false;
+        supported = true;
+        return !blocked && !boxes.some(({min,max}) => max[1] > y + tolerance && min[1] < y + height
+          && Math.max(0, min[0]-cx, cx-max[0])**2 + Math.max(0, min[2]-cz, cz-max[2])**2 < radius**2);
+      });
+      if (!clear) report.unsafeLandings.push({ id, end: sign < 0 ? 'low' : 'high', x, z,
+        reason: span < 0 ? 'narrow' : supported ? 'blocked' : 'unsupported' });
+    }
+  }
 }
 
 /** Walkable top height of a foundation object at a world XZ point, or null when the point is off its footprint. */

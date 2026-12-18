@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { sampleTerrainHeight, type EditableMap } from '../shared/map';
-import { isPointInsidePlayableArea } from '../shared/mapLayout';
+import { isPointInsidePlayableArea, pointInPolygon } from '../shared/mapLayout';
+import { buildTerraceMesh, isTerraceTerrain } from '../shared/terrainTerrace';
 import { visualZoneWeight } from '../shared/visualDirection';
 
 /** R: coverage, G: shallow wind-shaped relief, B: grain roughness. No geometry. */
@@ -15,7 +16,14 @@ export function createTerrainSnowTexture(map: EditableMap): THREE.DataTexture {
     for (let col = 0; col < size; col += 1) {
       const x = ((col + 0.5) / size - 0.5) * map.box.size[0];
       let coverage = 0;
-      for (const zone of snow) coverage = Math.max(coverage, visualZoneWeight(zone, x, z));
+      // The usual inward feather leaves bare strips along the map rim and every shared polygon edge.
+      for (const zone of snow) {
+        const weight = zone.region?.kind === 'polygon'
+          ? (pointInPolygon(x, z, zone.region.points) ? zone.intensity : 0)
+          : visualZoneWeight(zone, x, z);
+        coverage = Math.max(coverage, weight);
+        if (coverage === 1) break;
+      }
       let road = 0;
       if (coverage > 0) for (const zone of exposed) road = Math.max(road, visualZoneWeight(zone, x, z));
       const warp = Math.sin(x * 0.19 + phase) * 1.6 + Math.sin(z * 0.24 - phase);
@@ -39,42 +47,45 @@ export function createTerrainSnowTexture(map: EditableMap): THREE.DataTexture {
 }
 
 
-export const SNOW_LAYER_THICKNESS = 0.125;
+// Props and players stand on the original terrain. Leave low ski gear visible above the dusting.
+export const SNOW_LAYER_THICKNESS = 1 / 32;
 
 /** One continuous skin with shared top vertices and side faces only at its boundary. */
 export function buildTerrainSnowLayer(
   map: EditableMap,
   field: THREE.DataTexture,
-  terrainMaterial: THREE.MeshStandardMaterial
+  terrainMaterial: THREE.MeshStandardMaterial,
+  terrainPositions?: ArrayLike<number>
 ): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null {
   if (field.image.width === 1 || map.sceneMode === 'indoor') return null;
   const textureSize = field.image.width;
   const data = field.image.data as Uint8Array;
   const nx = Math.min(256, Math.ceil(map.box.size[0] / 0.5));
   const nz = Math.min(256, Math.ceil(map.box.size[2] / 0.5));
+  const terrace = isTerraceTerrain(map);
   type Point = { x: number; z: number; mask: number; relief: number };
   const sample = (x: number, z: number): Point => {
     const col = Math.max(0, Math.min(textureSize - 1, Math.floor((x / map.box.size[0] + 0.5) * textureSize)));
     const row = Math.max(0, Math.min(textureSize - 1, Math.floor((z / map.box.size[2] + 0.5) * textureSize)));
     const offset = (row * textureSize + col) * 4;
-    return { x, z, mask: isPointInsidePlayableArea(map.layout, map.box.size, x, z) ? data[offset] / 255 : 0,
+    return { x, z, mask: terrace || isPointInsidePlayableArea(map.layout, map.box.size, x, z) ? data[offset] / 255 : 0,
       relief: data[offset + 1] / 255 };
   };
   const positions: number[] = [], colors: number[] = [], uvs: number[] = [], indices: number[] = [];
   const vertexIds = new Map<string, number>();
   const edges = new Map<string, { a: number; b: number; count: number }>();
-  const vertex = (point: Point): number => {
-    const key = `${point.x.toFixed(5)},${point.z.toFixed(5)}`;
+  const vertex = (point: Point, level?: number): number => {
+    const key = `${point.x.toFixed(5)},${point.z.toFixed(5)},${level ?? ''}`;
     const known = vertexIds.get(key);
     if (known !== undefined) return known;
     const id = positions.length / 3;
     vertexIds.set(key, id);
-    positions.push(point.x, sampleTerrainHeight(map, point.x, point.z) + SNOW_LAYER_THICKNESS, point.z);
+    positions.push(point.x, (level ?? sampleTerrainHeight(map, point.x, point.z)) + SNOW_LAYER_THICKNESS, point.z);
     colors.push(0.76 + point.relief * 0.17, 0.84 + point.relief * 0.12, 0.92 + point.relief * 0.07);
     uvs.push(point.x / map.box.size[0] + 0.5, point.z / map.box.size[2] + 0.5);
     return id;
   };
-  const triangle = (points: Point[]): void => {
+  const triangle = (points: Point[], level?: number): void => {
     const clipped: Point[] = [];
     for (let i = 0; i < 3; i += 1) {
       const a = points[i], b = points[(i + 1) % 3];
@@ -86,7 +97,7 @@ export function buildTerrainSnowLayer(
       }
     }
     if (clipped.length < 3) return;
-    const ids = clipped.map(vertex);
+    const ids = clipped.map(point => vertex(point, level));
     for (let i = 1; i < ids.length - 1; i += 1) indices.push(ids[0], ids[i], ids[i + 1]);
     for (let i = 0; i < ids.length; i += 1) {
       const a = ids[i], b = ids[(i + 1) % ids.length];
@@ -96,14 +107,37 @@ export function buildTerrainSnowLayer(
       else edges.set(key, { a, b, count: 1 });
     }
   };
-  const grid: Point[] = [];
-  for (let z = 0; z <= nz; z += 1) for (let x = 0; x <= nx; x += 1) {
-    grid.push(sample((x / nx - 0.5) * map.box.size[0], (z / nz - 0.5) * map.box.size[2]));
-  }
-  for (let z = 0; z < nz; z += 1) for (let x = 0; x < nx; x += 1) {
-    const a = z * (nx + 1) + x, b = a + 1, c = a + nx + 1, d = c + 1;
-    triangle([grid[a], grid[c], grid[b]]);
-    triangle([grid[b], grid[c], grid[d]]);
+  if (terrace) {
+    // Reuse the renderer's flat top triangles. A cliff has two heights at the same x,z.
+    const tops = terrainPositions ?? buildTerraceMesh(map,
+      (x, z) => isPointInsidePlayableArea(map.layout, map.box.size, x, z)).tops;
+    const pitch = Math.max(0.5, map.box.size[0] / nx, map.box.size[2] / nz);
+    const mid = (a: Point, b: Point) => sample((a.x + b.x) / 2, (a.z + b.z) / 2);
+    // Keep openings for paths narrower than a terrain cell.
+    const cover = (a: Point, b: Point, c: Point, y: number): void => {
+      const width = Math.max(a.x, b.x, c.x) - Math.min(a.x, b.x, c.x);
+      const depth = Math.max(a.z, b.z, c.z) - Math.min(a.z, b.z, c.z);
+      if (Math.max(width, depth) <= pitch + 1e-5) return triangle([a, b, c], y);
+      const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+      cover(a, ab, ca, y);
+      cover(ab, b, bc, y);
+      cover(ca, bc, c, y);
+      cover(ab, bc, ca, y);
+    };
+    for (let i = 0; i < tops.length; i += 9) {
+      cover(sample(tops[i], tops[i + 2]), sample(tops[i + 3], tops[i + 5]),
+        sample(tops[i + 6], tops[i + 8]), tops[i + 1]);
+    }
+  } else {
+    const grid: Point[] = [];
+    for (let z = 0; z <= nz; z += 1) for (let x = 0; x <= nx; x += 1) {
+      grid.push(sample((x / nx - 0.5) * map.box.size[0], (z / nz - 0.5) * map.box.size[2]));
+    }
+    for (let z = 0; z < nz; z += 1) for (let x = 0; x < nx; x += 1) {
+      const a = z * (nx + 1) + x, b = a + 1, c = a + nx + 1, d = c + 1;
+      triangle([grid[a], grid[c], grid[b]]);
+      triangle([grid[b], grid[c], grid[d]]);
+    }
   }
   if (!indices.length) return null;
   for (const { a, b, count } of edges.values()) {

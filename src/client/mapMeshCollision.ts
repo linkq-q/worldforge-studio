@@ -390,7 +390,7 @@ export function buildMapMeshCollisionWorld(
     if (object.foundation) {
       const skin = asset?.modelJson ? foundationSkinBox(object.foundation) : undefined;
       if (skin && asset) {
-        // A library skin collides as its own mesh, fitted to the slot exactly as the renderer draws it.
+        // Historical skins and flat platforms keep their fitted mesh. Continuous flights use the walk geometry below.
         const fit = fitBoundsToBox(calculateModelVisualBounds(asset.modelJson), skin);
         const local = new THREE.Matrix4().compose(new THREE.Vector3(...fit.offset), new THREE.Quaternion(), new THREE.Vector3(...fit.scale));
         instances.push(createModelCollisionInstance(instanceId(`map:${object.id}`), 'scene', asset.modelJson, worldMatrix.clone().multiply(local)));

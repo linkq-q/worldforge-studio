@@ -1,4 +1,4 @@
-import type { Aabb } from './modelBounds';
+import { inspectModelSpace, type Aabb } from './modelBounds';
 
 export const MAP_FOUNDATION_SHAPES = ['capsule', 'rounded-rectangle', 'polygon', 'path'] as const;
 export const MAP_FOUNDATION_TOPS = ['level', 'slope', 'steps'] as const;
@@ -12,6 +12,8 @@ export type MapFoundationSupport = typeof MAP_FOUNDATION_SUPPORTS[number];
 export interface MapFoundation {
   shape: MapFoundationShape;
   top: MapFoundationTop;
+  /** New generated flights opt in. Historical skinned foundations keep their fitted mesh collision. */
+  walkSurface?: 'continuous';
   support?: MapFoundationSupport;
   /** Missing on historical decks, which always had terrain posts. */
   posts?: 'none' | 'corners' | 'terrain';
@@ -48,6 +50,8 @@ export function normalizeMapFoundation(value: unknown): MapFoundation | undefine
   return {
     shape,
     top: MAP_FOUNDATION_TOPS.includes(input.top as MapFoundationTop) ? input.top as MapFoundationTop : 'level',
+    ...(input.walkSurface === 'continuous' && (input.top === 'steps' || input.top === 'slope')
+      ? { walkSurface: 'continuous' as const } : {}),
     support: input.support === 'deck' ? 'deck' : 'solid',
     ...(input.support === 'deck' && (input.posts === 'none' || input.posts === 'corners' || input.posts === 'terrain')
       ? {posts:input.posts} : {}),
@@ -93,11 +97,14 @@ export function foundationTopHeight(foundation: MapFoundation, x: number, z: num
   return 0;
 }
 
-/**
- * Box a library asset fills when it skins this slot (stairs, ramp, deck, platform). Assets are authored rising
- * toward local +Z, so a stair model's low end meets the slot's low end. The fitted model is also its collider.
- */
+/** Shared collision entrypoint for the editor and game. Undefined selects procedural walk geometry. */
 export function foundationSkinBox(foundation: MapFoundation): Aabb | undefined {
+  return foundation.walkSurface === 'continuous' && foundation.top !== 'level'
+    ? undefined : foundationVisualSkinBox(foundation);
+}
+
+/** Visual slot fit, independent of collision. A flight skin is authored rising toward local +Z. */
+export function foundationVisualSkinBox(foundation: MapFoundation, modelJson?: unknown): Aabb | undefined {
   // shortcut: path foundations (sea walls) keep procedural geometry; skin them per segment if a library needs it.
   if (foundation.shape === 'path') return undefined;
   const points = foundationBoundary(foundation);
@@ -106,10 +113,40 @@ export function foundationSkinBox(foundation: MapFoundation): Aabb | undefined {
   const minTop = Math.min(...tops);
   const bottom = foundation.support === 'deck' ? minTop - foundation.thickness
     : foundation.top === 'level' ? -foundation.maxThickness : minTop;
-  return {
+  const slot: Aabb = {
     min: [Math.min(...points.map((point) => point[0])), bottom, Math.min(...points.map((point) => point[1]))],
     max: [Math.max(...points.map((point) => point[0])), Math.max(...tops), Math.max(...points.map((point) => point[1]))]
   };
+  if (modelJson && foundation.walkSurface === 'continuous' && foundation.top === 'steps') fitTreadHeights(slot, modelJson);
+  return slot;
+}
+
+/** Fit broad, ascending tread tops to the walking line. A rail is allowed to extend above the slot.
+ * Sparse, flat, descending or irregular models keep the existing full-bounds fit. */
+function fitTreadHeights(slot: Aabb, modelJson: unknown): void {
+  const { localBounds, parts } = inspectModelSpace(modelJson);
+  if (!localBounds) return;
+  const wide = parts.filter(p => p.flatBoxTop && p.min[0] <= localBounds.min[0] / 2 && p.max[0] >= localBounds.max[0] / 2);
+  const samples: Array<{ y: number; t: number }> = [];
+  for (let i = 0; i < 32; i++) {
+    const t = (i + 0.5) / 32;
+    const z = localBounds.min[2] + t * (localBounds.max[2] - localBounds.min[2]);
+    let y = -Infinity;
+    for (const p of wide) if (z >= p.min[2] && z <= p.max[2]) y = Math.max(y, p.max[1]);
+    if (Number.isFinite(y)) samples.push({y, t});
+  }
+  const height = localBounds.max[1] - localBounds.min[1];
+  if (samples.length < 22 || height < 0.01 || samples.at(-1)!.y - samples[0].y < height * 0.4) return;
+  // Least-squares t = a*y + b. Match the centre of each tread, not the steep riser.
+  const meanY = samples.reduce((sum,p) => sum + p.y, 0) / samples.length;
+  const meanT = samples.reduce((sum,p) => sum + p.t, 0) / samples.length;
+  const a = samples.reduce((sum,p) => sum + (p.y - meanY) * (p.t - meanT), 0)
+    / samples.reduce((sum,p) => sum + (p.y - meanY) ** 2, 0);
+  const b = meanT - a * meanY;
+  if (!(a > 0) || samples.some(p => Math.abs(a * p.y + b - p.t) > 0.12)) return;
+  const rise = slot.max[1] - slot.min[1];
+  slot.min[1] += b * rise;
+  slot.max[1] = slot.min[1] + a * height * rise;
 }
 
 /** Scale and offset that map a model's bounds onto a target box, per axis. */
@@ -333,4 +370,65 @@ function wrapAngle(value: number): number {
 
 function clonePoint(point: [number, number]): [number, number] {
   return [point[0], point[1]];
+}
+
+export const DECK_POST_SIZE = 0.28;
+const POST_SPACING = 3;
+const POST_INSET = 0.3;
+
+/** Local post centres used both for deck geometry and furniture clearance. */
+export function deckPostCenters(foundation: MapFoundation, ring = foundationBoundary(foundation)): [number, number][] {
+  if (foundation.posts === 'none') return [];
+  const count = ring.length;
+  if (count < 3) return [];
+  const area = ring.reduce((sum, [x, z], index) => {
+    const [nx, nz] = ring[(index + 1) % count];
+    return sum + x * nz - nx * z;
+  }, 0);
+  const inward = area > 0 ? 1 : -1;
+  const normal = (a: [number, number], b: [number, number]): [number, number] => {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [-(b[1] - a[1]) / length * inward, (b[0] - a[0]) / length * inward];
+  };
+  const turns = ring.map((point, index) => {
+    const previous = ring[(index - 1 + count) % count];
+    const next = ring[(index + 1) % count];
+    const a = Math.atan2(point[1] - previous[1], point[0] - previous[0]);
+    const b = Math.atan2(next[1] - point[1], next[0] - point[0]);
+    return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+  });
+  let corners = ring.map((_, index) => index).filter((index) => turns[index] > Math.PI / 4);
+  // Curved outlines (capsules, rounded paths) have no sharp corners: space posts evenly from vertex 0.
+  if (corners.length < 2) corners = [0];
+  const posts: Array<[number, number]> = [];
+  corners.forEach((corner, cornerIndex) => {
+    const end = corners[(cornerIndex + 1) % corners.length];
+    const chain: Array<[number, number]> = [ring[corner]];
+    for (let index = (corner + 1) % count; ; index = (index + 1) % count) {
+      chain.push(ring[index]);
+      if (index === end) break;
+    }
+    const lengths = chain.slice(1).map((point, index) => Math.hypot(point[0] - chain[index][0], point[1] - chain[index][1]));
+    const total = lengths.reduce((sum, value) => sum + value, 0);
+    const segments = foundation.posts === 'corners' ? (corners.length === 1 ? 4 : 1)
+      : Math.max(1, Math.ceil(total / POST_SPACING));
+    for (let segment = 0; segment < segments; segment += 1) {
+      let distance = total * segment / segments;
+      let edge = 0;
+      while (edge < lengths.length - 1 && distance > lengths[edge]) distance -= lengths[edge++];
+      const a = chain[edge];
+      const b = chain[edge + 1];
+      const t = lengths[edge] > 0 ? distance / lengths[edge] : 0;
+      let [nx, nz] = normal(a, b);
+      if (segment === 0 && edge === 0) {
+        // Corner posts sit on the bisector of both edges.
+        const previous = ring[(corner - 1 + count) % count];
+        const [px, pz] = normal(previous, a);
+        const length = Math.hypot(nx + px, nz + pz) || 1;
+        [nx, nz] = [(nx + px) / length, (nz + pz) / length];
+      }
+      posts.push([a[0] + (b[0] - a[0]) * t + nx * POST_INSET, a[1] + (b[1] - a[1]) * t + nz * POST_INSET]);
+    }
+  });
+  return posts;
 }

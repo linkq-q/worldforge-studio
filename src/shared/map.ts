@@ -40,7 +40,7 @@ import {
 import { normalizeMapGuides, type MapGuide } from './mapGuide';
 import { normalizeMapDesignSemantics, type MapCompositionLayer, type MapDesignSemantics } from './mapDesign';
 import { isTerraceTerrain, sampleTerraceHeight } from './terrainTerrace';
-import { foundationLocalColliderBoxes, foundationSkinBox, normalizeMapFoundation, type MapFoundation } from './mapFoundation';
+import { foundationLocalColliderBoxes, foundationVisualSkinBox, normalizeMapFoundation, type MapFoundation } from './mapFoundation';
 
 export type MapSurface = 'floor' | 'ceiling' | 'north' | 'south' | 'east' | 'west' | 'terrain';
 export type TerrainBrushMode = 'raise' | 'lower' | 'flatten' | 'smooth';
@@ -1560,7 +1560,7 @@ export function getMapObjectVisualAabbs(map: EditableMap): MapObjectAabb[] {
     if (!world) continue;
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
     // A skinned foundation is drawn stretched over its slot, not at the asset's raw size.
-    const skin = object.foundation && asset ? foundationSkinBox(object.foundation) : undefined;
+    const skin = object.foundation && asset ? foundationVisualSkinBox(object.foundation, asset.modelJson) : undefined;
     const local = skin ?? (asset ? calculateModelVisualBounds(asset.modelJson) : FALLBACK_OBJECT_BOUNDS);
     const transformed = transformBounds(local, world);
     boxes.push({ objectId: object.id, min: transformed.min, max: transformed.max });
