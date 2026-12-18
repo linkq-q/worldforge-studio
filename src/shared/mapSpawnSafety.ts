@@ -9,7 +9,7 @@ import {
   type EditableMap
 } from './map';
 import { terrainSlopeDegrees } from './mapTerrainAnalysis';
-import { isNearWater } from './mapWater';
+import { distanceToWater, isPointInsideWaterBody } from './mapWater';
 import { isPointInsidePlayableArea } from './mapLayout';
 import { roomContainsPoint } from './roomOutline';
 
@@ -33,7 +33,22 @@ export function isSpawnPositionSafe(map: EditableMap, x: number, z: number, foot
       z + Math.sin(angle) * radius
     )) return false;
   }
-  if (onTerrain && isNearWater(map, x, z, radius + 0.2)) return false;
+  if (onTerrain && map.waterBodies.length) {
+    // Shore clearance is horizontal. Low, flat islands can be entirely dry even
+    // when their elevation above sea level is less than the character radius.
+    const margin = radius + 0.2;
+    if (distanceToWater(map, x, z) <= margin) return false;
+    for (const sea of map.waterBodies) {
+      if (sea.type !== 'ocean') continue;
+      if (isPointInsideWaterBody(sea, x, z, map)) return false;
+      for (let i = 0; i < 16; i++) {
+        const angle = i * Math.PI / 8;
+        const dx = Math.cos(angle), dz = Math.sin(angle);
+        if (isPointInsideWaterBody(sea, x + dx * radius, z + dz * radius, map) ||
+            isPointInsideWaterBody(sea, x + dx * margin, z + dz * margin, map)) return false;
+      }
+    }
+  }
   if (onTerrain && terrainSlopeDegrees(map, x, z) > PLAYER_MAX_WALKABLE_SLOPE) return false;
   const roomWalls = getRoomShellAabbs(map).filter((obstacle) => (
     !obstacle.objectId.includes(':floor:') && !obstacle.objectId.includes(':ceiling:')

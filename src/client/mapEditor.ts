@@ -86,6 +86,8 @@ import {
   renderMapDesignSummary,
   renderMapGenerationFailure
 } from './mapCompositionPanel';
+import { manduckDraftMap, openManduckRoutes } from './manduckRouteView';
+import './manduckRouteView.css';
 import {
   bindMaterialTagScenePanel,
   renderMaterialTagScenePanel
@@ -531,7 +533,9 @@ class MapEditor {
   private mapAiReuseExistingAssets = false;
   private mapAiConfirmCompositionPlan = false;
   private pendingCompositionPlan: SceneCompositionPlan | null = null;
-  private pendingCodeSuggestion: MapAiSuggestion | null = null;
+  // The separate asset browser may switch libraries while a draft is pending.
+  private pendingCode: { suggestion: MapAiSuggestion; prompt: string; assetLibraryId: string; reuseExistingAssets: boolean } | null = null;
+  private get pendingCodeSuggestion() { return this.pendingCode?.suggestion ?? null; }
   private codePlanPreviewPayload: CodePlanPreviewPayload | null = null;
   private codePlanSaved = false;
   private activeAssetLibraryId = '';
@@ -1467,7 +1471,9 @@ class MapEditor {
           this.mapAiGameplayProfile = plan.options.gameplayProfile ?? 'generic';
           this.revisionOverride = plan.options.codeRevisionMode;
           this.mapAiCodeSpatialPolicy = plan.options.codeSpatialPolicy ?? 'diagnose';
-          this.pendingCodeSuggestion = plan.suggestion;
+          if (savedMap.sceneMode === 'outdoor') this.mapAiUseSceneAgent = true;
+          this.pendingCode = { suggestion: plan.suggestion, prompt: plan.prompt,
+            assetLibraryId: plan.options.assetLibraryId, reuseExistingAssets: plan.options.reuseExistingAssets };
           this.codePlanSaved = true;
           if (plan.preview) this.showCodePlanPreview(plan.preview);
           this.state.message = '已恢复本地保存的规划，可直接继续生成或重新规划';
@@ -1895,6 +1901,8 @@ class MapEditor {
       || Boolean(this.pendingCompositionPlan || this.pendingCodeSuggestion) || !hasRefinableMapContent(map);
     const mapAiOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="map-ai"]')?.open ?? true;
     const advancedOpen = host.querySelector('#map-ai-code-prompt-mode')?.closest('details')?.open ?? false;
+    const planLibrary = this.pendingCode?.assetLibraryId ?? this.activeAssetLibraryId;
+    const planReuse = this.pendingCode?.reuseExistingAssets ?? this.mapAiReuseExistingAssets;
     const layoutHtml = map.sceneMode === 'indoor' ? '' : this.renderMapLayoutHtml(map);
     if (layoutHost) layoutHost.innerHTML = layoutHtml;
     host.innerHTML = `
@@ -1940,6 +1948,7 @@ class MapEditor {
         </details>` : ''}
         <details class="map-ai-advanced" ${advancedOpen ? 'open' : ''}>
           <summary>高级设置</summary>
+        <fieldset style="display:contents" ${this.pendingCode ? 'disabled' : ''}>
         <label class="field compact">
           <span>焦点偏好（可选）</span>
           <input id="map-ai-focus-prompt" maxlength="300" value="${escapeHtml(this.mapAiFocusPrompt)}" placeholder="例如：长廊、主楼，留空则由 AI 决定" ${this.state.busy ? 'disabled' : ''} />
@@ -2001,13 +2010,13 @@ class MapEditor {
           </label>` : ''}
           <label class="field compact map-ai-toggle">
             <span>允许使用所选资产库</span>
-            <input id="map-ai-reuse-assets" type="checkbox" ${this.mapAiReuseExistingAssets ? 'checked' : ''} ${this.state.busy || !this.activeAssetLibraryId ? 'disabled' : ''} />
+            <input id="map-ai-reuse-assets" type="checkbox" ${planReuse ? 'checked' : ''} ${this.state.busy || !planLibrary ? 'disabled' : ''} />
           </label>
           <label class="field compact">
             <span>本次使用的资产库</span>
             <select id="map-ai-asset-library" ${this.state.busy || this.state.assetLibraries.length === 0 ? 'disabled' : ''}>
               ${this.state.assetLibraries.length === 0 ? '<option value="">尚未创建资产库</option>' : this.state.assetLibraries.map((library) => `
-                <option value="${library.id}" ${library.id === this.activeAssetLibraryId ? 'selected' : ''}>${escapeHtml(library.name)} · ${library.assetIds.length} 个</option>
+                <option value="${library.id}" ${library.id === planLibrary ? 'selected' : ''}>${escapeHtml(library.name)} · ${library.assetIds.length} 个</option>
               `).join('')}
             </select>
           </label>
@@ -2027,6 +2036,7 @@ class MapEditor {
             </select>
           </label>` : ''}
         </div>
+        </fieldset>
         </details>
         <div class="map-ai-controls">
           <button id="generate-map-ai" ${generationBlocked ? 'disabled' : ''}>${map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent ? '先生成灰盒构图' : map.sceneMode === 'indoor' && this.mapAiConfirmCompositionPlan ? '先生成室内规划' : '生成新规划'}</button>
@@ -2124,6 +2134,27 @@ class MapEditor {
       ` : ''}
     `;
     if (layoutHost) this.bindMapLayoutPanel(layoutHost, map);
+    host.querySelector<HTMLButtonElement>('[data-manduck-routes]')?.addEventListener('click', async event => {
+      const preview = this.mapAiPreviewMap;
+      const pending = this.pendingCodeSuggestion;
+      const report = (preview ? suggestion : pending)?.codePlan?.manduckReport;
+      if (!report) return;
+      let draft: EditableMap | undefined;
+      if (!preview && pending) {
+        const button = event.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        try {
+          await this.loadPlanModels(pending);
+          draft = manduckDraftMap(this.mapWithEditorAssets(map), pending, this.codePlanPreviewPayload);
+        } catch {
+          // A historical plan may no longer replay. The saved routes are still useful on their own.
+        } finally {
+          button.disabled = false;
+        }
+        if (pending !== this.pendingCodeSuggestion || this.mapAiPreviewMap || this.state.map !== map) return;
+      }
+      openManduckRoutes(report, preview ?? draft, preview ? '实际落位' : '灰盒规划');
+    });
     host.querySelector<HTMLSelectElement>('#map-ai-draft-density')?.addEventListener('change', event => {
       this.mapAiDraftDensity = Number((event.target as HTMLSelectElement).value);
       this.renderMapAiPanel();
@@ -2286,7 +2317,7 @@ class MapEditor {
     host.querySelector('#discard-code-plan')?.addEventListener('click', () => {
       if (this.state.busy) return;
       const mapId = this.state.map?.id;
-      this.pendingCodeSuggestion = null;
+      this.pendingCode = null;
       this.codePlanSaved = false;
       this.clearCodePlanPreview();
       this.state.message = '已放弃灰盒规划，可以修改提示词后重试';
@@ -2296,7 +2327,7 @@ class MapEditor {
     host.querySelector('#regenerate-code-plan')?.addEventListener('click', () => {
       if (this.state.busy) return;
       const mapId = this.state.map?.id;
-      this.pendingCodeSuggestion = null;
+      this.pendingCode = null;
       this.codePlanSaved = false;
       if (mapId) void deleteBrowserMapPlan(mapId).catch((error) => console.warn('无法删除本地规划', error));
       void this.generateCompositionPlanPreview();
@@ -2851,22 +2882,22 @@ class MapEditor {
 
   private async saveCodePlan(): Promise<void> {
     const map = this.state.map;
-    const suggestion = this.pendingCodeSuggestion;
-    if (!map || !suggestion?.codePlan?.code || this.state.busy) return;
+    const pending = this.pendingCode;
+    if (!map || !pending?.suggestion.codePlan?.code || this.state.busy) return;
     try {
       await saveBrowserMapPlan({
         mapId: map.id,
         baseUpdatedAt: map.updatedAt,
         updatedAt: Date.now(),
-        prompt: this.mapAiPrompt,
-        suggestion,
+        prompt: pending.prompt,
+        suggestion: pending.suggestion,
         preview: this.codePlanPreviewPayload,
         options: {
           focusPrompt: this.mapAiFocusPrompt,
           minNewAssets: this.mapAiMinNewAssets,
           maxNewAssets: this.mapAiMaxNewAssets,
-          reuseExistingAssets: this.mapAiReuseExistingAssets,
-          assetLibraryId: this.activeAssetLibraryId,
+          reuseExistingAssets: pending.reuseExistingAssets,
+          assetLibraryId: pending.assetLibraryId,
           paletteId: this.mapAiPaletteId,
           codePromptMode: this.mapAiCodePromptMode,
           gameplayProfile: this.gameplayProfile(map),
@@ -3116,6 +3147,8 @@ class MapEditor {
     this.clearCodePlanPreview();
     this.startMapAgentProgressTimer();
     const stageName = map.sceneMode === 'indoor' ? '室内功能规划' : '室外灰盒构图';
+    const assetLibraryId = this.activeAssetLibraryId;
+    const reuseExistingAssets = this.mapAiReuseExistingAssets;
     this.setBusy(true, `AI 正在生成${stageName}与资产清单...`);
     this.renderMapAiPanel();
     try {
@@ -3127,8 +3160,8 @@ class MapEditor {
             prompt,
             provider: this.mapAiProvider,
             assetProvider: this.mapAiAssetProvider || undefined,
-            reuseExistingAssets: this.mapAiReuseExistingAssets,
-            assetLibraryId: this.mapAiReuseExistingAssets ? this.activeAssetLibraryId : undefined,
+            reuseExistingAssets,
+            assetLibraryId: reuseExistingAssets ? assetLibraryId : undefined,
             minNewAssets: this.mapAiMinNewAssets,
             maxNewAssets: this.mapAiMaxNewAssets,
             paletteId: this.mapAiPaletteId || undefined,
@@ -3152,7 +3185,7 @@ class MapEditor {
         (plan) => this.showCodePlanPreview(plan)
       );
       if (!suggestion.codePlan?.code) throw new Error('灰盒规划未返回可确认的场景 Code');
-      this.pendingCodeSuggestion = suggestion;
+      this.pendingCode = { suggestion, prompt, assetLibraryId, reuseExistingAssets };
       this.codePlanSaved = false;
       updateAgentProgress(this.mapAgentProgress, { phase: 'complete', label: `${stageName}与资产清单已生成，等待确认` });
       this.state.message = `${stageName}已生成；确认前不会生成任何 3D 资产`;
@@ -3185,7 +3218,8 @@ class MapEditor {
     const mode = quick ? 'refine' : action;
     if (quick && (this.mapAiSuggestion || this.pendingCodeSuggestion || this.pendingCompositionPlan)) return;
     const map = this.state.map;
-    const prompt = (promptOverride ?? this.mapAiPrompt).trim();
+    const approved = approvedCode ? this.pendingCode : null;
+    const prompt = (approved?.prompt ?? promptOverride ?? this.mapAiPrompt).trim();
     if (!map || !prompt || this.state.busy) return;
     if (!automatic && !visualRepair) this.mapAiVisualReviewCompleted = false;
     if (this.state.dirty) {
@@ -3228,8 +3262,9 @@ class MapEditor {
             provider: this.mapAiProvider,
             ...(quick ? { quickEdit: true, expectedVersion: map.version } : {}),
             assetProvider: this.mapAiAssetProvider || undefined,
-            reuseExistingAssets: this.mapAiReuseExistingAssets,
-            assetLibraryId: this.mapAiReuseExistingAssets ? this.activeAssetLibraryId : undefined,
+            reuseExistingAssets: approved?.reuseExistingAssets ?? this.mapAiReuseExistingAssets,
+            assetLibraryId: (approved?.reuseExistingAssets ?? this.mapAiReuseExistingAssets)
+              ? (approved?.assetLibraryId ?? this.activeAssetLibraryId) : undefined,
             minNewAssets: visualRepair ? 0 : this.mapAiMinNewAssets,
             maxNewAssets: visualRepair ? 0 : this.mapAiMaxNewAssets,
             targetVisualZoneId: mode === 'refine' ? this.mapAiTargetVisualZoneId || undefined : undefined,
@@ -3329,7 +3364,7 @@ class MapEditor {
       this.mapAiLastFailure = null;
       this.mapAiReplayToken = null;
       this.pendingCompositionPlan = null;
-      this.pendingCodeSuggestion = null;
+      this.pendingCode = null;
       this.codePlanSaved = false;
       const previewBase = baseWasSaved ? this.state.map ?? map : map;
       this.mapAiPreviewMap = applyMapOperations(this.mapWithEditorAssets(previewBase), combinedSuggestion.operations);
@@ -3881,7 +3916,7 @@ class MapEditor {
     this.mapAiLastFailure = null;
     this.mapAiReplayToken = null;
     this.pendingCompositionPlan = null;
-    this.pendingCodeSuggestion = null;
+    this.pendingCode = null;
     this.codePlanSaved = false;
     this.clearCodePlanPreview();
     this.mapAiPreviewMap = null;

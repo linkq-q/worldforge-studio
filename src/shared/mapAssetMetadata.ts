@@ -5,7 +5,7 @@ export type AssetSlot = 'stairs' | 'ramp' | 'deck' | 'platform';
 
 // Older library saves removed colons from tags.
 const SLOT_TAG = /^slot:?(stairs|ramp|deck|platform)$/;
-type SlotSource = { name?: string; tags?: string[]; libraryMetadata?: { tags?: string[] } };
+type SlotSource = { name?: string; tags?: string[]; libraryMetadata?: { tags?: string[]; landmark?: boolean } };
 
 export function assetSlots(asset: SlotSource, inferName = true): AssetSlot[] {
   for (const tags of [asset.libraryMetadata?.tags, asset.tags]) {
@@ -23,10 +23,35 @@ export function assetSlots(asset: SlotSource, inferName = true): AssetSlot[] {
   return [];
 }
 
+const roles = ['anchor','host','screen','seat','detail','terrain','structure','prop'] as const;
+type SpatialRole = typeof roles[number];
+
+function artistRole(asset: SlotSource): SpatialRole | undefined {
+  for (const tags of [asset.libraryMetadata?.tags,asset.tags]) {
+    const role = roles.find(role=>tags?.includes('role-'+role));
+    if (role) return role;
+  }
+}
+
+/** Semantic preference only. Never grants walkable surfaces or modifies collision. */
+export function assetSpatialRole(asset: SlotSource): SpatialRole {
+  if (assetSlots(asset).length) return 'structure';
+  if (asset.libraryMetadata?.landmark) return 'anchor';
+  const given = artistRole(asset);
+  if (given) return given;
+  const name=asset.name ?? '';
+  if (/桌|柜台|工作台|案板|table|counter/i.test(name)) return 'host';
+  if (/椅|凳|chair|stool/i.test(name)) return 'seat';
+  if (/书架|货架|衣柜|屏风|高柜|shelf|cabinet/i.test(name)) return 'screen';
+  return 'prop';
+}
+
 /** Semantic analysis must not silently reassign the artist's structural slots. */
 export function withAssetSlots(asset: SlotSource, tags: unknown = asset.tags): string[] {
   const plain = normalizeAssetTags(Array.isArray(tags) ? tags : asset.tags) ?? [];
-  return [...assetSlots(asset, false).map((slot) => 'slot:' + slot), ...plain.filter((tag) => !SLOT_TAG.test(tag))].slice(0, 16);
+  const role = artistRole(asset);
+  const other = plain.filter(tag => !SLOT_TAG.test(tag) && (!role || !tag.startsWith('role-')));
+  return [...(role ? ['role-'+role] : []), ...assetSlots(asset, false).map((slot) => 'slot:' + slot), ...other].slice(0, 16);
 }
 
 export interface MapAssetLight {

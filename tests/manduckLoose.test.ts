@@ -57,3 +57,27 @@ it('rejects a higher flat terrace and a steep footprint at the original center e
   map.terrain.heights = map.terrain.heights.map((_, i) => 10 + (Math.floor(i / n) / (map.terrain.resolutionZ - 1) - .5) * 40);
   expect(findLooseSite(map, box, 1, [strip])).toBeUndefined();
 });
+
+const zone = { id: 'east', name: '东厅', x: 0, y: 1, z: 0, width: 4, depth: 4, target: [1,1,0] as [number, number, number], cover: .1 };
+it('bounds local recovery to the full zone footprint instead of moving through a shared boundary', () => {
+  const map = setting();
+  expect(findLooseSite(map,box,1,[strip],undefined,zone)).toEqual([1,0]);
+  expect(findLooseSite(map,box,1,[strip],undefined,{...zone,width:2})).toBeUndefined();
+});
+
+it('protects indoor door aprons, floor height, overhead clearance and notched walls', () => {
+  const map=createEmptyMap('后台','inside',[26,10,22],'voxel','indoor',[20,6,16]);
+  const room=map.room!;
+  room.position=[1,1,-1];
+  room.cuts=[{corner:'nw',kind:'notch',x:5,z:5}];
+  room.openings=[{id:'stage',wall:'south',kind:'door',width:2,height:3,bottom:0,offset:1}];
+  const props={ ...box,x:2,z:6 };
+  const area={...zone,x:2,z:6,width:3,depth:3};
+  expect(findLooseSite(map,props,1,[],[-8,0],area)).toBeUndefined();
+  const nearby = findLooseSite(map,props,1,[],[-8,0],{...area,depth:6})!;
+  expect(nearby[1]).toBeLessThanOrEqual(4.7);
+  expect(findLooseSite(map,{...box,x:-8,z:-8},1,[],[-8,0])).toBeUndefined();
+  const ceiling={x:0,z:0,dx:4,dz:4,ceiling:2.5};
+  expect(findLooseSite(map,box,1.5,[ceiling],[-8,0],zone)).toBeUndefined();
+  expect(findLooseSite(map,box,1.2,[ceiling],[-8,0],zone)).toEqual([0,0]);
+});

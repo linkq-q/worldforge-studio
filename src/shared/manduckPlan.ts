@@ -3,6 +3,7 @@ import {
   getMapObjectAabbs,
   getMapObjectVisualAabbs,
   getObjectWorldTransforms,
+  getRoomShellAabbs,
   firstMapRayHitDistance,
   sampleTerrainHeight,
   type EditableMap
@@ -11,9 +12,10 @@ import { footprintClass } from './assetPlacementSize';
 import { normalizeMapDesignSemantics } from './mapDesign';
 import { foundationSurfaceHeightAt } from './mapFoundationAccess';
 import { mapGuidePolyline, sampleMapGuide } from './mapGuide';
-import { waterBoundaryContainsPoint, waterBoundaryPoints } from './mapWater';
+import { isPointInsideWaterBody, waterBoundaryContainsPoint, waterBoundaryPoints } from './mapWater';
 import { MANDUCK_STANDING } from './manduckGameplay';
 import { isPerimeterId } from './manduckPerimeter';
+import { measureManduckCirculation, type ManduckCirculation } from './manduckCirculation';
 import type { Vec3 } from './protocol';
 
 export interface ManduckZone {
@@ -32,6 +34,7 @@ interface Run {
   kind: 'fast' | 'hide' | 'cut';
   from: string;
   to: string;
+  via?: string[];
 }
 export interface ManduckPlan {
   idea: string;
@@ -39,8 +42,11 @@ export interface ManduckPlan {
   routes: Run[];
   watch: Vec3;
   ignoredRoutes: string[];
+  clear?: string[];
 }
-export type ManduckPlanReport = ReturnType<typeof measureManduckPlan>;
+export type ManduckPlanReport = Omit<ReturnType<typeof measureManduckPlan>, 'circulation'> & {
+  circulation?: ManduckCirculation;
+};
 
 const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][a-zA-Z0-9_-]{0,31}$/.test(v);
 const coordinate = (v: number) => Number.isFinite(v) && Math.abs(v) <= 4096;
@@ -96,9 +102,13 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
       return;
     zones.push({ id: key, name: name.slice(0, 48), x, z, width, depth, y, target: [s, m, l], cover: cover / 100 });
   }
+  const zoneIds = (list: unknown): list is string[] => Array.isArray(list) && list.length <= zones.length
+    && list.every(item => zones.some(z => z.id === item)) && new Set(list).size === list.length;
+  if (data.clear !== undefined && !zoneIds(data.clear)) return;
   for (const row of data.routes) {
-    if (!Array.isArray(row) || row.length !== 4) return;
-    const [key, kind, from, to] = row;
+    if (!Array.isArray(row) || (row.length !== 4 && row.length !== 5)) return;
+    const [key, kind, from, to, via] = row;
+    if (via !== undefined && (!zoneIds(via) || via.includes(from) || via.includes(to))) return;
     if (!id(key) || from === to || ![from, to].every((z) => zones.some((a) => a.id === z))) return;
     if (!['fast', 'hide', 'cut'].includes(kind)) {
       ignoredRoutes.push(key);
@@ -106,10 +116,10 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
     }
     const routeId = key.toLowerCase();
     if (routes.some((r) => r.id === routeId)) return;
-    routes.push({ id: routeId, kind, from, to });
+    routes.push({ id: routeId, kind, from, to, ...(via ? {via} : {}) });
   }
   if (routes.length < 2) return;
-  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes };
+  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes, ...(data.clear ? {clear:data.clear} : {}) };
 }
 
 export function zoneContains(zone: ManduckZone, x: number, z: number) {
@@ -149,7 +159,7 @@ export function manduckGroups(plan: ManduckPlan, size: Vec3) {
               [x - dx, z + dz]
             ]
           },
-          guideIds: plan.routes.filter((r) => r.from === id || r.to === id).map((r) => r.id),
+          guideIds: plan.routes.filter((r) => r.from === id || r.to === id || r.via?.includes(id)).map((r) => r.id),
           entryGuideIds: plan.routes.filter((r) => r.to === id).map((r) => r.id),
           exitGuideIds: plan.routes.filter((r) => r.from === id).map((r) => r.id)
         };
@@ -173,6 +183,16 @@ function terrainBlocksSight(map: EditableMap, origin: Vec3, delta: Vec3) {
   return false;
 }
 
+/** Oceans flood low terrain, not every point inside their rendering rectangle.
+ * Cache only the actual polygon shores used by lake and river footprint tests. */
+export function manduckWaterTest(map: EditableMap) {
+  const oceans = map.waterBodies.filter(w => w.type === 'ocean');
+  const boundaries = map.waterBodies.filter(w => w.type !== 'ocean').map(waterBoundaryPoints);
+  const wet = (x: number, z: number) => oceans.some(w => isPointInsideWaterBody(w, x, z, map)) ||
+    boundaries.some(p => waterBoundaryContainsPoint(p, x, z));
+  return { boundaries, wet };
+}
+
 /** Area is sampled on dry ground. Route exposure is a line-of-sight estimate, never a navmesh verdict. */
 export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
   const body = MANDUCK_STANDING;
@@ -185,8 +205,7 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
   const visual = getMapObjectVisualAabbs(map).filter((b) => ids.has(b.objectId));
   const boxes = getMapObjectAabbs(map);
   const obstacles = boxes.filter((b) => ids.has(b.objectId));
-  const water = map.waterBodies.map(waterBoundaryPoints);
-  const wet = (x: number, z: number) => water.some((p) => waterBoundaryContainsPoint(p, x, z));
+  const { wet } = manduckWaterTest(map);
   const [w, , d] = map.box.size;
   const sizes = new Map((map.assets ?? []).map((a) => [a.id, getMapAssetLocalBounds(a)]));
   const members = models.map((o) => {
@@ -222,7 +241,11 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
       rows = Math.min(48, Math.ceil(front - back));
     const intersects = (b: (typeof boxes)[number]) =>
       b.min[0] <= right && b.max[0] >= left && b.min[2] <= front && b.max[2] >= back;
-    const footprints = visual.filter(intersects),
+    // A gallery and the furniture below it can share the same XZ rectangle.
+    // Only the part intersecting this floor's standing band contributes indoors.
+    const floorY = map.sceneMode === 'indoor' ? zone.y : undefined;
+    const footprints = visual.filter(b => intersects(b) && (floorY === undefined ||
+        (b.max[1] > floorY + 0.02 && b.min[1] < floorY + body.height))),
       blockers = obstacles.filter(intersects);
     let dry = 0,
       covered = 0,
@@ -233,7 +256,7 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
           z = back + ((j + 0.5) * (front - back)) / rows;
         if (wet(x, z)) continue;
         dry++;
-        const y = sampleTerrainHeight(map, x, z) + body.eyeHeight;
+        const y = (floorY ?? sampleTerrainHeight(map, x, z)) + body.eyeHeight;
         const on = (b: (typeof boxes)[number]) => x >= b.min[0] && x <= b.max[0] && z >= b.min[2] && z <= b.max[2];
         if (footprints.some(on)) covered++;
         if (blockers.some((b) => y >= b.min[1] && y <= b.max[1] && on(b))) eye++;
@@ -251,6 +274,7 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
       mediumMin,
       mediumMax,
       coverage,
+      ...(floorY === undefined ? {} : { floorY }),
       coverTarget: zone.cover,
       eyeCoverage: ratio(eye, dry),
       nearTwins,
@@ -258,6 +282,32 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
     };
   });
   const watch: Vec3 = [plan.watch[0], plan.watch[1] + body.eyeHeight, plan.watch[2]];
+  // Clip the candidate boxes to the sight segment's bounds before testing rays.
+  // Do not merge these boxes: edge occlusion must match the original colliders.
+  const occluders = map.room ? [...boxes, ...getRoomShellAabbs(map)] : boxes;
+  const isVisible = ([x, y, z]: Vec3) => {
+    const v: Vec3 = [x - watch[0], y + body.eyeHeight - watch[1], z - watch[2]];
+    const dist = Math.hypot(...v);
+    if (dist < 0.1) return true;
+    const minX = Math.min(watch[0], x), maxX = Math.max(watch[0], x);
+    const minZ = Math.min(watch[2], z), maxZ = Math.max(watch[2], z);
+    const minY = Math.min(watch[1], y + body.eyeHeight), maxY = Math.max(watch[1], y + body.eyeHeight);
+    const near = occluders.filter(({min, max}) => max[0] >= minX && min[0] <= maxX &&
+      max[2] >= minZ && min[2] <= maxZ && max[1] >= minY && min[1] <= maxY);
+    return firstMapRayHitDistance(watch, v.map((t) => t / dist) as Vec3, map, dist - 0.05, near) === null &&
+      !terrainBlocksSight(map, watch, v);
+  };
+  const circulation = measureManduckCirculation(map, plan, boxes, wet, isVisible);
+  if (!circulation.watch.valid) findings.push(circulation.watch.reason + '，不比较观察点可见比例。');
+  for (const [i, trace] of circulation.routes.entries()) {
+    const run = plan.routes[i];
+    const start = trace.path[0] ?? trace.planned[0];
+    if (run.kind === 'cut' && start) {
+      const gap = Math.hypot(...start.map((v, axis) => v - plan.watch[axis]));
+      if (gap > body.radius) findings.push(run.id + ' 拦截起点距观察位 ' + gap.toFixed(1) + ' 米，未计抵达起点的路程。');
+    }
+    if (trace.issue) findings.push(run.id + ' ' + (trace.state === 'blocked' ? '断开' : '待核实') + ' · ' + trace.issue.reason);
+  }
   const routes = plan.routes.map((run) => {
     const guide = map.guides.find((g) => g.id === run.id);
     const line = guide ? mapGuidePolyline(guide) : [];
@@ -328,14 +378,7 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
         )
       )
         blocked++;
-      const v: Vec3 = [x - watch[0], y + body.eyeHeight - watch[1], z - watch[2]],
-        dist = Math.hypot(...v);
-      if (
-        dist < 0.1 ||
-        (firstMapRayHitDistance(watch, v.map((t) => t / dist) as Vec3, map, dist - 0.05, boxes) === null &&
-          !terrainBlocksSight(map, watch, v))
-      )
-        seen++;
+      if (isVisible([x, y, z])) seen++;
     }
     if (!linked) findings.push(run.id + ' 路线缺失或端点与指定区域、标高不符。');
     if (blocked) findings.push(run.id + ' 中心线有 ' + blocked + ' 处疑似阻挡样点。');
@@ -349,19 +392,20 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
       rise: points.length ? +(high - low).toFixed(2) : 0
     };
   });
-  let paired = false;
-  for (const fast of routes.filter((r) => r.kind === 'fast')) {
-    const detours = routes.filter((r) => r.kind === 'hide' && r.from === fast.from && r.to === fast.to);
-    if (!detours.length) continue;
-    paired = true;
-    const linked = detours.filter((h) => h.linked);
-    if (!fast.linked || !linked.length) continue;
-    const longer = linked.filter((h) => h.length > fast.length);
-    if (!longer.length) findings.push(fast.id + ' 快线没有缩短路程。');
-    if (!(longer.length ? longer : linked).some((h) => h.exposed < fast.exposed))
-      findings.push(fast.id + ' 绕行线没有减少观察点可见比例。');
+  for (const pair of circulation.comparisons) {
+    const label = pair.fast + ' / ' + pair.hide;
+    if (!pair.sameEnds) {
+      findings.push(label + ' 端点不同，不作直接比较。');
+      continue;
+    }
+    const fast = circulation.routes.find(r => r.id === pair.fast)!;
+    const hide = circulation.routes.find(r => r.id === pair.hide)!;
+    if (fast.state !== 'candidate' || hide.state !== 'candidate') continue;
+    if (fast.length >= hide.length) findings.push(label + ' 快线没有缩短路程。');
+    if (hide.exposed !== undefined && fast.exposed !== undefined && hide.exposed >= fast.exposed)
+      findings.push(label + ' 绕行线没有减少观察点可见比例。');
   }
-  if (!paired) findings.push('缺少同起终点的快慢两条路线。');
+  if (!circulation.comparisons.length) findings.push('缺少同起终点的快慢两条路线。');
   if (!routes.some((r) => r.kind === 'cut')) findings.push('未指定猎人拦截路线。');
-  return { zones, routes, findings, unassigned: members.filter((m) => !m.zone).length };
+  return { zones, routes, findings, circulation, unassigned: members.filter((m) => !m.zone).length };
 }

@@ -1,14 +1,15 @@
 import { getSpawnPoints, sampleTerrainHeight, type EditableMap } from '../shared/map';
+import { roomContainsPoint } from '../shared/roomOutline';
 import { mapGuidePolyline } from '../shared/mapGuide';
-import { waterBoundaryContainsPoint, waterBoundaryPoints } from '../shared/mapWater';
 import { footprintClass } from '../shared/assetPlacementSize';
-import { mediumRange, type ManduckZone } from '../shared/manduckPlan';
+import { manduckWaterTest, mediumRange, type ManduckZone } from '../shared/manduckPlan';
 import type { Vec3 } from '../shared/protocol';
 
 type Point = [number, number];
 export interface FurnishInput {
   zone: string;
-  pattern?: 'stall' | 'aisle' | 'yard';
+  pattern?: 'stall' | 'aisle' | 'yard' | 'island' | 'wall';
+  companions?: string[];
   items: string[];
   goods?: string[];
   backs?: string[];
@@ -20,11 +21,16 @@ export interface Furnishing {
   dimensions: Vec3;
   backing?: boolean;
   detail?: number;
+  remaining?: number;
+  role?: string;
+  fixed?: boolean;
+  companion?: boolean;
 }
 interface Site {
   assetId: string;
   position: Point;
   rotationY: number;
+  companion?: boolean;
   backing?: boolean;
 }
 export interface FloorBox {
@@ -48,6 +54,58 @@ export function crossesFloorBox(x: number, z: number, dx: number, dz: number, a:
   );
 }
 
+/** A moved prop must still obey the same room envelope as its host group. */
+export function indoorFurnitureClearance(room: NonNullable<EditableMap['room']>) {
+  const doors: FloorBox[] = [];
+  for (const opening of room.openings) {
+    if (opening.kind !== 'door') continue;
+    const along = opening.wall === 'north' || opening.wall === 'south';
+    const sign = opening.wall === 'north' || opening.wall === 'west' ? -1 : 1;
+    const half = opening.width / 2 + .45;
+    const run = .9 + room.wallThickness;
+    doors.push({
+      x: room.position[0] + (along ? opening.offset : sign*(room.size[0]/2-run)),
+      z: room.position[2] + (along ? sign*(room.size[2]/2-run) : opening.offset),
+      dx: along ? half : run, dz: along ? run : half
+    });
+  }
+  return (x: number, z: number, dx: number, dz: number, height: number) => {
+    if (height + room.wallThickness > room.size[1]) return false;
+    if (doors.some(b => Math.abs(x - b.x) < dx + b.dx && Math.abs(z - b.z) < dz + b.dz)) return false;
+    for (const u of [-dx, dx]) for (const v of [-dz, dz])
+      if (!roomContainsPoint(room, x + u, z + v, .04)) return false;
+    return true;
+  };
+}
+
+/** Conservative area budget for floor-level groups. Clip to the room interior
+ * and subtract cut rectangles (including the outside half of each chamfer).
+ * Rotated footprints use their full reservation boxes. Overlapping reservations
+ * may overcount, which can only reject an optional group. */
+function floorBudget(room: NonNullable<EditableMap['room']>, zone: ManduckZone, occupied: FloorBox[]) {
+  const [cx, y, cz] = room.position;
+  const [w, , d] = room.size;
+  const left = Math.max(zone.x - zone.width / 2, cx - w / 2 + room.wallThickness);
+  const right = Math.min(zone.x + zone.width / 2, cx + w / 2 - room.wallThickness);
+  const north = Math.max(zone.z - zone.depth / 2, cz - d / 2 + room.wallThickness);
+  const south = Math.min(zone.z + zone.depth / 2, cz + d / 2 - room.wallThickness);
+  const overlap = (x: number, z: number, dx: number, dz: number) =>
+    Math.max(0, Math.min(x + dx, right) - Math.max(x - dx, left)) *
+    Math.max(0, Math.min(z + dz, south) - Math.max(z - dz, north));
+  let area = Math.max(0, right - left) * Math.max(0, south - north);
+  for (const cut of room.cuts ?? []) {
+    const x = cx + (cut.corner.endsWith('w') ? -1 : 1) * (w - cut.x) / 2;
+    const z = cz + (cut.corner.startsWith('n') ? -1 : 1) * (d - cut.z) / 2;
+    area -= overlap(x, z, cut.x / 2 + room.wallThickness, cut.z / 2 + room.wallThickness);
+  }
+  let budget = area * zone.cover;
+  for (const b of occupied) {
+    if (b.ceiling !== undefined && b.ceiling > y + 1.8) continue;
+    budget -= overlap(b.x, b.z, b.dx, b.dz);
+  }
+  return budget;
+}
+
 /** Reserve the entrances first. Try a bounded number of sites inside this zone only.
  * A rejected site consumes neither a model nor the player's object budget. */
 export function furnishZone(
@@ -60,17 +118,102 @@ export function furnishZone(
   existing: number,
   spawn?: Point,
   maxBackings = 0,
-  reserveWork?: (box: FloorBox) => void
+  reserveWork?: (box: FloorBox) => void,
+  report?: (message: string) => void,
+  options?: { explicitCount: boolean }
+) {
+  const max = mediumRange(zone.target[1]).mediumMax;
+  // Only reconcile a conflict between two explicit intents: the requested
+  // number of primary pieces and the floor coverage. Never invent a group.
+  if (options?.explicitCount && map.sceneMode === 'indoor' && map.room &&
+    Math.abs(zone.y - map.room.position[1]) <= .5 && zone.cover >= .1 && max > 0 &&
+    existing < max + 2 && requested + existing > max) {
+    const roomLeft = floorBudget(map.room, zone, occupied);
+    const medium = new Set(candidates.filter(c =>
+      footprintClass(c.dimensions[0], c.dimensions[2]) === 'medium').map(c => c.assetId));
+    // Probe at most two additional units across all calls in this zone. Stage
+    // each proposal locally so a rejected option leaves no phantom reservations.
+    for (let cap = Math.min(existing + requested, max + 2); cap > Math.max(max, existing); cap--) {
+      if (roomLeft < 4 * (cap - existing) || !medium.size) continue;
+      const boxes = [...occupied], work: FloorBox[] = [], notes: string[] = [];
+      const sites = solveZone(map, zone, candidates, boxes, pattern, requested, existing, spawn,
+        maxBackings, b => work.push(b), s => notes.push(s), cap);
+      const hosts = sites.filter(s => !s.backing && !s.companion && medium.has(s.assetId)).length;
+      if (!hosts || hosts + existing <= max || sites.filter(s => medium.has(s.assetId)).length + existing > max + 2) continue;
+      const added = boxes.slice(occupied.length);
+      const area = added.reduce((sum, b) => sum + 4 * b.dx * b.dz, 0);
+      if (area > roomLeft) continue;
+      occupied.push(...added);
+      for (const box of work) reserveWork?.(box);
+      report?.(zone.name + ' 按明确组数与覆盖预算放置 ' + hosts + '/' + requested +
+        ' 个主体，超出原中件上限 ' + (hosts + existing - max) + ' 个。整组投影 ' +
+        area.toFixed(1) + ' ㎡，放置前余量 ' + roomLeft.toFixed(1) + ' ㎡。' + notes.join(''));
+      return sites;
+    }
+  }
+  return solveZone(map, zone, candidates, occupied, pattern, requested, existing, spawn,
+    maxBackings, reserveWork, report, max);
+}
+
+function solveZone(
+  map: EditableMap,
+  zone: ManduckZone,
+  candidates: Furnishing[],
+  occupied: FloorBox[],
+  pattern: FurnishInput['pattern'],
+  requested: number,
+  existing: number,
+  spawn: Point | undefined,
+  maxBackings: number,
+  reserveWork: ((box: FloorBox) => void) | undefined,
+  report: ((message: string) => void) | undefined,
+  mediumCap: number
 ) {
   const output: Site[] = [], backs: Site[] = [];
-  const valid = candidates.filter(c => c.dimensions.every(n => n > 0 && Number.isFinite(n)));
+  const valid = candidates.filter(c => c.dimensions.every(n => n > 0 && Number.isFinite(n)) &&
+    !['anchor', 'structure', 'terrain'].includes(c.role ?? ''));
   const shelves = valid.filter(c => c.backing);
-  const items = valid.filter(
-    ({ backing, dimensions: [w, , d] }) => !backing && footprintClass(w, d) === 'medium'
-  );
-  const limit = Math.min(64, requested, mediumRange(zone.target[1]).mediumMax - existing);
-  if (!items.length || limit <= 0) return output;
-  const water = map.waterBodies.map(waterBoundaryPoints);
+  const sides = valid.filter(c => c.companion && footprintClass(c.dimensions[0],c.dimensions[2]) === 'small');
+  const fronts = valid.filter(c => !c.backing && !c.companion && c.role !== 'detail' && c.role !== 'seat');
+  const dedicatedPattern = pattern === 'island' || pattern === 'wall';
+  let items = fronts.filter(({ dimensions:[w,,d] }) => footprintClass(w,d) === 'medium');
+  const shallowRow = !items.length && (pattern === 'aisle' || pattern === 'stall');
+  if (shallowRow) {
+    // A run of upright cabinets or work surfaces can form a usable edge even if
+    // each unit has a small footprint. Loose props must not qualify by area alone.
+    items = fronts.filter(({ dimensions: [w, h, d], role }) => {
+      const frontage = Math.max(w, d), thickness = Math.min(w, d);
+      if (w * d < 1 || w * d >= 4 || frontage < 1.5 || thickness < .4) return false;
+      const upright = h >= 1.4;
+      const worktop = h >= .65 && (role === 'host' || (pattern === 'stall' && (shelves.length || sides.length)));
+      return upright || worktop;
+    });
+  }
+  // Spend the small-item allowance only when the row has no real medium fronts.
+  const compactRow = shallowRow && items.length > 0;
+  const limit = Math.min(64, requested, compactRow ? zone.target[0] : mediumCap - existing);
+  if (limit <= 0) {
+    if (requested > 0) report?.(zone.name + (compactRow ? ' 未规划小件位置，未追加浅柜。' : ' 已达中型物件上限，未追加主件。'));
+    return output;
+  }
+  const notes:string[] = compactRow ? ['无中型候选，使用原尺寸浅柜或操作台，未计入中型'] : [];
+  if (!items.length && dedicatedPattern) {
+    // Narrow upright cabinets often occupy less than 4 square metres. Report true area.
+    items = fronts.filter(({dimensions:[w,h,d]}) => w*d >= .75 && w*d < 4 && h >= .55);
+    if (items.length) notes.push('缺少中型主件，使用原尺寸小型家具，未计入中型');
+  }
+  if (!items.length) {
+    const areas = fronts.map(c => c.dimensions[0] * c.dimensions[2]);
+    const reason = areas.length
+      ? '候选占地 ' + Math.min(...areas).toFixed(2) + '–' + Math.max(...areas).toFixed(2) + ' ㎡，中型需 4 至不足 25 ㎡'
+      : '未提供可作主体的候选资产';
+    report?.(zone.name + ' 缺少合适的中型主体资产，' + reason + '，未放置 ' + limit + ' 组。');
+    return output;
+  }
+  const room = map.sceneMode === 'indoor' ? map.room : null;
+  const floor = (x:number, z:number) => room ? room.position[1] : sampleTerrainHeight(map, x, z);
+  const indoors = room ? indoorFurnitureClearance(room) : undefined;
+  const { boundaries, wet } = manduckWaterTest(map);
   const lanes = map.guides.map((g) => ({ line: mapGuidePolyline(g, 48), radius: Math.max(g.width / 2, 0.75) }));
   const starts = spawn ? [spawn] : getSpawnPoints(map).map(([x, , z]) => [x, z]);
   const width = zone.width,
@@ -78,7 +221,7 @@ export function furnishZone(
   // Only recover a floor buried below the whole sampled terrain. A requested upper storey
   // must never fall back onto the ground just because no platform was built.
   let groundY = zone.y;
-  if (sampleTerrainHeight(map, zone.x, zone.z) > zone.y + 1.25) {
+  if (!room && sampleTerrainHeight(map, zone.x, zone.z) > zone.y + 1.25) {
     const levels: number[] = [];
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
       levels.push(sampleTerrainHeight(map, zone.x + i * width / 5, zone.z + j * depth / 5));
@@ -88,8 +231,9 @@ export function furnishZone(
   const alongX = pattern === 'aisle' ? width < depth : width >= depth;
   const corridor = pattern === 'aisle' || pattern === 'stall';
   const workspaces: FloorBox[] = [];
-  const clear = (x: number, z: number, dx: number, dz: number, height: number) => {
-    if (corridor && (alongX ? Math.abs(z - zone.z) < dz + 1 : Math.abs(x - zone.x) < dx + 1))
+  const clear = (x: number, z: number, dx: number, dz: number, height: number,
+    use: 'normal' | 'approach' | 'singleRow' = 'normal') => {
+    if (use === 'normal' && corridor && (alongX ? Math.abs(z - zone.z) < dz + 1 : Math.abs(x - zone.x) < dx + 1))
       return false;
     if (
       Math.abs(x - zone.x) + dx > width / 2 ||
@@ -98,7 +242,7 @@ export function furnishZone(
       Math.abs(z) + dz > map.box.size[2] / 2 - 0.1
     )
       return false;
-    const y = sampleTerrainHeight(map, x, z);
+    const y = floor(x, z);
     if (
       occupied.some(
         (b) =>
@@ -112,17 +256,20 @@ export function furnishZone(
     if (workspaces.some(b => Math.abs(x - b.x) < dx + b.dx && Math.abs(z - b.z) < dz + b.dz))
       return false;
     if (
-      lanes.some(({ line, radius }) =>
+      use !== 'approach' && lanes.some(({ line, radius }) =>
         line.some((p, i) => i > 0 && crossesFloorBox(x, z, dx + radius, dz + radius, line[i - 1], p))
       )
     )
       return false;
     if (Math.abs(y - groundY) > 1.25) return false;
+    if (indoors) return indoors(x,z,dx,dz,height);
+    if (boundaries.some(line => line.some((p,i) =>
+      crossesFloorBox(x,z,dx,dz,line[(i || line.length)-1],p)))) return false;
     for (const u of [-dx, 0, dx])
       for (const v of [-dz, 0, dz]) {
         if (
           Math.abs(sampleTerrainHeight(map, x + u, z + v) - y) > 0.32 ||
-          water.some((p) => waterBoundaryContainsPoint(p, x + u, z + v))
+          wet(x + u, z + v)
         )
           return false;
       }
@@ -133,8 +280,10 @@ export function furnishZone(
   const families = new Set(items.map(i => i.assetId)).size;
   const maxCopies = Math.ceil(limit * Math.max(.4, 1.25 / families));
   const hostBoxes: FloorBox[] = [];
+  const companions: Site[] = [];
   const usageOf = (item: Furnishing) => usage.get(item.assetId) ?? 0;
   const repeatsDetail = (item: Furnishing, x: number, z: number) => {
+    if (usageOf(item) >= (item.remaining ?? Infinity)) return true;
     if ((!item.detail && !shelves.length) || families <= 1) return false;
     if (usageOf(item) >= maxCopies) return true;
     // Worktops already show many small pieces from above at detail 0.25–0.5.
@@ -145,7 +294,8 @@ export function furnishZone(
     occupied.push(box);
     usage.set(item.assetId, usageOf(item) + 1);
     const site: Site = { assetId: item.assetId, position: [box.x, box.z], rotationY };
-    if (item.backing) backs.push({ ...site, backing: true });
+    if (item.companion) companions.push({ ...site, companion:true });
+    else if (item.backing) backs.push({ ...site, backing: true });
     else {
       hostBoxes.push(box);
       output.push(site);
@@ -170,9 +320,110 @@ export function furnishZone(
   // Start a small group inside the activity area, then try staggered neighbours on its four sides.
   // Use the full rotated footprint for both the gap and every existing clearance check.
   const fraction = (n: number) => n - Math.floor(n);
+  const placeSides = candidates.some(c => c.companion);
+  const sideCount = pattern === 'island' ? 2 : 1;
+  const finish = () => {
+    if (output.length < requested) notes.push('主件 ' + output.length + '/' + requested +
+      (output.length === limit ? '，已达区域上限' : '，同区可用位置或净空不足'));
+    if (placeSides && companions.length < output.length * sideCount)
+      notes.push('配件 ' + companions.length + '/' + output.length * sideCount +
+        (sides.length ? '，保留通行与主体' : '，缺少合适的小件'));
+    if (notes.length) report?.(zone.name + ' ' + notes.join('，') + '。');
+    return output.concat(backs, companions);
+  };
+  // Try opposing companion slots on the same axis. Since neither member crosses the
+  // host or the free flank, the whole group can be tested before reserving any part.
+  const sideSlots = (host:FloorBox, yaw:number, count:number) => {
+    const slots: {item:Furnishing; box:FloorBox; angle:number}[] = [];
+    if (!sides.length) return slots;
+    const horizontal = Math.abs(Math.sin(yaw)) > Math.SQRT1_2;
+    const direction = (horizontal ? Math.sin(yaw) : Math.cos(yaw)) < 0 ? -1 : 1;
+    const choices = [...sides].sort((a,b) =>
+      Number(b.role === 'seat')-Number(a.role === 'seat') || usageOf(a)-usageOf(b));
+    for (const sign of [direction,-direction]) {
+      if (slots.length >= count) break;
+      const angle = horizontal ? -sign*Math.PI/2 : sign > 0 ? Math.PI : 0;
+      for (const item of choices) {
+        if (usageOf(item)+slots.filter(s=>s.item.assetId===item.assetId).length >= (item.remaining ?? Infinity)) continue;
+        if (item.fixed && angle !== 0) continue;
+        const [w,h,d] = item.dimensions;
+        const dx = (horizontal ? d : w)/2, dz = (horizontal ? w : d)/2;
+        if (horizontal ? dz > host.dz : dx > host.dx) continue;
+        const x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
+        const z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
+        if (!clear(x,z,dx,dz,h) || Math.abs(floor(x,z)-floor(host.x,host.z)) > .25) continue;
+        slots.push({item, box:{x,z,dx,dz},angle});
+        break;
+      }
+    }
+    return slots;
+  };
+  if (dedicatedPattern) {
+    const wall = pattern === 'wall';
+    const bestRole = wall ? 'screen' : 'host';
+    // Favour the requested function and rotate through the other available models.
+    const ordered = [...items].sort((a,b) => Number(b.role === bestRole)-Number(a.role === bestRole) ||
+      (a.detail ?? 0)-(b.detail ?? 0));
+    const inset = (room?.wallThickness ?? 0)+.1;
+    const wallSize = room?.size ?? [width,0,depth];
+    const [cx,,cz] = room?.position ?? [zone.x,0,zone.z];
+    const starts = [
+      Math.max(zone.x - width / 2, cx - wallSize[0] / 2 + inset),
+      Math.max(zone.z - depth / 2, cz - wallSize[2] / 2 + inset)
+    ];
+    // Advance each frontage separately. Give other available walls a turn after
+    // two units. The later scattered trials can still reach past a doorway.
+    const cursor = [starts[0], starts[1], starts[0], starts[1]];
+    for (let trial = 0; trial < 640 && output.length < limit; trial++) {
+      const item = ordered[(output.length + Math.floor(trial/8)) % ordered.length];
+      const [w,h,d] = item.dimensions;
+      const n = seed%8191 + trial;
+      const inRow = wall && trial < 80 && limit > 1;
+      const side = item.fixed ? 0 : (inRow ? Math.floor(trial / 2) : trial) % 4;
+      const along = side%2===0;
+      const yaw = [0,Math.PI/2,Math.PI,-Math.PI/2][side];
+      const sign = side < 2 ? -1 : 1;
+      const dx = (along?w:d)/2, dz = (along?d:w)/2;
+      let x = zone.x + (fraction(n*.754877666)-.5) * (width-2*dx);
+      let z = zone.z + (fraction(n*.569840291)-.5) * (depth-2*dz);
+      if (inRow) {
+        if (along) x = cursor[side] + dx;
+        else z = cursor[side] + dz;
+        cursor[side] += w + .22;
+      }
+      if (wall) {
+        if (along) z = cz+sign*(wallSize[2]/2-dz-inset);
+        else x = cx+sign*(wallSize[0]/2-dx-inset);
+      }
+      if (repeatsDetail(item,x,z) || !clear(x,z,dx,dz,h)) continue;
+      const host = {x,z,dx,dz};
+      const slots = wall ? [] : sideSlots(host,yaw,sideCount);
+      if (sides.length && !wall && slots.length < (trial<96 ? 2 : 1) && trial<224) continue;
+      // Islands get a 1.2 m side approach. A wall cabinet needs a clear strip in front.
+      const across = wall ? !along : along;
+      const offset = (across ? dx : dz) + .6;
+      const signs = wall ? [-sign] : [1,-1];
+      const work = signs.map(s => ({
+        x:x + (across ? offset*s : 0), z:z + (across ? 0 : offset*s),
+        dx:across ? .6 : dx, dz:across ? dz : .6
+      })).find(b => clear(b.x,b.z,b.dx,b.dz,1.8,'approach') &&
+        Math.abs(floor(b.x,b.z)-floor(x,z)) <= .25);
+      if (!work) continue;
+      add(item, host, yaw);
+      workspaces.push(work);
+      reserveWork?.({...work});
+      for (const slot of slots) add(slot.item, slot.box, slot.angle);
+    }
+    // Place accessories only at the free ends of the finished row. Never use
+    // the cabinet fronts or consume frontage still needed by a primary unit.
+    if (wall && sides.length) for (const [i, host] of hostBoxes.entries()) {
+      for (const slot of sideSlots(host, output[i].rotationY + Math.PI / 2, 1)) add(slot.item, slot.box, slot.angle);
+    }
+    return finish();
+  }
   // Only opt-in shop or shelf rows get a backing. A pair shares a line and facing,
   // with a standing-height work strip between each front and its own cabinet.
-  const budget = Math.min(limit, Math.floor(maxBackings));
+  const budget = Math.min(limit, Math.floor(maxBackings), compactRow ? zone.target[0] - limit : limit);
   if (corridor && shelves.length && budget > 0) {
     const span = alongX ? width : depth, half = (alongX ? depth : width) / 2;
     const box = (u: number, v: number, w: number, d: number): FloorBox => ({
@@ -180,10 +431,12 @@ export function furnishZone(
       dx: (alongX ? w : d) / 2, dz: (alongX ? d : w) / 2
     });
     const usable = (b: FloorBox, h: number) => clear(b.x, b.z, b.dx, b.dz, h);
-    const level = (b: FloorBox) => sampleTerrainHeight(map, b.x, b.z);
+    const level = (b: FloorBox) => floor(b.x, b.z);
     const gap = 1.35;
     const fit = (item: Furnishing, u: number, line: number, adjacentShelf?: string) => {
       const [w, h, d] = item.dimensions;
+      const rotated = !alongX || line > 0;
+      if (item.fixed && rotated) return;
       const host = box(u, line, w, d);
       if (repeatsDetail(item, host.x, host.z) || !usable(host, h)) return;
       const score = (b: Furnishing) => Math.abs(b.dimensions[0] - w) + usageOf(b) + (b.detail ?? 0);
@@ -191,10 +444,12 @@ export function furnishZone(
       const ranked = [...shelves].sort((a, b) =>
         Number(a.assetId === adjacentShelf) - Number(b.assetId === adjacentShelf) || score(a) - score(b));
       for (const shelf of ranked) {
+        if (usageOf(shelf) >= (shelf.remaining ?? Infinity)) continue;
+        if (shelf.fixed && rotated) continue;
         const [sw, sh, sd] = shelf.dimensions;
         const back = box(u, line + Math.sign(line) * (d / 2 + gap + sd / 2), sw, sd);
         const work = box(u, line + Math.sign(line) * (d + gap) / 2, Math.min(w, sw), gap);
-        if (!usable(back, sh) || !usable(work, 1.8) ||
+        if (!usable(back, sh) || !clear(work.x, work.z, work.dx, work.dz, 1.8, 'approach') ||
             Math.abs(level(host) - level(back)) > .25 || Math.abs(level(host) - level(work)) > .25) continue;
         return { item, host, shelf, back, work, width: Math.max(w, sw) };
       }
@@ -251,7 +506,7 @@ export function furnishZone(
     const angle = trial >= 192 && trial % 2
       ? Math.round(face / (Math.PI / 2)) * (Math.PI / 2)
       : face + (fraction(n * .414213562) - .5) * (pattern === 'aisle' ? .24 : .62);
-    const yaw = Math.atan2(Math.sin(angle), Math.cos(angle));
+    const yaw = item.fixed ? 0 : Math.atan2(Math.sin(angle), Math.cos(angle));
     const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
     const dx = (w * c + d * s) / 2, dz = (w * s + d * c) / 2;
     if (anchor) {
@@ -297,11 +552,12 @@ export function furnishZone(
         if (repeatsDetail(item, x, z)) continue;
         const [w, h, d] = item.dimensions;
         for (const along of [alongX, !alongX]) {
+          if (item.fixed && !along) continue;
           const dx = (along ? w : d) / 2, dz = (along ? d : w) / 2;
           if (!clear(x, z, dx, dz, h)) continue;
           const face = facing(x, z);
           const rotationY = along ? (Math.cos(face) < 0 ? Math.PI : 0) : (Math.sin(face) < 0 ? -1 : 1) * Math.PI / 2;
-          add(item, { x, z, dx, dz }, rotationY);
+          add(item, { x, z, dx, dz }, item.fixed ? 0 : rotationY);
           continue nextSite;
         }
       }
@@ -328,7 +584,64 @@ export function furnishZone(
     const x = zone.x + (axis ? along : across),
       z = zone.z + (axis ? across : along);
     if (repeatsDetail(item, x, z) || !clear(x, z, dx, dz, h)) continue;
+    if (item.fixed && (!axis || side > 0)) continue;
     add(item, { x, z, dx, dz }, axis ? (side === 1 ? Math.PI : 0) : (-Math.PI / 2) * side);
   }
-  return output.concat(backs);
+  // A centred 2 m corridor can leave neither side deep enough for one cabinet.
+  // Shift only this synthetic corridor. Every authored guide still excludes solids.
+  if (room && pattern === 'stall' && !output.length && !compactRow && zone.cover >= .1) {
+    const span = alongX ? width : depth;
+    const half = (alongX ? depth : width) / 2;
+    const inset = room.wallThickness + .06;
+    const eligible = items.filter(({ dimensions: [, , d] }) => d + 2 + inset * 2 <= half * 2);
+    if (!eligible.length) return finish();
+    const front = half - inset - Math.max(...eligible.map(item => item.dimensions[2]));
+    const at = (u: number, v: number, du: number, dv: number): FloorBox => alongX
+      ? { x: zone.x + u, z: zone.z + v, dx: du, dz: dv }
+      : { x: zone.x + v, z: zone.z + u, dx: dv, dz: du };
+    const bands: {side: number; start: number; end: number}[] = [];
+    const outward = (alongX ? zone.z - room.position[2] : zone.x - room.position[0]) < 0 ? -1 : 1;
+    const n = Math.min(256, Math.ceil(span / .25));
+    const step = span / n;
+    for (const side of [outward, -outward]) {
+      let start = 0;
+      for (let i = 0; i <= n; i++) {
+        const b = at((i + .5) * step - span / 2, side * (front - 1), step / 2, 1);
+        if (i < n && clear(b.x, b.z, b.dx, b.dz, 1.8, 'approach')) continue;
+        if (i > start) bands.push({side, start: start * step - span / 2, end: i * step - span / 2});
+        start = i + 1;
+      }
+    }
+    for (const {side, start, end} of bands.sort((a,b) => (b.end-b.start) - (a.end-a.start))) {
+      const yaw = alongX ? (side > 0 ? Math.PI : 0) : -side * Math.PI / 2;
+      let first = end, last = start;
+      for (let u = start; u < end && output.length < limit;) {
+        let advance = step;
+        for (let i = 0; i < eligible.length; i++) {
+          const item = eligible[(seed + output.length + i) % eligible.length];
+          const [w, h, d] = item.dimensions;
+          if (u + w > end || (item.fixed && yaw !== 0)) continue;
+          const b = at(u + w/2, side * (front + d/2), w/2, d/2);
+          if (repeatsDetail(item,b.x,b.z) || !clear(b.x,b.z,b.dx,b.dz,h,'singleRow')) continue;
+          add(item, b, yaw);
+          first = Math.min(first, u);
+          last = u + w;
+          advance = w + .22;
+          break;
+        }
+        u += advance;
+      }
+      if (output.length) {
+        reserveWork?.(at((first + last)/2, side * (front - 1), (last - first)/2, 1));
+        notes.push('居中双排放不下，改用单侧陈列，柜前连续保留 2 米净宽');
+        return finish();
+      }
+    }
+  }
+  if (sides.length) for (const [i,host] of hostBoxes.entries()) {
+    if (compactRow && output.length + backs.length + companions.length >= zone.target[0]) break;
+    const yaw = output[i].rotationY;
+    for (const slot of sideSlots(host, yaw, 1)) add(slot.item,slot.box,slot.angle);
+  }
+  return finish();
 }

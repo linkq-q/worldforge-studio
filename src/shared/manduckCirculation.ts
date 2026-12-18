@@ -1,0 +1,323 @@
+import {
+  getRoomShellAabbs,
+  PLAYER_MAX_WALKABLE_SLOPE,
+  sampleTerrainHeight,
+  type EditableMap,
+  type MapObjectAabb
+} from './map';
+import { assetSlots } from './mapAssetMetadata';
+import { foundationSurfaceHeightAt } from './mapFoundationAccess';
+import { mapGuidePolyline, sampleMapGuide, type MapGuideSample } from './mapGuide';
+import { isPointInsidePlayableArea } from './mapLayout';
+import { terrainSlopeDegrees } from './mapTerrainAnalysis';
+import { MANDUCK_STANDING } from './manduckGameplay';
+import type { ManduckPlan, ManduckZone } from './manduckPlan';
+import type { Vec3 } from './protocol';
+import { roomContainsPoint } from './roomOutline';
+
+interface Issue {
+  at: Vec3;
+  reason: string;
+  objectId?: string;
+}
+
+interface Trace {
+  id: string;
+  planned: Vec3[];
+  path: Vec3[];
+  state: 'candidate' | 'unknown' | 'blocked';
+  issue?: Issue;
+  visible: boolean[];
+  length: number;
+  exposed?: number;
+}
+
+export interface ManduckCirculation {
+  size: [number, number];
+  zones: Pick<ManduckZone, 'id' | 'name' | 'x' | 'z' | 'width' | 'depth' | 'y'>[];
+  watch: { at: Vec3; valid: boolean; reason?: string };
+  routes: Trace[];
+  comparisons: { fast: string; hide: string; sameEnds: boolean; inverted?: boolean }[];
+}
+
+const { height, radius } = MANDUCK_STANDING;
+const maxSlope = Math.tan((PLAYER_MAX_WALKABLE_SLOPE * Math.PI) / 180);
+const round = (n: number) => Math.round(n * 1000) / 1000;
+const distance = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const horizontal = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+const within = (z: ManduckZone, p: Vec3) => Math.abs(p[0] - z.x) <= z.width / 2 && Math.abs(p[2] - z.z) <= z.depth / 2;
+
+interface Layer {
+  y: number;
+  stair: boolean;
+  flight: boolean;
+  id?: string;
+}
+interface Node {
+  p: Vec3;
+  cost: number;
+  previous?: Node;
+}
+
+function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z: number) => boolean) {
+  const room = map.sceneMode === 'indoor' ? map.room : undefined;
+  const [width, , depth] = map.box.size;
+  const structures = new Map(map.objects.filter((o) => o.visible && o.foundation).map((o) => [o.id, o]));
+  const byAsset = new Map(map.assets?.map((a) => [a.id, assetSlots(a)]));
+  const surfaces = new Map(
+    map.objects
+      .filter((o) => o.visible && !o.foundation)
+      .map((o) => [o.id, o.bridgePart === 'span' ? ['deck'] : byAsset.get(o.assetId ?? '')])
+  );
+  const blockers = room ? [...boxes, ...getRoomShellAabbs(map)] : boxes;
+  // Lazily cull distant boxes once per tile. Retain original IDs instead of merging them.
+  const tiles = new Map<string, MapObjectAabb[]>();
+  const outside = (x: number, z: number) =>
+    Math.abs(x) > width / 2 - radius ||
+    Math.abs(z) > depth / 2 - radius ||
+    !!(room && !roomContainsPoint(room, x, z, radius)) ||
+    !isPointInsidePlayableArea(map.layout, map.box.size, x, z);
+  function probe(x: number, z: number) {
+    const ground = room?.position[1] ?? sampleTerrainHeight(map, x, z);
+    let reason = '缺少落脚面',
+      objectId: string | undefined;
+    const layers: Layer[] = [];
+    if (outside(x, z)) return { layers, reason: '越出可站立区域', objectId, ground };
+    const tx = 4 * Math.floor(x / 4),
+      tz = 4 * Math.floor(z / 4),
+      k = tx + ',' + tz;
+    let tile = tiles.get(k);
+    if (!tile) {
+      tile = blockers.filter(
+        (b) =>
+          b.min[0] < tx + 4 + radius && b.max[0] > tx - radius && b.min[2] < tz + 4 + radius && b.max[2] > tz - radius
+      );
+      tiles.set(k, tile);
+    }
+    const occupied: Array<{ min: number; max: number; id: string }> = [];
+    const tops: Layer[] = [];
+    const used = new Set<string>();
+    if (!wet(x, z)) tops.push({ y: ground, stair: false, flight: false });
+    else reason = '水面缺少桥面';
+    for (const b of tile) {
+      const dx = Math.max(0, b.min[0] - x, x - b.max[0]),
+        dz = Math.max(0, b.min[2] - z, z - b.max[2]);
+      if (dx * dx + dz * dz >= radius ** 2) continue;
+      const id = b.objectId,
+        structure = structures.get(id);
+      if (structure) {
+        if (used.has(id)) continue;
+        used.add(id);
+        const f = structure.foundation!,
+          top = foundationSurfaceHeightAt(structure, x, z);
+        const { scale, size } = structure.transform;
+        if (top === null) {
+          // At a landing edge the capsule may already touch the next slab.
+          if (f.top === 'level') occupied.push({ min: b.min[1], max: b.max[1] - 0.05, id });
+          continue;
+        }
+        const flight = f.top !== 'level';
+        occupied.push({ min: f.support === 'deck' ? top - f.thickness * scale[1] * size[1] : -Infinity, max: top, id });
+        tops.push({ y: top, stair: false, flight, id });
+      } else {
+        const slots = surfaces.get(id),
+          stair = !!slots?.some((s) => s === 'stairs' || s === 'ramp');
+        occupied.push({ min: b.min[1], max: b.max[1], id });
+        // Existing tagged model floors, including the original alchemy mezzanines.
+        // Use actual top faces, not visual height (which includes rails).
+        if (
+          slots?.length &&
+          !dx &&
+          !dz &&
+          Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]) >= radius * 2 &&
+          (!stair || b.max[1] - b.min[1] < height)
+        )
+          tops.push({ y: b.max[1], stair, flight: false, id });
+      }
+    }
+    for (const layer of tops) {
+      if (layer.y < ground - 0.05 || layers.some((l) => Math.abs(l.y - layer.y) < 0.001)) continue;
+      const hit = occupied.find(
+        (b) =>
+          b.min < layer.y + height - 0.001 &&
+          b.max > layer.y + (layer.flight ? radius * maxSlope + 0.055 : layer.stair && b.id === layer.id ? 0.45 : 0.05)
+      );
+      if (hit) {
+        objectId = hit.id;
+        reason = hit.min > layer.y ? '头顶净空不足' : '侧面碰撞或落点被占';
+      } else layers.push(layer);
+    }
+    return { layers, reason, objectId, ground };
+  }
+  return { probe, outside };
+}
+
+type Probe = ReturnType<typeof buildProbe>['probe'];
+
+// A bounded forward search within the guide's own corridor. Do not seek a
+// distant alternate street and present it as fulfilment of this route.
+function traceGuide(points: MapGuideSample[], start: ManduckZone, end: ManduckZone, probe: Probe, sideSteps: number) {
+  let prev: Node[] = [];
+  let issue: Issue | undefined;
+  for (const [i, s] of points.entries()) {
+    const next: Node[] = [];
+    const first = i === 0,
+      last = i === points.length - 1;
+    const count = first || last ? 0 : sideSteps;
+    for (let n = 0; n <= 2 * count; n++) {
+      const side = 0.35 * Math.ceil(n / 2) * (n % 2 ? -1 : 1);
+      const x = s.x + s.tangentZ * side,
+        z = s.z - s.tangentX * side;
+      const { layers, ground, reason, objectId } = probe(x, z);
+      const anchor = first ? start : last ? end : undefined;
+      if (!n)
+        issue = {
+          at: [x, anchor?.y ?? ground, z],
+          reason: !layers.length ? reason : anchor ? '端点缺少同层支撑或无法接入' : '高差、跨层或转角不连续',
+          ...(!layers.length && objectId ? { objectId } : {})
+        };
+      for (const layer of layers) {
+        if (anchor && Math.abs(layer.y - anchor.y) > height / 2) continue;
+        const p: Vec3 = [x, layer.y, z];
+        if (first) {
+          next.push({ p, cost: 0 });
+          continue;
+        }
+        let best: Node | undefined;
+        for (const prior of prev) {
+          const d = horizontal(p, prior.p),
+            dy = p[1] - prior.p[1];
+          if (d > 0.57 || (dy > maxSlope * d + 0.05 && !(layer.stair && dy <= 0.45))) continue;
+          const cost = prior.cost + distance(p, prior.p) + Math.abs(side) * 0.02;
+          if (best && cost >= best.cost) continue;
+          // Descents are directional. Keep a whole capsule over the edge
+          // instead of dropping through an intermediate deck.
+          if (dy < -0.5 && layers.some((l) => l.y > layer.y + 0.05 && l.y <= prior.p[1] + 0.05)) continue;
+          best = { p, cost, previous: prior };
+        }
+        if (best) next.push(best);
+      }
+    }
+    if (!next.length) break;
+    prev = next;
+    issue = undefined;
+  }
+  let node: Node | undefined = prev.sort((a, b) => a.cost - b.cost)[0];
+  const path: Vec3[] = [];
+  while (node) {
+    path.push(node.p);
+    node = node.previous;
+  }
+  return { path: path.reverse(), issue };
+}
+
+export function measureManduckCirculation(
+  map: EditableMap,
+  plan: ManduckPlan,
+  boxes: MapObjectAabb[],
+  wet: (x: number, z: number) => boolean,
+  seen: (p: Vec3) => boolean
+): ManduckCirculation {
+  const { probe, outside } = buildProbe(map, boxes, wet);
+  const at = plan.watch,
+    observation = probe(at[0], at[2]);
+  const support = observation.layers.find((l) => Math.abs(l.y - at[1]) <= 0.1);
+  const steep =
+    support &&
+    !support.id &&
+    map.sceneMode !== 'indoor' &&
+    terrainSlopeDegrees(map, at[0], at[2]) > PLAYER_MAX_WALKABLE_SLOPE;
+  const valid = !!support && !steep;
+  const reason = steep ? '观察位地形过陡' : observation.layers.length ? '观察位标高没有支撑' : observation.reason;
+  const watch = { at, valid, ...(!valid ? { reason } : {}) };
+  const zones = plan.zones.map(({ id, name, x, z, width, depth, y }) => ({ id, name, x, z, width, depth, y }));
+  const routes = plan.routes.map((run): Trace => {
+    const trace: Trace = { id: run.id, state: 'unknown', planned: [], path: [], visible: [], length: 0 };
+    const guide = map.guides.find((g) => g.id === run.id);
+    const a = plan.zones.find((z) => z.id === run.from)!,
+      b = plan.zones.find((z) => z.id === run.to)!;
+    const line = guide ? mapGuidePolyline(guide, 1025) : [];
+    const length = line.reduce((s, p, i) => s + (i ? Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) : 0), 0);
+    if (!guide || !length) {
+      trace.issue = { at: [a.x, a.y, a.z], reason: '缺少有效引导线' };
+      return trace;
+    }
+    trace.planned = line.map(([x, z]) => [x, map.room?.position[1] ?? sampleTerrainHeight(map, x, z), z]);
+    if (length > 256 || line.length > 1024) {
+      trace.issue = { at: trace.planned[0], reason: '超过单线采样预算' };
+      return trace;
+    }
+    const points = sampleMapGuide(guide, { spacing: 0.36 });
+    if (!points.length) {
+      trace.issue = { at: [a.x, a.y, a.z], reason: '引导线没有有效长度' };
+      return trace;
+    }
+    const last = line.at(-1)!,
+      sample = points.at(-1)!;
+    if (Math.hypot(last[0] - sample.x, last[1] - sample.z) > 0.0001) points.push({ ...sample, x: last[0], z: last[1] });
+    for (const [anchor, p] of [
+      [a, trace.planned[0]],
+      [b, trace.planned.at(-1)!]
+    ] as const) {
+      if (outside(p[0], p[2])) {
+        trace.state = 'blocked';
+        trace.issue = { at: p, reason: '固定端点在站姿可用范围外' };
+        return trace;
+      }
+      if (!within(anchor, p)) {
+        trace.issue = { at: p, reason: '端点不在指定区域' };
+        return trace;
+      }
+    }
+    let result = traceGuide(points, a, b, probe, 0);
+    if (result.issue)
+      result = traceGuide(points, a, b, probe, Math.min(6, Math.ceil((guide.width / 2 + radius) / 0.35)));
+    if (result.issue) trace.issue = result.issue;
+    else {
+      let cursor = 0;
+      for (const id of run.via ?? []) {
+        const via = plan.zones.find((z) => z.id === id)!;
+        while (
+          cursor < result.path.length &&
+          !(within(via, result.path[cursor]) && Math.abs(result.path[cursor][1] - via.y) <= height / 2)
+        )
+          cursor++;
+        if (cursor === result.path.length) {
+          trace.issue = { at: [via.x, via.y, via.z], reason: '未按顺序经过必经区或对应楼层 · ' + via.name };
+          break;
+        }
+        cursor++;
+      }
+      if (!trace.issue) trace.state = 'candidate';
+    }
+    trace.path = result.path.map((p) => p.map(round) as Vec3);
+    trace.length = round(result.path.reduce((sum, p, i) => sum + (i ? distance(p, result.path[i - 1]) : 0), 0));
+    if (valid) {
+      trace.visible = result.path.map(seen);
+      if (trace.state === 'candidate')
+        trace.exposed = round(trace.visible.filter(Boolean).length / trace.visible.length);
+    }
+    return trace;
+  });
+  const comparisons: ManduckCirculation['comparisons'] = [];
+  for (const [i, fast] of plan.routes.entries())
+    if (fast.kind === 'fast') {
+      for (const [j, hide] of plan.routes.entries()) {
+        if (hide.kind !== 'hide' || hide.from !== fast.from || hide.to !== fast.to) continue;
+        const a = routes[i],
+          b = routes[j];
+        const sameEnds =
+          !!a.planned.length &&
+          !!b.planned.length &&
+          horizontal(a.planned[0], b.planned[0]) <= radius &&
+          horizontal(a.planned.at(-1)!, b.planned.at(-1)!) <= radius;
+        comparisons.push({
+          fast: fast.id,
+          hide: hide.id,
+          sameEnds,
+          ...(sameEnds && a.exposed !== undefined && b.exposed !== undefined ? { inverted: b.exposed > a.exposed } : {})
+        });
+      }
+    }
+  return { size: [map.box.size[0], map.box.size[2]], zones, watch, routes, comparisons };
+}

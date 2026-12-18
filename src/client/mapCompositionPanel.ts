@@ -87,6 +87,7 @@ export function renderMapCodePlanApproval(
     <section class="editor-section map-composition-approval" aria-label="待确认的${outdoor ? '室外灰盒构图' : '室内功能规划'}">
       <span class="stage-kicker">生成前规划</span>
       <h2>${escapeHtml(suggestion.summary)}</h2>
+      <p class="empty inspector-note">已锁定本次规划的生成设置。需要更换资产库或模式时，请先放弃规划。</p>
       <p class="empty">${outdoor ? '地形、路径与建筑占位已在场景中预览；请检查视觉重心、疏密和动线。' : 'AI 已统一确定门窗、功能关系与摆放逻辑；'}此时尚未生成任何 3D 资产。</p>
       <div class="map-ai-stats">
         <span>摆放意图 <b>${plan.placementCount}</b></span>
@@ -182,16 +183,17 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '�
     .filter((issue) => (issue.code === 'asset.generation-degraded' || issue.code === 'asset.unplaced') && !issue.repaired);
   return `
     ${renderDraftDensity(suggestion, stage)}
+    ${report?.circulation?.routes.length ? `<button type="button" data-manduck-routes aria-haspopup="dialog">查看动线 · ${report.routes.length} 条路线</button>` : ''}
     ${codePlan.levelDesign || codePlan.gameplayReview ? `
       <details class="inspector-disclosure compact">
-        <summary><span><b>曼德鸭关卡策划</b><small>伪装躲藏与追逐摆脱</small></span></summary>
+        <summary><span><b>曼德鸭关卡策划</b><small>分区、摆放与追逃路线</small></span></summary>
         <div class="inspector-body">
           ${codePlan.levelDesign ? `<p>${escapeHtml(brief?.idea ?? codePlan.levelDesign).replace(/\n/g, '<br>')}</p>` : ''}
-          ${report ? `<p><b>${stage} · 中件实占与分区</b><br>按实际宽 × 深计中件（4 至不足 25 ㎡）。覆盖与眼高遮挡取干地样点，伪装同款按邻近模型估算。</p>
-          ${report.zones.map(z=>`<p><b>${escapeHtml(z.name)}</b>　中件 ${z.actual[1]} / ${z.mediumMin}–${z.mediumMax}<br>
+          ${report ? `<p><b>${stage} · 中件实占与分区</b><br>按宽 × 深计中件（4 至不足 25 ㎡）。${report.zones.some(z=>z.floorY!==undefined)?'按规划楼层的站姿高度统计覆盖和眼高遮挡，未验证楼面完整性。':'覆盖合并各层投影，眼高遮挡按地表采样，不能单独判断夹层。'}伪装同款按邻近模型估算。</p>
+          ${report.zones.map(z=>`<p><b>${escapeHtml(z.name)}${z.floorY!==undefined?` · ${z.floorY} 米`:''}</b>　中件 ${z.actual[1]} / ${z.mediumMin}–${z.mediumMax}<br>
             覆盖 ${percent(z.coverage)}（计划 ${percent(z.coverTarget)}） · 眼高遮挡 ${percent(z.eyeCoverage)} · 同款邻居 ${z.nearTwins} 件</p>`).join('')}
-          <p><b>追逃路线 · 几何估算</b><br>${MANDUCK_ROUTE_CRITERIA}</p>
-          ${report.routes.map(r=>`<p>${escapeHtml(r.id)} · ${r.kind==='fast'?'快线':r.kind==='hide'?'绕行':'拦截'}　${r.linked?`${r.length} 米 · 高差 ${r.rise} 米 · 暴露 ${percent(r.exposed)} · 疑似阻挡 ${r.blocked} / ${r.samples}`:'未连接目标区'}</p>`).join('')}
+          <p><b>追逃路线 · 几何估算</b><br>${MANDUCK_ROUTE_CRITERIA}${report.circulation ? '以下为原始中心线估算，绕开障碍后的候选路径见「查看动线」。' : ''}</p>
+          ${report.routes.map(r=>`<p>${escapeHtml(r.id)} · ${r.kind==='fast'?'快线':r.kind==='hide'?'绕行':'拦截'}　${r.linked?`${r.length} 米 · 高差 ${r.rise} 米 · 暴露 ${report.circulation?.watch.valid===false?'未知':percent(r.exposed)} · 疑似阻挡 ${r.blocked} / ${r.samples}`:'未连接目标区'}</p>`).join('')}
           ${report.findings.map(f=>`<p class="map-composition-quality-warning">${escapeHtml(f)}</p>`).join('')}` : ''}
           ${codePlan.gameplayReview ? `<p><b>${stage} · 玩法估算</b><br>${escapeHtml(codePlan.gameplayReview).replace(/\n/g, '<br>')}</p>` : ''}
         </div>

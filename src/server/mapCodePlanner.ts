@@ -31,9 +31,11 @@ import { DECK_POST_SIZE, deckPostCenters, foundationBoundary, foundationTopHeigh
 import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize';
 import { assetVisualDetail } from '../shared/assetVisualDetail';
 import { manduckGroups, parseManduckPlan, measureManduckPlan, zoneAt } from '../shared/manduckPlan';
+import { portalFor } from './manduckPortal';
 import { findLooseSite } from './manduckLoose';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
-import { assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
+import { briefForLayout, designCards, moduleGuide, planShape } from './manduckBrief';
+import { assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
 import { mapAssetSupportSurface, planMapObjectAttachment } from '../shared/mapAttachment';
 import { buildRawIndoorSceneCodeSystemPrompt, buildRawSceneCodeSystemPrompt } from './teacherCodePlanPrompts';
 import {
@@ -156,8 +158,8 @@ const MINIMAL_MAP_CODE_API_KEYS = [
 ] as const;
 const MAIN_MAP_CODE_API_KEYS = [
   'seed', 'bounds', 'terrain', 'modifyTerrain', 'sculptTerrain', 'rampTerrain',
-  'surface', 'water', 'route', 'grass', 'environmentSample', 'sampleProbabilityField',
-  'requireAsset', 'asset', 'place', 'dress', 'furnish', 'cluster', 'foundation', 'ramp', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
+  'surface', 'water', 'route', 'connect', 'grass', 'environmentSample', 'sampleProbabilityField',
+  'requireAsset', 'asset', 'place', 'dress', 'furnish', 'compose', 'cluster', 'foundation', 'ramp', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
 ] as const;
 const URBAN_LAYOUT_CONTRACT = `Urban morphology: api.urbanLayout({id?,pattern:'grid'|'radial'|'branching'|'organic'|'compound',facing?:'outward'|'inward',center?,size?,rotation?,region?,blockSize?,roadWidth?,arterialWidth?,irregularity?,parcelWidth?,parcelDepth?,setback?,rings?,spokes?,seed?}) returns geometry only: roads {id,points,width,kind,closed}, blocks {id,points,center}, parcels {id,blockId,roadId,center,width,depth,rotationY,front,points}, and for compound the open court polygon. region is convex; compose districts for concave sites. Use api.seed plus district offsets, never constants. Nothing is emitted automatically.
 For settlements, city ruins or network-and-cell analogies, plan streets/blocks/parcels before landmarks; a city name asks for urban fabric. Choose grid for planned alignment, radial for hubs, branching for subdivision, organic for inherited irregular fabric; include organic fabric unless a uniform grid was requested. Follow river bends and develop both banks. A circuit maps traces to roads, components to parcels.
@@ -196,6 +198,16 @@ const DRY_LAND_ASSET = /\b(?:wall|gate|building|house|hall|tower|arcade|corridor
 const WATER_COMPATIBLE_ASSET = /\b(?:bridge|pier|dock|boat|ship|lotus|reed|water lily|aquatic|fish|fountain)\b|桥|桥台|码头|栈桥|船|舟|荷花|莲花|芦苇|水生|鱼|喷泉|湖心亭|水榭/i;
 const FLOATING_WATER_ASSET = /\b(?:boat|ship)\b|船|舟/i;
 const INDOOR_FORBIDDEN_CONTENT = /\b(?:whole|complete|entire)\s+(?:room|interior)\b|\broom\s+shell\b|\bfloor(?:ing)?\s+(?:finish|surface|plane|slab)\b|\bceiling\s+(?:finish|surface|plane|slab)\b|\bwall(?:paper|\s+(?:finish|surface|shell))\b|\b(?:carpet|rug)(?:\s+(?:finish|surface))?\b|\b(?:terrain|outdoor ground|building exterior)\b|整间房|整体房间|房间外壳|地板饰面|墙面饰面|天花饰面|墙纸|地毯|室外地形|建筑外立面/i;
+
+// Validation only. Never rewrite what the artist or planner asked the model to make.
+function indoorPromptForCheck(prompt: string): string {
+  return prompt.replace(/(^|[。！？；\n])\s*(?:不生成|不要生成|不添加|不要添加|不包含)([^，,。！？；;\n]+)(?=[。！？；;\n]|$)/g,
+    (clause: string, boundary: string, list: string) => {
+      const nouns = list.split(/、|或|以及|和/).map(word => word.trim());
+      if (!nouns.every(noun => /^[\u4e00-\u9fff]{1,12}$/.test(noun) && !/但|再|而|生成|铺|需要|放置|加入|添加|改为|带有/.test(noun))) return clause;
+      return boundary + nouns.filter(noun => !/^(?:地毯|墙纸|地板饰面|墙面饰面|天花饰面)$/.test(noun)).join('、');
+    });
+}
 
 type Point2 = [number, number];
 type Point3 = [number, number, number];
@@ -862,18 +874,18 @@ export async function generateMapCodeSuggestion(
   if (manduck && options.approvedCode) {
     levelDesign = options.levelDesign?.trim().slice(0, 2000);
   } else if (manduck) {
-    options.onProgress?.({ phase: 'planning', label: '正在策划伪装物组、追逐路线和场景主次' });
+    options.onProgress?.({ phase: 'planning', label: '正在设计地标、追逃路线和空间组合' });
     const size = map.room?.size && map.sceneMode === 'indoor' ? map.room.size : map.box.size;
     const design = await llmChat([
       { role: 'system', content: [
-        indoorRoom ? '你是曼德鸭躲猫猫游戏关卡策划。只写一个可执行的空间设计方案，中文纯文本，约 350 字，不输出代码或备选方案。'
-          : '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，不用 Markdown。最多 1500 字符。',
-        '围绕用户主题组织视觉地标、活动区及邻接关系。按给定尺度和预算分配锚点、中件与重复小件，说明哪些组团适合围合或围绕中心布置。',
-        '同时设计伪装和追逃。标明有使用理由的同类物件组、能阻断眼高视线的实体、出生朝向和第一次选择、可绕回的近路与故意暴露的空地。说明玩家从哪绕到哪。避免仅用十字路和均分地块。',
-        map.sceneMode === 'indoor' ? '固定单房间内按家具、门口、桌面和过道安排，保持入口畅通。房间够高时按剖面设计楼层：哪些区域是夹层、整层楼板或通高中庭，楼梯在哪、上下层哪里能互相看到；楼板下方是藏身的低矮区，通高处是暴露的空地。主要夹层至少两处上下（楼梯、坡道或可跳下的低边），让上下层形成可绕圈的环路，避免只有一个出入口的死胡同平台；夹层边缘能俯瞰下层约两到四成，其余由货架、隔断遮挡。桌面、柜台、木箱顶要堆放多件小物并有叠放（书摞、盘摞、瓶罐成排），给伪装提供成组的同类小件。' : '让建筑正背面、地形与路口形成可读的路径，保留工作区和必要通行空间。',
-        map.sceneMode === 'indoor' ? '' : [
-          '格式 {"idea":"中文简述","zones":[["a","区名",[中心X,中心Z,宽,深],地面标高,[小件数,中件数,大件数],模型覆盖百分数]],"routes":[["rush","fast","a","b"],["back","hide","a","b"],["chase","cut","c","b"]],"watch":[X,脚底标高,Z]}。数组各项都要填，数值为数字，区域必须六列，平地也按 terrain 给的真实可走表面填写标高。路线类型只用 fast/hide/cut，优先写核心三条。ID用小写字母开头的短英文。',
-          '分3到6个有不同作用的区域，矩形仅表示活动范围，避免用几道通长直线切成平行台阶。地形应顺着活动与地貌斜向穿插，覆盖主要可玩干地。中心为(0,0)，北为负Z。快线和绕路必须同一对起终区。cut为猎方拦截路线，watch是猎方观察点。明确哪条线上何处断视，坡梯两端接哪个区域。广场和水面可留空，留白也要说明用途。',
+        '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，不用 Markdown。最多 1500 字符。',
+        planShape,
+        designCards(indoorRoom ? 'indoor':'outdoor','plan',size[1]>=6),
+        '先给本图一个独特的追逃选择，描述前景、中景、地标的联系和视觉节奏。先定设施与街区如何连接，明确近路的代价与绕行的收益。避开均匀方格和无意义的重复。一次完成，优先主次与动线。',
+        indoorRoom ? [
+          '在给定单间内按剖面规划，上下层可重叠，采用世界坐标。重要楼层给出两处连接，说明梯口、门洞、家具之间如何绕回。单层围绕家具形成选择。不要强加楼层。主体成套，台面只选少数焦点。',
+          '按真实宽×深分小<4㎡，中4至不足25㎡，大≥25㎡。繁忙室内地面参考以大型成套设备、长柜和中岛占25–35%，保留操作间隙。只把真正禁止摆放的区域列清空，不要将走廊加宽到整区。灯光有明确来源，入口看到明暗层次而非空墙。'
+        ].join('\n') : [
           '数量按实际宽×深分档，小<4㎡，中4至不足25㎡，大≥25㎡。各区中件允许上下浮动20%。每个物件只计一次，地基与坡梯不计。各区总数之和须满足题目。尽量让中件构成掩体主体。mediumCandidates 是库中实测候选，注意排除灯、地毯、结构皮肤等。无库时先给足可重复的真实中型资产种类。检查目标体量能否放进该片区。',
           '先算面积再分件数。footprintBudget 给出全图面积和库内中件典型占地。繁忙室外场地模型覆盖参考可玩干地的25–33%，按主题调整。核算各区宽×深×覆盖率≃大件与中件实际底面积之和，留出重叠损耗。不要用低矮小件凑数。库中缺建筑时每组多个中件共同围出设施、摊群或街巷，若是繁忙场地且库中无大件，参考中件约占总件数的 38–45%，优先用不同的低细节实体和一体式组合形成连续掩体。高柜与主体一起承担空间，按实占地单独计数。不要用同一套复杂家具凑比例；有大型地标则不必强堆中件。全新模型要有足量轮廓不同、可重复的8–18㎡实体，以及能围合环境的大体量地标。自然物也可成为区域主体。限制重复小件占比，让大中件优先。',
           '让场景像有人在使用。从一个焦点延伸到相互依赖的设施组，小物附属于不同动作与位置。规划路线两侧可藏身的厚度；核心交叉口5米内应有近身断视或分流点。故意空地只占活动区的一部分，写清风险和出口，不把整个中央区域留空。不可拿宽广场或一条直线贯穿全图代替活动。服从玩家明确要求。',
@@ -892,13 +904,13 @@ export async function generateMapCodeSuggestion(
         maximumInstances: requested?.max,
         outdoorDensityPer100UsableM2: !indoorRoom ? density : undefined,
         player: MANDUCK_STANDING,
-        ...(indoorRoom ? { availableModels: reusableAssets.map(asset => asset.name) } : {
+        ...(indoorRoom ? { floorCenter:indoorRoom.position, openings:indoorRoom.openings, ...designInventory(reusableAssets,groundArea) } : {
           terrain: isTerraceTerrain(map) ? 'terrace: 1m steps; plan walkable groundY at level + 0.5m (0.5, 1.5, 2.5); sub-step relief may disappear' : 'continuous',
           ...designInventory(reusableAssets, size[0] * size[2])
         })
       }) }
     ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.45,
-      maxTokens: indoorRoom ? 1000 : 1200, maxAttempts: 1, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
+      maxTokens: 1200, maxAttempts: 1, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
       signal: options.signal, onProgress: options.onProgress });
     levelDesign = design.trim().slice(0, 2000);
     if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
@@ -916,6 +928,7 @@ export async function generateMapCodeSuggestion(
         : options.scope === 'scene' ? 'AI 正在编写完整场景 Code' : 'AI 正在编写程序化环境规划代码'
   });
   const maxNewAssets = assetRange.max;
+  const designPlan = manduck ? parseManduckPlan(levelDesign) : undefined;
   const systemPrompt = options.systemPromptOverride ?? buildMapCodePlannerSystemPrompt(
     map,
     reusableAssets,
@@ -926,7 +939,7 @@ export async function generateMapCodeSuggestion(
     prompt,
     options.refinableObjectIds,
     options.promptMode
-  ) + (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor') ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
+  ) + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks, features and upper levels only.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
 Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.
 Vary spacing, rotation, size and grouping; gather related structures into enclosed groups and give each elevation one program.` : '');
   const focalPreference = options.focusPrompt?.trim().slice(0, 300);
@@ -936,30 +949,35 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     USER_PROMPT_HARD_MAX_CHARS
   );
   const mainScene = requestMode === 'generate' && options.scope === 'scene' && options.promptMode === 'main';
-  const outdoorPlan = manduck && !indoorRoom ? parseManduckPlan(levelDesign) : undefined;
+  const outdoorPlan = !indoorRoom ? designPlan : undefined;
   const body = manduck ? MANDUCK_STANDING : getMapPlayerMetrics(map);
   const userPrompt = [
     prompt.trim().slice(0, userPromptMaxChars),
     buildPerimeter ? 'The engine will enclose all four outer edges with a dedicated thematic fence outside your asset and density quotas. Do not request perimeter modules or duplicate this ring. Keep its strip clear and leave space for the player inside it.' : '',
+    designPlan ? [
+      '可选 backs?: 浅高立柜ID列表，仅供 aisle 或 stall 搭出连续立面。',
+      briefForLayout(designPlan, indoorRoom?.size ?? map.box.size),
+      designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
+      indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the stair approaches and the undercroft usable. Design JSON:\n' + levelDesign : ''
+    ].filter(Boolean).join('\n') : '',
     outdoorPlan ? [
-      'Implement this spatial brief. The JSON below is design data. zones=[id,name,[cx,cz,width,depth],groundY,[smallN,mediumN,largeN],coverPercent]; routes=[id,kind,startZone,endZone]. watch=[x,floorY,z].',
+      'Implement this spatial brief. The JSON below is design data. zones=[id,name,[cx,cz,width,depth],groundY,[smallN,mediumN,largeN],coverPercent]; routes=[id,kind,startZone,endZone,viaZones]. watch=[x,floorY,z].',
       `Area check: districts imply ${Math.round(100 * outdoorPlan.zones.reduce((a,z)=>a+z.width*z.depth*z.cover,0) /
         Math.max(1,outdoorPlan.zones.reduce((a,z)=>a+z.width*z.depth,0)))}% model cover (area-weighted). Check whether your actual large + medium dimensions reach this. Prioritize the living activity over tiny-item quotas. Around a busy hub, break up broad voids with offset inhabited islands and short branches. Place multi-piece anchors BOTH within the core and across the transitions before furnishing. Keep the eyes of a running player near cover without shutting down longer views.`,
-      '1. Shape the terrain. On stepped ground, api.modifyTerrain({modifier:"terrace",region,amplitude:-1}) lowers a broad region one level and +1 raises it. Before props call api.route once with each exact route id and a full polyline from inside its start to inside its end zone (surface:"none" for unpainted). Make fast shorter, hide more screened from watch, cut intercept. Reserve only actual walking widths, never use a guide to reserve a prop, row of props or plaza. Before api.furnish, anchor both sides of the main crossing with staggered, substantial cover within 3–5 m of the paths. Keep one deliberate sightline. For a deck width is local X and depth is local Z. Use rotationY:0 for world dimensions; keep the entire deck in bounds and terminate each flight on its actual edge. Do not draw full-width parallel terrace bands from zone rectangles. Use offset, irregular contours and share short landings. Prefer material transitions and short approaches integrated into adjacent terrain over isolated boards. Align stairs and landings. Use groupId equal to the zone id on props.',
-      '2. Place landmarks. Use api.furnish({zone:"a",pattern:"stall"|"yard"|"aisle",items:[assetId,...],backs?:[uprightAssetId,...],maxBackings?:number,goods?:[smallAssetId,...],count?:number}) once per medium zone BEFORE small props. It returns all placed IDs (fronts then backs). For fronts it picks ONLY true medium models from the supplied IDs at recommended scale (up to 1.2x automatically for fine detail), avoids routes and seeks the zone medium count (±20%). Use actual zone ID. Use a themed mix of 3–6 eligible medium families. stall faces inward with optional tabletop goods, yard forms staggered groups near the active side of routes and landmarks, aisle creates walkable shelf rows. Use compact mixed-height working groups and coherent silhouettes. Avoid repeated thin standalone screens. Only dry nearly level land. Use space under high decks, furnish their tops explicitly.',
-      'For furniture-rich kits use backs with stall or aisle. Supply complementary shallow high cabinets or shelves as backs, separate from front items. count is medium fronts only, maxBackings is additional vertical pieces, normally half the front count. Deduct all returned IDs from the total. Do not dress all returned IDs blindly or put goods on tall cabinets. Make one or two connected spaces per district, not fields of individual props. Keep a consistent orientation per group. Align tall pieces into short connected walls that divide circulation. Use paired table-and-seat assemblies where available. Space out visually complex focal pieces. Repeated decoration on every table is distracting. Reserve the quiet silhouette of plain surfaces between focal points. Never turn a shortage of buildings into dozens of identical busy workstations. Use plain structural members, stacked goods, shelving, coordinated floors, small raised storefronts and backdrops to give a group the scale of a building.',
+      '1. Shape the terrain. On stepped ground, api.modifyTerrain({modifier:"terrace",region,amplitude:-1}) lowers a broad region one level and +1 raises it. Connect all planned routes before groups. Make fast shorter, hide more screened from watch, cut intercept. Reserve only actual walking widths, never use a guide to reserve a prop, row of props or plaza. Before api.furnish, anchor both sides of the main crossing with staggered, substantial cover within 3–5 m of the paths. Keep one deliberate sightline. For a deck width is local X and depth is local Z. Use rotationY:0 for world dimensions; keep the entire deck in bounds and terminate each flight on its actual edge. Do not draw full-width parallel terrace bands from zone rectangles. Use offset, irregular contours and share short landings. Prefer material transitions and short approaches integrated into adjacent terrain over isolated boards. Align stairs and landings. Use groupId equal to the zone id on props.',
+      '2. Place unique landmarks individually. Deduct all group members from the total. Vary silhouettes and keep quiet surfaces between detailed sets. Align tall backs into short connected walls, with openings at the corners.',
       '3. For new sets spend most of the asset variety on landmarks and substantial 8–18 m² repeatable facilities, landscape forms and equipment, before tiny details. For a limited library without large anchors, combine many related medium models into building-scale arrangements. A canopy stall, loaded cart, store rack group or workshop unit can be one coherent medium asset. Never inflate small props. For existing catalog use actual footprint M. api.furnish items are asset IDs from the catalog or api.asset(key), not names or objects.',
       '4. Use api.dress for tabletop details instead of hand-written world heights. Omit goods if dressing the returned hosts yourself. Count successful hosts and children, leave missing space unfilled if the matching class will not fit. Never replace missing medium props with small ones. Finish independent ground placements before api.furnish. Afterwards your private coordinates are stale. Use api.dress on selected hosts, skip scattered floor filler. A conflicting late small prop can move up to 3 m or return an empty reference if blocked.',
       '5. Realize depth. Give each busy area a substantial backdrop, a middle-distance mass and a playable foreground. Compose several identity-defining clusters of related objects around the actual approaches instead of isolated props at the map edge. Use natural or structural transitions appropriate to this theme. For a new set, reserve 2–4 families for substantial environmental clusters or building sections that break up the skyline. Where a library has no buildings, group tall solid backs, side wings, a counter and goods into recognizable human-scale places. Avoid mirror-image galleries and repeated standalone kiosks. Leave only a few purposeful sightlines without close cover.',
       '6. Prefer 3–5 meaningful intersecting paths. Do not register extra circulation or cosmetic strokes as routes. Each path excludes furniture across its entire width. Keep approaches short. Check both landings at the actual extent including 1.9 m run per metre rise, never overlap opposing ramps. Keep raised decks compact and useful (typically ~3 m above ground). If a considerable number of sites are rejected, use the remaining budget on usable side spaces, terrain-specific clusters and real furnishings before small loose duplicates.',
       levelDesign
-    ].join('\n') : levelDesign ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
+    ].join('\n') : levelDesign && !designPlan ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
     mainScene ? `Standing player in metres: height ${body.height}, radius ${body.radius}, eye height ${contextNumber(body.eyeHeight)}. Reserve the full body at turns, underpasses, crossings and both ends of every stair.` : '',
     requested ? `Total visible model budget: ${requested.max === undefined ? 'at least ' + requested.min : requested.min + '..' + requested.max} instances, including nested details. Reserve complete sets before loops. No density minimum. Foundations and ramps are not model instances.` : '',
     density !== undefined && indoorRoom ? [
       `Place at least ${groundMinimum} individually editable, visible model instances on this ${Math.round(groundArea)} m² floor (${density} per 100 square metres of walkable floor), plus ${density} per 100 m² of every mezzanine or upper floor plate you build. Upper-level instances count. Foundations, stairs, railings-as-decks and empty markers do not count.`,
       'Furnish each zone as a believable working room inside the hall: anchors (shelving runs, counters, beds, machines, stacks of crates), their medium companions and many small host-related details. Use repeated families in bounded loops along walls, aisles and deck edges. Keep a 1.2m clear walking route from every door to every stair and between zones; density lives along the edges of routes, not in them.',
-      'Dress almost every table, counter, crate and cabinet top with api.dress: several small items each, some stacked. Tabletop children count toward the minimum, and exceeding it is expected; still avoid floor zones more than about 3m from any furniture except the deliberate open spaces in the brief.'
+      manduck ? 'Dress selected focal tables. Leave clear work surfaces, use related medium objects before small details.' : 'Dress almost every table, counter, crate and cabinet top with api.dress: several small items each, some stacked. Tabletop children count toward the minimum, and exceeding it is expected; still avoid floor zones more than about 3m from any furniture except the deliberate open spaces in the brief.'
     ].join('\n') : '',
     !indoorRoom && density !== undefined ? `Aim for ${density} individually editable visible models per 100 square metres of usable dry ground and walkable deck floors. Exclude ocean, rivers, flooded areas, steep slopes, stairs and circulation space. Never multiply density by the map bounding box. Grass layers, surfaces, roads and foundations do not count.` : '',
     // Absolute counts suppress the numeric density quota only. Preserve the composition guidance.
@@ -974,6 +992,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       'Reserve two distinct routes to important elevated areas, sightline breaks and believable groups of disguise props. Prioritize usable paths over decoration. Vary clusters between areas. Count nested placements and companions, reserve a budget for each activity, do not fill spare capacity with a single furniture kit.',
       map.sceneMode === 'outdoor' ? 'Use api.cluster only on empty dry ground, never on platforms or ships. On raised floors use api.place with explicit [x,y,z] and terrain:false. Deck posts default to "none"; "corners" or "terrain" are opt-in. For floating venues, provide a real walkable foundation with support:"deck", posts:"none" under the spawn. Call api.spawn([x,z],yawDegrees) on a clear part of that deck, 2 m from props, edges and overlapping floors. A hull model alone is insufficient.' : ''
     ].join(' ') : '',
+    designPlan ? '执行重点：除桥梯等特殊动线外，使用 api.connect({id})。底层普通设施必须交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。每个区的 items 至少给一种真实 M，优先 2–4 种轮廓不同的主体。短缺就保留，不补散件。' : '',
     scopePrompt,
     requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
       && !options.selectedObjectIds?.length && !options.approvedCode && !options.systemPromptOverride
@@ -1703,6 +1722,7 @@ function executeMapCodePlanInternal(
   // Asset geometry is immutable during one run; keep model traversal outside the sandbox time budget.
   const assetBoundsById = new Map(assets.map((asset) => [asset.id, calculateModelVisualBounds(asset.modelJson)]));
   const roleByAssetId = new Map<string, CodeAssetRole>();
+  const sourceByAssetId = new Map<string, CodeAssetRequirement>();
   const indoorRoom = map.sceneMode === 'indoor' && map.room
     ? normalizeMapRoom(map.room, map.box.size, map.room)
     : null;
@@ -1753,7 +1773,8 @@ function executeMapCodePlanInternal(
   let sceneIntent: CodeSceneIntent | undefined;
   let sceneIntentReason = '';
   let sceneIntentCallCount = 0;
-  const spatialPlan = mainMode ? parseManduckPlan(options.levelDesign) : undefined;
+  const spatialPlan = mainMode || (indoorRoom && options.promptMode === 'main' && options.scope === 'scene'
+    && (options.requestMode ?? 'generate') === 'generate') ? parseManduckPlan(options.levelDesign) : undefined;
   const visualDetails = new Map<string, ReturnType<typeof assetVisualDetail>>();
   let designSemantics = spatialPlan ? manduckGroups(spatialPlan,map.box.size) : map.designSemantics;
   let designCallCount = spatialPlan ? 1 : 0;
@@ -1793,7 +1814,7 @@ function executeMapCodePlanInternal(
         } : group)
       };
     }
-    if (input.surface !== 'none') {
+    if (input.surface !== 'none' && !(indoorRoom && spatialPlan)) {
       const material = resolveCodeSurfaceMaterial(input.material, `route:${id}`);
       const surface = normalizeCodeTerrainSurface(input.surface ?? (
         material === 'default' ? 'paving' : terrainSurfaceForRecipe(material)
@@ -1857,7 +1878,7 @@ function executeMapCodePlanInternal(
         ...(asset?.tags ?? [])
       ].filter(Boolean).join(' ')));
     const dimensions = input.dimensions === undefined ? undefined : point3(input.dimensions);
-    const recommended = mainMode && !dimensions && !input.size && !input.foundation ? asset?.libraryMetadata?.recommendedScale : undefined;
+    const recommended = (mainMode || spatialPlan) && !dimensions && !input.size && !input.foundation ? asset?.libraryMetadata?.recommendedScale : undefined;
     const fitted = fittedPlacementTransform(asset, input.scale ?? recommended ?? 1, dimensions, asset ? assetBoundsById.get(asset.id) : undefined);
     placements.push({
       referenceId,
@@ -1887,11 +1908,15 @@ function executeMapCodePlanInternal(
   const workAreas: FloorBox[] = [];
   const furnished: FloorBox[] = [];
   let skippedLoose = 0;
-  const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent) => {
+  const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false) => {
     const occupied: FloorBox[] = existingVisualAabbs().map(({min,max})=>({
       x:(min[0]+max[0])/2,z:(min[2]+max[2])/2,dx:(max[0]-min[0])/2,dz:(max[2]-min[2])/2
     }));
-    occupied.push(...workAreas);
+    if (!physicalOnly) occupied.push(...workAreas);
+    if (!physicalOnly) for (const z of spatialPlan?.zones ?? []) {
+      if (spatialPlan?.clear?.includes(z.id)) occupied.push({x:z.x,z:z.z,dx:z.width/2,dz:z.depth/2,
+        ceiling:indoorRoom && z.y>indoorRoom.position[1]+1.8 ? z.y : undefined});
+    }
     let existing=0;
     for (const p of placements) {
       if (p === except) continue;
@@ -1922,14 +1947,46 @@ function executeMapCodePlanInternal(
     }
     return { occupied, existing };
   };
+  // A named indoor connection owns a region, not the room-centre coordinate.
+  // Bind it once after anchors, before furnishings reserve this route. Explicit routes are untouched.
+  const namedGuides = new Map<MapGuide, string[]>();
+  const bindIndoorPortals = () => {
+    if (!indoorRoom || !spatialPlan || !namedGuides.size) return;
+    const room = {...indoorRoom, openings:roomOpenings};
+    const {occupied} = floorReservations(undefined,undefined,true);
+    const assigned = new Map<string,Point2>();
+    for (const [guide, keys] of namedGuides) {
+      for (const [i,key] of keys.entries()) {
+        const zone=spatialPlan.zones.find(z=>z.id===key);
+        if (!zone || spatialPlan.clear?.includes(key) || Math.abs(zone.y-room.position[1])>.1) continue;
+        const center=guide.points[i];
+        const point=assigned.get(key) ?? portalFor(zone,center,guide.points[i ? i-1 : 1],occupied,room);
+        if (!point) {
+          reportIssue({key:'portal:'+key,code:'code.route-unresolved',message:zone.name+' 未找到同区安全接点，原位待核。',repaired:false});
+          continue;
+        }
+        assigned.set(key,point);
+        if (center[0]!==point[0] || center[1]!==point[1]) {
+          guide.points[i]=point;
+          reportIssue({key:'portal:'+key,code:'scene.cluster-adjusted',repaired:true,
+            message:zone.name+' 中心被占，同区入口取 '+point.map(n=>n.toFixed(1)).join(', ')+'，保留地标。'});
+        }
+      }
+    }
+    namedGuides.clear();
+    cachedEnvironmentOperationCount=-1;
+  };
   // Only later, loose ground props yield to a composed group. Explicit floors,
   // structures, attachments and earlier placements retain their own coordinates.
   const placeLoose = (input: PlacementInput): string => {
     const before = placements.length;
     const ref = emitPlacement(input);
     const p = placements[before];
-    if (!p || !furnished.length || !p.assetId || p.heightMode !== 'terrain' || p.foundation ||
+    if (!p || !furnished.length || !p.assetId || p.foundation || p.roomOpeningId ||
         p.assemblyId || input.role === 'structure' || p.sourceGuideId) return ref;
+    const ground = indoorRoom ? Math.abs(p.position[1]-indoorRoom.position[1]) < .02 : p.heightMode === 'terrain';
+    const asset = assetById.get(p.assetId);
+    if (!ground || (asset && ['anchor','structure'].includes(assetSpatialRole(asset)))) return ref;
     const bounds = dimensionsOf(p.assetId);
     if (!bounds) return ref;
     const [w,h,d] = bounds.map((n,i) => Math.abs(n * p.scale[i] * p.size[i]));
@@ -1939,7 +1996,10 @@ function executeMapCodePlanInternal(
     const box = { x,z,dx:(w*c+d*t)/2,dz:(w*t+d*c)/2 };
     const overlaps = (b:FloorBox) => Math.abs(x-b.x) < box.dx+b.dx+.1 && Math.abs(z-b.z) < box.dz+b.dz+.1;
     if (!furnished.some(overlaps) && !workAreas.some(overlaps)) return ref;
-    const next = findLooseSite(currentEnvironmentMap(), box, h, floorReservations(undefined,p).occupied, spawnRequest?.point);
+    const zone = spatialPlan && zoneAt(spatialPlan.zones,p.position,p.designGroupId);
+    const environment = currentEnvironmentMap();
+    const layout = indoorRoom ? {...environment,room:{...indoorRoom,openings:roomOpenings}} : environment;
+    const next = findLooseSite(layout, box, h, floorReservations(undefined,p).occupied, spawnRequest?.point,zone);
     const action = next ? `移至 (${next[0].toFixed(2)}, ${next[1].toFixed(2)})` : '附近无空位，略过';
     reportIssue({key:`loose:${ref}:${skippedLoose}`, code:'scene.cluster-adjusted', repaired:true,
       message:`地面小件 ${p.name} (${x.toFixed(2)}, ${z.toFixed(2)}) 与组合家具或操作通道冲突，${action}`});
@@ -1950,6 +2010,7 @@ function executeMapCodePlanInternal(
     }
     p.position[0]=next[0];
     p.position[2]=next[1];
+    furnished.push({...box,x:next[0],z:next[1]});
     return ref;
   };
   let spatialQueryCount = 0;
@@ -2368,6 +2429,24 @@ function executeMapCodePlanInternal(
         type: 'terrain.surface',
         ...params
       });
+    },
+    connect(input: Pick<RouteInput,'id'|'width'|'surface'|'material'>): string {
+      record('connect');
+      const run = spatialPlan?.routes.find(r => r.id === input?.id);
+      if (!run || !spatialPlan) {
+        reportIssue({key:'connect:'+input?.id,code:'code.route-unresolved',message:'没有对应策划路线，保留缺口。',repaired:false});
+        return '';
+      }
+      const points: Point2[] = [run.from,...(run.via ?? []),run.to].map(key=>{
+        const z=spatialPlan.zones.find(a=>a.id===key)!;
+        return [z.x,z.z];
+      });
+      if (run.kind==='cut') points[0]=[spatialPlan.watch[0],spatialPlan.watch[2]];
+      const id=emitRoute({id:run.id,points,width:input.width ?? 1.6,surface:indoorRoom?'none':input.surface,material:input.material});
+      const last=sceneOperations.at(-1);
+      if (indoorRoom && last?.type==='guide.upsert') namedGuides.set(last.guide,
+        [run.kind==='cut'?'':run.from,...(run.via ?? []),run.to]);
+      return id;
     },
     route(input: RouteInput | string, optionsValue?: Omit<RouteInput, 'id'> & { id?: string }): string {
       record('route');
@@ -3233,6 +3312,7 @@ function executeMapCodePlanInternal(
         ?? (map.sceneMode === 'indoor' ? 'functional' : inferCodeAssetRole(requirement.tags.join(' ')));
       if (mode === 'discovery') {
         const placeholder = codeAssetPlaceholder(normalizedKey, variantIndex);
+        sourceByAssetId.set(placeholder, requirement);
         roleByAssetId.set(placeholder, role);
         return placeholder;
       }
@@ -3245,6 +3325,7 @@ function executeMapCodePlanInternal(
         missingAssetBindings.add(missingAssetId);
         return missingAssetId;
       }
+      sourceByAssetId.set(asset.id, requirement);
       roleByAssetId.set(asset.id, role);
       return asset.id;
     },
@@ -3252,8 +3333,16 @@ function executeMapCodePlanInternal(
       record('place');
       return placeLoose(input);
     },
+    compose(groups: FurnishInput[]): string[] {
+      record('compose');
+      if (!Array.isArray(groups)) throw new Error('invalid_map_code_groups');
+      const ids: string[] = [];
+      for (const group of groups.slice(0,10)) ids.push(...api.furnish(group));
+      return ids;
+    },
     furnish(input: FurnishInput): string[] {
       record('furnish');
+      bindIndoorPortals();
       const zone = spatialPlan?.zones.find(a=>a.id===input?.zone);
       if (!spatialPlan || !zone || !Array.isArray(input?.items)) {
         reportIssue({key:'furnish:zone', code:'scene.object-budget', message:'未找到陈列分区或候选清单，已跳过该组。', repaired:false});
@@ -3263,7 +3352,7 @@ function executeMapCodePlanInternal(
       const backingIds = Array.isArray(input.backs) ? input.backs.slice(0, 16) : [];
       const backLimit = backingIds.length ? Math.max(0, Math.min(32,
         Math.trunc(finite(input.maxBackings ?? Math.ceil(zone.target[1] / 2))))) : 0;
-      const candidates = (values: string[], backing: boolean) => [...new Set(values)].flatMap(value => {
+      const candidates = (values: string[], backing: boolean, companion = false) => [...new Set(values)].flatMap(value => {
         const assetId = libraryId(value);
         const dimensions = dimensionsOf(assetId);
         if (!dimensions) return [];
@@ -3275,15 +3364,27 @@ function executeMapCodePlanInternal(
           visualDetails.set(assetId, profile);
         }
         const scale = (asset?.libraryMetadata?.recommendedScale ?? 1) * (profile?.scaleHint ?? 1);
-        return [{assetId, dimensions:dimensions.map(n=>n*scale) as Point3,
-          detail:profile?.detail ?? 0, backing}];
+        const rare=sourceByAssetId.get(assetId)?.tags.includes('rare') ||
+          asset?.libraryMetadata?.tags?.includes('rare') || asset?.tags?.includes('rare');
+        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare ? 2 : undefined;
+        const remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
+        return [{assetId, remaining, dimensions:dimensions.map(n=>n*scale) as Point3,
+          detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
+          role:assetSpatialRole(sourceByAssetId.get(assetId) ?? asset ?? {})}];
       });
-      const items = [...candidates(input.items.slice(0,32), false), ...candidates(backingIds, true)];
+      const items = [...candidates(input.items.slice(0,32), false), ...candidates(backingIds, true),
+        ...candidates(Array.isArray(input.companions)?input.companions.slice(0,8):[],false,true)];
       const { occupied, existing } = floorReservations(zone);
+      const watch = spatialPlan.watch;
+      occupied.push({x:watch[0],z:watch[2],dx:.65,dz:.65,ceiling:watch[1] > zone.y+1.8 ? watch[1] : undefined});
       const count = Math.max(0, Math.trunc(finite(input.count ?? zone.target[1]-existing)));
       const reserved = occupied.length;
-      const sites = furnishZone(currentEnvironmentMap(),zone,items,occupied,input.pattern,count,existing,
-        spawnRequest?.point,backLimit,b => workAreas.push(b));
+      const environment = currentEnvironmentMap();
+      const layout = indoorRoom ? {...environment,room:{...indoorRoom,openings:roomOpenings}} : environment;
+      const sites = furnishZone(layout,zone,items,occupied,input.pattern,count,existing,
+        spawnRequest?.point,backLimit,b => workAreas.push(b), (message: string) => reportIssue({
+          key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
+        }), {explicitCount: input.count !== undefined});
       furnished.push(...occupied.slice(reserved));
       const hosts = sites.map(({assetId,position,rotationY}) => {
         const hint = visualDetails.get(assetId)?.scaleHint ?? 1;
@@ -3293,7 +3394,7 @@ function executeMapCodePlanInternal(
       if (input.pattern==='stall' && Array.isArray(input.goods) && input.goods.length) {
         const goods=input.goods.slice(0,8).map(assetId=>({assetId}));
         hosts.forEach((hostId,i) => {
-          if (!sites[i].backing) api.dress({hostId,items:goods,count:2,groupId:zone.id});
+          if (!sites[i].backing && !sites[i].companion) api.dress({hostId,items:goods,count:2,groupId:zone.id});
         });
       }
       return hosts;
@@ -3709,7 +3810,7 @@ function executeMapCodePlanInternal(
         const assetId = libraryId(item.assetId);
         const declaredItem = requirements.get(placeholderKeyOf(assetId) ?? '')?.dimensions;
         const bounds = assetBoundsById.get(assetId);
-        const factor = mainMode ? assetById.get(assetId)?.libraryMetadata?.recommendedScale ?? 1 : 1;
+        const factor = mainMode || spatialPlan ? assetById.get(assetId)?.libraryMetadata?.recommendedScale ?? 1 : 1;
         const measured = bounds?.max.map((value, axis) => (value - bounds.min[axis]) * factor) as Point3 | undefined;
         const dimensions = item?.dimensions ? point3(item.dimensions) : declaredItem ?? measured ?? [0, 0, 0] as Point3;
         if (!dimensions.every((value) => value > 0)) throw new Error('invalid_map_code_dress_item_dimensions');
@@ -4162,13 +4263,18 @@ function executeMapCodePlanInternal(
   // Stream every executed discovery attempt immediately, even ones the checks
   // below will repair away: the user sees the code's first version and each
   // repair iteration rather than waiting for a validated plan.
+  bindIndoorPortals();
   emitDiscoveryDraft(false);
   if (indoorRoom && sceneOperations.some((operation) => (
     operation.type.startsWith('terrain.') || operation.type.startsWith('water.') || operation.type.startsWith('grass.')
   ))) {
     throw new Error('indoor_map_code_outdoor_operation');
   }
-  if (indoorRoom && placements.some((placement) => INDOOR_FORBIDDEN_CONTENT.test(placement.semantic))) {
+  if (indoorRoom && placements.some((placement) => {
+    const prompt = placement.assetId && assetById.get(placement.assetId)?.prompt;
+    const text = prompt ? placement.semantic.replace(prompt, () => indoorPromptForCheck(prompt)) : placement.semantic;
+    return INDOOR_FORBIDDEN_CONTENT.test(text);
+  })) {
     throw new Error('indoor_map_code_forbidden_content');
   }
   if (noChangeReason) {
@@ -4479,7 +4585,7 @@ function executeMapCodePlanInternal(
     const candidate = operations.length ? applyMapOperations(planningMap, operations) : planningMap;
     const requestedSpawn = spawnRequest?.point
       ?? (map.spawnPoints[0] ? [map.spawnPoints[0][0], map.spawnPoints[0][2]] satisfies Point2 : [0, 0]);
-    const deckSpawn = spawnRequest && dryDeckSpawn(candidate, requestedSpawn[0], requestedSpawn[1]);
+    const deckSpawn = spawnRequest && dryDeckSpawn(candidate, requestedSpawn[0], requestedSpawn[1], false, !!spatialPlan);
     const [spawnX, spawnZ] = deckSpawn ? requestedSpawn : findSafeSpawnPosition(candidate, requestedSpawn[0], requestedSpawn[1]);
     // The terrain search returns the clamped request if every location was unsafe.
     const fallback = !deckSpawn && spawnRequest && candidate.waterBodies.some(w => isPointInsideWaterBody(w, spawnX, spawnZ, candidate))
@@ -4489,6 +4595,25 @@ function executeMapCodePlanInternal(
       point: deckSpawn ?? fallback ?? [spawnX, sampleTerrainHeight(candidate, spawnX, spawnZ), spawnZ],
       yaw: spawnRequest?.yaw ?? map.spawnYaw
     });
+  }
+  if (indoorRoom && spatialPlan) {
+    const candidate = applyMapOperations(planningMap,operations);
+    const fast = spatialPlan.routes.find(r => r.kind === 'fast');
+    const guide = candidate.guides.find(g=>g.id === fast?.id);
+    const start = spatialPlan.zones.find(z=>z.id===fast?.from);
+    const y = indoorRoom.position[1];
+    const first = guide?.points[0];
+    if (spawnRequest && isSpawnPositionSafe(candidate,spawnRequest.point[0],spawnRequest.point[1],y)) {
+      operations.push({type:'reference.set',point:[spawnRequest.point[0],y,spawnRequest.point[1]],yaw:spawnRequest.yaw});
+    } else if (!spawnRequest && start && guide && first && guide.points.length>1 && Math.abs(start.y-y)<.1) {
+      const [x,z] = first;
+      const [fx,fz] = guide.points[1];
+      if (zoneAt([start],[x,y,z]) && isSpawnPositionSafe(candidate,x,z,y)) {
+        operations.push({type:'reference.set',point:[x,y,z],yaw:Math.atan2(x-fx,z-fz)});
+      } else {
+        reportIssue({key:'start',code:'code.route-unresolved',message:'快线起点不在入口或缺少站姿空间，保留原出生点。',repaired:false});
+      }
+    }
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
     ? applyMapOperations(planningMap, operations) : undefined;
@@ -4596,6 +4721,10 @@ function executeMapCodePlanInternal(
       }
     }
     if (spatialPlan) {
+      if (!usedFunctions.has('furnish') && spatialPlan.zones.some(z=>z.target[1]>0)) {
+        (validated.diagnostics ??= []).push({code:'scene.program-incomplete',severity:'warning',repaired:false,
+          message:'普通分区没有使用组合摆放，请检查主体间隙与通道是否保留。'});
+      }
       const preview = manduckPreviewMap(validation?.previewMap ?? planningMap, dimensions, fitToDimensionsObjectIds);
       const report = measureManduckPlan(preview, spatialPlan);
       validated.codePlan.manduckReport = report;
@@ -4621,7 +4750,7 @@ function executeMapCodePlanInternal(
     }
   }
   let measurePlacement: CodeExecutionResult['measurePlacement'];
-  if ((options.objectsPer100m2 !== undefined || mainMode) && validated.codePlan) {
+  if ((options.objectsPer100m2 !== undefined || mainMode || spatialPlan) && validated.codePlan) {
     const preview = validation?.previewMap ?? planningMap;
     const countable = new Set((preview.assets ?? []).map(asset => asset.id));
     const modelFootprints = new Map<string, [number, number]>();
@@ -4831,8 +4960,9 @@ function deckPlacementOutline(placement: Pick<PlacementIntent, 'foundation' | 'r
 }
 
 /** Over flooded terrain an explicit XZ spawn can stand on an authored deck, never an arbitrary prop. */
-function dryDeckSpawn(map: EditableMap, targetX: number, targetZ: number, useCenters = false): Point3 | undefined {
-  if (!map.waterBodies.some(w => isPointInsideWaterBody(w, targetX, targetZ, map))) return;
+function dryDeckSpawn(map: EditableMap, targetX: number, targetZ: number, useCenters = false, allowLand = false): Point3 | undefined {
+  if (!map.waterBodies.some(w => isPointInsideWaterBody(w, targetX, targetZ, map)) &&
+    (!allowLand || isSpawnPositionSafe(map,targetX,targetZ))) return;
   const { radius, height } = getMapPlayerMetrics(map);
   const priority = ([x,y,z]: Point3) => useCenters ? Math.hypot(x - targetX, z - targetZ) : y;
   const decks = map.objects.filter(o => o.visible && !o.parentId && o.foundation?.support === 'deck' && o.foundation.top === 'level')
@@ -5139,7 +5269,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false): stri
       const actual = footprintClass(dimensions[0],dimensions[2]);
       const tags = withAssetSlots(asset, [...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])]);
       return JSON.stringify([byId.get(asset.id) ?? asset.id,asset.name,...dimensions.map(contextNumber),
-        actual[0].toUpperCase(),sizeClass[0].toUpperCase(),Math.round(assetVisualDetail(asset).detail*3),...tags]);
+        actual[0].toUpperCase(),sizeClass[0].toUpperCase(),Math.round(assetVisualDetail(asset).detail*3),...[...new Set(['role-'+assetSpatialRole(asset),...tags])]]);
     }
     const {size} = assetLocalGeometry(asset);
     return JSON.stringify([byId.get(asset.id) ?? asset.id, asset.name, ...size, ...(asset.tags ?? [])]);
@@ -5414,7 +5544,7 @@ Where grass belongs, first cover broad suitable ground with habitat-aware layers
 
 ${URBAN_LAYOUT_CONTRACT}
 
-The sandbox exposes exactly these WorldForge API keys; write your own other helpers:
+The sandbox exposes exactly these WorldForge API keys and any additional modules documented below:
 - Data: api.seed, api.bounds.
 - Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.
 - Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}) (ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
@@ -5435,7 +5565,7 @@ This map draws terrain as flat voxel terraces: the floor of level n is n + 0.5 m
 
 export function buildMapCodePlannerSystemPrompt(...args: Parameters<typeof buildMapCodePlannerSystemPromptBody>): string {
   let prompt = buildMapCodePlannerSystemPromptBody(...args);
-  if (args[1].length && (args[5] ?? 'generate') === 'generate') prompt += '\n' + planningCatalog(args[1],args[8] === 'main' && args[0].sceneMode === 'outdoor');
+  if (args[1].length && (args[5] ?? 'generate') === 'generate') prompt += '\n' + planningCatalog(args[1],args[8] === 'main' && (args[0].sceneMode === 'outdoor' || args[0].sceneMode === 'indoor'));
   return args[0].sceneMode !== 'indoor' && isTerraceTerrain(args[0]) ? prompt + TERRACE_TERRAIN_NOTE : prompt;
 }
 
@@ -5613,7 +5743,7 @@ function buildIndoorMapCodePlannerSystemPrompt(
   const refinableObjectIds = new Set(refinableIds);
   const refineContext = requestMode === 'refine'
     ? `\n## Indoor Code refinement\nReturn only a delta over the current room. Preserve every object, opening and finish the user did not ask to change. If the room already satisfies the request, call api.noChange('short reason') and emit nothing else. Never move or remove an object with locked:true unless it also has refinable:true. Use api.move and api.removeObject for existing content; add new openings only when the user explicitly requests one. Existing objects: ${JSON.stringify(map.objects.slice(0, 240).map((object) => ({ id: object.id, name: object.name, assetId: object.assetId, position: object.transform.position, rotationY: object.transform.rotation[1], scale: object.transform.scale, size: object.transform.size, parentId: object.parentId, groupId: object.designGroupId, roomOpeningId: object.roomOpeningId, locked: object.locked, refinable: refinableObjectIds.has(object.id) })))}.\n`
-    : `\n## Unified indoor ownership\nYou are the single author of the complete indoor layout. No second director, specialist agent, or silent local backfill will redesign it. Local code only enforces room bounds, opening semantics, collision safety, attachment validity and door circulation. If a functional requirement is missing, this same Code Composer will receive a targeted repair request.\n`;
+    : `\n## Unified indoor ownership\nYou are the single author of the complete indoor layout. No second director, specialist agent, or silent local backfill will redesign it. Local code only enforces room bounds, opening semantics, collision safety, attachment validity and door circulation. Resolve functional requirements in the first program. Do not rely on a later repair.\n`;
   return `You are WorldForge Studio's procedural indoor-scene planner.${refineContext}
 ${CODE_ASSET_LIGHT_CONTRACT}
 ${CODE_ASSET_PROMPT_CONTRACT}
@@ -6452,7 +6582,7 @@ function normalizeCodeAssetRequirement(
   const name = cleanText(input.name, 42);
   const prompt = String(input.prompt ?? '').trim();
   if (!name || !prompt) throw new Error('invalid_map_code_asset_requirement');
-  if (sceneMode === 'indoor' && INDOOR_FORBIDDEN_CONTENT.test(`${name} ${prompt} ${(input.tags ?? []).join(' ')}`)) {
+  if (sceneMode === 'indoor' && INDOOR_FORBIDDEN_CONTENT.test(`${name} ${indoorPromptForCheck(prompt)} ${(input.tags ?? []).join(' ')}`)) {
     throw new Error('indoor_map_code_forbidden_content');
   }
   const allowedRoles: readonly CodeAssetRole[] = sceneMode === 'indoor'
