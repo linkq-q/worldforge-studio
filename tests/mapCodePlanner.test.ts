@@ -138,7 +138,8 @@ describe('map code planner', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const messages: Array<{content:string}> = JSON.parse(String(fetchImpl.mock.calls[0][1].body)).messages;
     const prompt = messages.map(message => message.content).join(' ');
-    expect(prompt).toContain('461');
+    expect(prompt).not.toContain('461');
+    expect(prompt).toContain('usable dry ground');
     expect(prompt).toContain('activities');
     expect(prompt).toContain('4–25');
     expect(result.codePlan?.footprintMix).toEqual({small:1, medium:1, large:1, unknown:0});

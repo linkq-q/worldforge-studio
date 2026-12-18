@@ -342,6 +342,7 @@ function appendDeckPosts(
   indices: number[]
 ): void {
   const foundation = object.foundation!;
+  if (foundation.posts === 'none') return;
   const { position, rotation, scale, size } = object.transform;
   const sx = scale[0] * size[0];
   const sy = Math.max(0.001, scale[1] * size[1]);
@@ -381,7 +382,8 @@ function appendDeckPosts(
     }
     const lengths = chain.slice(1).map((point, index) => Math.hypot(point[0] - chain[index][0], point[1] - chain[index][1]));
     const total = lengths.reduce((sum, value) => sum + value, 0);
-    const segments = Math.max(1, Math.ceil(total / POST_SPACING));
+    const segments = foundation.posts === 'corners' ? (corners.length === 1 ? 4 : 1)
+      : Math.max(1, Math.ceil(total / POST_SPACING));
     for (let segment = 0; segment < segments; segment += 1) {
       let distance = total * segment / segments;
       let edge = 0;

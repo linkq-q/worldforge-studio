@@ -13,6 +13,8 @@ export interface MapFoundation {
   shape: MapFoundationShape;
   top: MapFoundationTop;
   support?: MapFoundationSupport;
+  /** Missing on historical decks, which always had terrain posts. */
+  posts?: 'none' | 'corners' | 'terrain';
   width: number;
   depth: number;
   thickness: number;
@@ -47,6 +49,8 @@ export function normalizeMapFoundation(value: unknown): MapFoundation | undefine
     shape,
     top: MAP_FOUNDATION_TOPS.includes(input.top as MapFoundationTop) ? input.top as MapFoundationTop : 'level',
     support: input.support === 'deck' ? 'deck' : 'solid',
+    ...(input.support === 'deck' && (input.posts === 'none' || input.posts === 'corners' || input.posts === 'terrain')
+      ? {posts:input.posts} : {}),
     width,
     depth,
     thickness: clamp(finite(input.thickness, 0.45), 0.1, 4),

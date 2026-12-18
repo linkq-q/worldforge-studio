@@ -234,6 +234,7 @@ export interface MapObjectBehavior {
 }
 
 export interface MapObject {
+  bridgePart?: 'span' | 'abutment';
   id: string;
   name: string;
   parentId: string | null;
@@ -1950,6 +1951,7 @@ function normalizeObject(input: Partial<MapObject>): MapObject {
     sourceGuideId: typeof input.sourceGuideId === 'string' && input.sourceGuideId.trim()
       ? input.sourceGuideId.trim().slice(0, 80)
       : undefined,
+    ...(input.bridgePart === 'span' || input.bridgePart === 'abutment' ? {bridgePart:input.bridgePart} : {}),
     foundation: normalizeMapFoundation(input.foundation)
   };
 }

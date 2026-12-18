@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { structureMesh, structureTile } from './structureSurface';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { createGlassQualityControl } from './mapGlassQuality';
@@ -38,7 +39,7 @@ import {
 } from './terrainAppearance';
 import { buildMapGrassField, deriveContactAwareGrassMap, grassSurfaceCoverage } from './mapGrassRenderer';
 import { combinedGrassDensity } from '../shared/mapGrass';
-import { fitBoundsToBox, foundationSkinBox, type MapFoundation } from '../shared/mapFoundation';
+import { fitBoundsToBox, foundationSkinBox } from '../shared/mapFoundation';
 import { calculateModelVisualBounds, type Aabb } from '../shared/modelBounds';
 import { buildFoundationGeometry } from './foundationGeometry';
 import {
@@ -245,7 +246,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     ...map.visualSemantics.zones.map(zone => zone.materialId),
     ...ROOM_SURFACES.map(side => activeInteriorSurfaceFinish(map.interiorArtDirection, side)?.materialId),
     ...activeInteriorRugs(map.interiorArtDirection).map(rug => rug.materialId),
-    ...map.objects.flatMap(object => object.visible && object.foundation ? [foundationFinishId(object.foundation)] : [])
+    ...map.objects.flatMap(object => object.visible ? [structureTile(object)] : [])
   ].filter((id): id is string => Boolean(id)));
   for (const assetId of new Set(map.objects.filter(o => o.visible && o.assetId).map(o => o.assetId!))) {
     const model = assets.get(assetId)?.modelJson as {nodes?: Array<{mesh?: {material?: {materialId?: string}}}>} | undefined;
@@ -2369,6 +2370,7 @@ async function populateObjectVisuals(
   handledObjectIds: Set<string>
 ): Promise<void> {
   const templates = new Map<string, { group: THREE.Group; used: boolean }>();
+  const surfaces = new Map<string, THREE.MeshStandardMaterial>();
   for (const object of map.objects) {
     if (!object.visible || handledObjectIds.has(object.id)) continue;
     const group = groups.get(object.id);
@@ -2379,12 +2381,12 @@ async function populateObjectVisuals(
     const visual = skin && asset
       ? await buildFoundationSkin(asset, skin, templates)
       : object.foundation
-      ? buildFoundationObject(map, object)
+      ? buildFoundationObject(map, object, surfaces)
       : asset?.modelJson
       ? await takeAssetVisual(asset, templates)
       : object.light
       ? null
-      : buildFallbackObject();
+      : buildFallbackObject(object, surfaces);
     if (!visual) continue;
     visual.traverse((child) => {
       child.userData.mapObjectId = object.id;
@@ -2558,42 +2560,20 @@ function buildMapLightEditorHelpers(
   return { group: helpers, pickables };
 }
 
-function buildFoundationObject(map: EditableMap, object: MapObject): THREE.Group {
+function buildFoundationObject(map: EditableMap, object: MapObject, surfaces: Map<string, THREE.MeshStandardMaterial>): THREE.Group {
   const foundation = object.foundation!;
   const group = new THREE.Group();
   group.name = `foundation:${object.id}`;
   group.userData.assetTags = ['foundation', foundation.material, foundation.shape];
   const geometry = buildFoundationGeometry(map, object);
   if (!geometry) return group;
-  const mesh = new THREE.Mesh(geometry, foundationMaterial(foundation));
+  const mesh = structureMesh(object, geometry, surfaces)!;
   mesh.name = `foundation-mesh:${object.id}`;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   group.add(mesh);
   return group;
 }
-
-function foundationMaterial(foundation: MapFoundation): THREE.MeshStandardMaterial {
-  const finish = foundationFinishId(foundation);
-  if (finish) {
-    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.02 });
-    applyAuthoredMaterial(material, finish);
-    return material;
-  }
-  const key = foundation.material.toLowerCase();
-  const color = /stone|rock|石/.test(key) ? 0x8f8a7e
-    : /brick|砖/.test(key) ? 0x9b6048
-      : /earth|soil|土/.test(key) ? 0x8a6c4b
-        : 0xa39d90;
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0.02, flatShading: true });
-}
-
-/** Catalog finish for a foundation: its own catalog ID, else planks for any wooden material. */
-function foundationFinishId(foundation: MapFoundation): string | undefined {
-  if (getMandalaMaterial(foundation.material)) return foundation.material;
-  return /wood|timber|plank|board|木/.test(foundation.material.toLowerCase()) ? WOOD_FOUNDATION_FINISH : undefined;
-}
-const WOOD_FOUNDATION_FINISH = 'mandala-alchemy-floorboards';
 
 function createPalettePartResolver(
   map: EditableMap,
@@ -2693,10 +2673,11 @@ function applyObjectTransform(group: THREE.Group, object: MapObject): void {
   group.scale.set(scale[0] * size[0], scale[1] * size[1], scale[2] * size[2]);
 }
 
-function buildFallbackObject(): THREE.Group {
+function buildFallbackObject(object: MapObject, surfaces: Map<string, THREE.MeshStandardMaterial>): THREE.Group {
   const group = new THREE.Group();
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(1, 1, 1),
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const mesh = structureMesh(object, geometry, surfaces) ?? new THREE.Mesh(
+    geometry,
     new THREE.MeshStandardMaterial({ color: 0x7f8a85, roughness: 0.78, flatShading: true })
   );
   mesh.position.y = 0.5;

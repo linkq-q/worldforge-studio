@@ -72,7 +72,6 @@ import {
   DEFAULT_MAP_AI_MIN_NEW_ASSETS,
   DEFAULT_MAP_AI_MAX_NEW_ASSETS,
   DRAFT_DENSITY_PRESETS,
-  draftDensityMinimum,
   MAP_AI_MAX_NEW_ASSETS,
   normalizeMapAiNewAssetRange
 } from '../shared/mapPlanning';
@@ -500,7 +499,7 @@ class MapEditor {
   private developerRenderCategory: RenderInspectorCategoryId = 'lighting';
   private mapAiPrompt = '';
   private mapAiFocusPrompt = '';
-  private mapAiLastFailure: { detail: string; mode: 'generate' | 'refine'; retainedCandidate: boolean; replayAvailable?: boolean } | null = null;
+  private mapAiLastFailure: { detail: string; mode: 'generate' | 'refine'; retainedCandidate: boolean; replayAvailable?: boolean; quick?: boolean } | null = null;
   private mapAiReplayToken: string | null = null;
   private mapLayoutPrompt = '';
   private mapLayoutSuggestion: { summary: string; layout: MapLayout } | null = null;
@@ -1840,7 +1839,7 @@ class MapEditor {
   }
 
   private gameplayProfile(map: EditableMap): 'manduck' | 'generic' | undefined {
-    if (map.world || this.mapAiCodePromptMode !== 'main' || this.mapAiCodeRevisionMode === 'first-pass') return;
+    if (map.world || this.mapAiCodePromptMode !== 'main') return;
     if (map.sceneMode === 'indoor' || (map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent)) return this.mapAiGameplayProfile;
   }
 
@@ -1873,7 +1872,8 @@ class MapEditor {
     }
     const generationBlocked = this.state.busy || this.state.dirty || !this.mapAiPrompt.trim()
       || !compositionAvailable || Boolean(this.pendingCompositionPlan || this.pendingCodeSuggestion);
-    const refinementBlocked = generationBlocked || !hasRefinableMapContent(map);
+    const refinementBlocked = this.state.busy || this.state.dirty || !this.mapAiPrompt.trim()
+      || Boolean(this.pendingCompositionPlan || this.pendingCodeSuggestion) || !hasRefinableMapContent(map);
     const mapAiOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="map-ai"]')?.open ?? true;
     const advancedOpen = host.querySelector('#map-ai-code-prompt-mode')?.closest('details')?.open ?? false;
     const layoutHtml = map.sceneMode === 'indoor' ? '' : this.renderMapLayoutHtml(map);
@@ -1891,7 +1891,7 @@ class MapEditor {
               <option value="generic" ${this.mapAiGameplayProfile === 'generic' ? 'selected' : ''}>通用场景</option>
             </select>
           </label>
-          <p class="empty inspector-note">${this.mapAiGameplayProfile === 'manduck' ? '生成单份方案，额外调用一次规划模型。' + (map.sceneMode === 'outdoor' ? '确认后另生成一个主题围栏单体，整圈不计入密度。' : '') : '直接生成场景，无额外策划调用。'}</p>
+          <p class="empty inspector-note">${this.mapAiGameplayProfile === 'manduck' ? '生成单份方案，额外调用一次规划模型。' + (map.sceneMode === 'outdoor' && this.mapAiCodeRevisionMode !== 'first-pass' ? '确认后另生成一个主题围栏单体，整圈不计入密度。' : '') : '直接生成场景，无额外策划调用。'}</p>
         ` : ''}
         ${this.mapAiDensityEnabled(map) && compositionAvailable ? `
           <label class="field compact"><span>初始物件密度</span>
@@ -1901,7 +1901,7 @@ class MapEditor {
           </label>
           <p class="empty inspector-note" id="map-ai-density-target">${map.sceneMode === 'indoor' && map.room
             ? `首层至少 ${Math.ceil(roomFloorArea(map.room) * this.mapAiDraftDensity / 100)} 件可见模型；夹层和上层楼板按各自面积同密度追加。`
-            : `本图至少 ${draftDensityMinimum(map.box.size, this.mapAiDraftDensity)} 件可见模型，按全图平均。`}</p>
+            : `按可用陆地与高台面积估算，排除海面、河湖和陡坡。描述中指定的物件总数优先。`}</p>
         ` : '<p class="empty inspector-note">建议只写一句场景描述；AI 会自行安排坐标、数量、密度和空间关系。</p>'}
         ${map.sceneMode === 'outdoor' ? `<details class="map-ai-advanced" ${map.world ? 'open' : ''}>
           <summary>连续大世界</summary>
@@ -2014,6 +2014,12 @@ class MapEditor {
           <button id="refine-map-ai" class="secondary" ${refinementBlocked ? 'disabled' : ''}>调整当前地图</button>
           ${this.mapAiAbortController ? '<button id="cancel-map-ai" class="secondary">取消</button>' : ''}
         </div>
+        ${map.objects.length && !suggestion && !this.pendingCompositionPlan && !this.pendingCodeSuggestion ? `
+          <div class="map-ai-controls">
+            <button id="quick-map-ai" ${refinementBlocked ? 'disabled' : ''}>轻量魔法 · 平移或替换</button>
+          </div>
+          <p class="empty inspector-note">选中后说“向右移一米”，或说“把所有椅子换成木箱”。使用场景和已勾选资产库，先预览再应用。</p>
+        ` : ''}
         ${renderAgentProgress(this.mapAgentProgress, {
           running: Boolean(this.mapAiAbortController),
           elapsedMs: this.mapAgentElapsedMs,
@@ -2110,6 +2116,8 @@ class MapEditor {
       const refineButton = host.querySelector<HTMLButtonElement>('#refine-map-ai');
       if (generateButton) generateButton.disabled = blocked || !isCompositionEmptyMap(map);
       if (refineButton) refineButton.disabled = blocked || !hasRefinableMapContent(map);
+      const quickButton = host.querySelector<HTMLButtonElement>('#quick-map-ai');
+      if (quickButton) quickButton.disabled = blocked || !hasRefinableMapContent(map);
       host.querySelectorAll<HTMLButtonElement>('#generate-world-ai, #generate-world-whitebox, #generate-terrain-program, #generate-terrain-recipe')
         .forEach(button => {button.disabled = blocked || Boolean(this.mapAiSuggestion) || (!map.world && !isCompositionEmptyMap(map));});
     });
@@ -2218,6 +2226,7 @@ class MapEditor {
       this.mapAiTargetRegionId = '';
       void this.generateMapAiPreview('refine');
     });
+    host.querySelector('#quick-map-ai')?.addEventListener('click', () => void this.generateMapAiPreview('quick'));
     host.querySelector('#cancel-map-ai')?.addEventListener('click', () => {
       this.mapAiAbortController?.abort();
       this.state.message = '正在取消地图 Agent...';
@@ -2228,6 +2237,7 @@ class MapEditor {
     host.querySelector('#apply-map-ai')?.addEventListener('click', () => void this.applyMapAiPreview());
     host.querySelector('#retry-map-ai')?.addEventListener('click', () => {
       if (this.mapAiReplayToken) void this.replayMapCodePreview();
+      else if (this.mapAiLastFailure?.quick) void this.generateMapAiPreview('quick');
       else void this.generateMapAiPreview(this.mapAiLastFailure?.mode ?? 'generate');
     });
     host.querySelector('#repair-map-ai-composition')?.addEventListener('click', () => {
@@ -3145,13 +3155,16 @@ class MapEditor {
   }
 
   private async generateMapAiPreview(
-    mode: 'generate' | 'refine',
+    action: 'generate' | 'refine' | 'quick',
     approvedCompositionPlan?: SceneCompositionPlan,
     promptOverride?: string,
     automatic = false,
     visualRepair = false,
     approvedCode?: string
   ): Promise<void> {
+    const quick = action === 'quick';
+    const mode = quick ? 'refine' : action;
+    if (quick && (this.mapAiSuggestion || this.pendingCodeSuggestion || this.pendingCompositionPlan)) return;
     const map = this.state.map;
     const prompt = (promptOverride ?? this.mapAiPrompt).trim();
     if (!map || !prompt || this.state.busy) return;
@@ -3178,7 +3191,7 @@ class MapEditor {
     let livePreviewFailure: unknown = null;
     let liveGeneratedAssetCount = 0;
     let livePreviewObjectCount = this.mapAiPreviewMap?.objects.length ?? 0;
-    this.setBusy(true, mode === 'refine'
+    this.setBusy(true, quick ? '轻量魔法正在解析指令...' : mode === 'refine'
       ? '地图 Agent 正在调整当前地图...'
       : map.sceneMode === 'indoor'
         ? 'AI 正在检查资产并生成室内场景...'
@@ -3194,14 +3207,15 @@ class MapEditor {
           body: JSON.stringify({
             prompt,
             provider: this.mapAiProvider,
+            ...(quick ? { quickEdit: true, expectedVersion: map.version } : {}),
             assetProvider: this.mapAiAssetProvider || undefined,
             reuseExistingAssets: this.mapAiReuseExistingAssets,
             assetLibraryId: this.mapAiReuseExistingAssets ? this.activeAssetLibraryId : undefined,
             minNewAssets: visualRepair ? 0 : this.mapAiMinNewAssets,
             maxNewAssets: visualRepair ? 0 : this.mapAiMaxNewAssets,
             targetVisualZoneId: mode === 'refine' ? this.mapAiTargetVisualZoneId || undefined : undefined,
-            targetRegionId: mode === 'refine' ? this.mapAiTargetRegionId || undefined : undefined,
-            baseTerrainOnly: mode === 'refine' && this.mapAiBaseTerrainOnly,
+            targetRegionId: mode === 'refine' && !quick ? this.mapAiTargetRegionId || undefined : undefined,
+            baseTerrainOnly: mode === 'refine' && !quick && this.mapAiBaseTerrainOnly,
             approvedCompositionPlan,
             approvedCode,
             gameplayProfile: mode === 'generate' ? this.gameplayProfile(map) : undefined,
@@ -3259,6 +3273,9 @@ class MapEditor {
       await livePreviewWork;
       if (livePreviewFailure) throw livePreviewFailure;
       if (automatic && this.mapAiRoundSavePromise) await this.mapAiRoundSavePromise;
+      if (quick && suggestion.reusedAssets?.length) {
+        await this.loadEditorAssets(suggestion.reusedAssets.map(asset => asset.id));
+      }
       if (suggestion.generatedAssets.length > 0) {
         await this.reloadLists();
         await this.loadEditorAssets(suggestion.generatedAssets.map((asset) => asset.id));
@@ -3302,7 +3319,9 @@ class MapEditor {
       this.state.message = automatic ? '第二轮规划提升已完成，尚未应用' : 'AI 地图预览已生成，尚未应用';
       this.clearCodePlanPreview(false);
       await this.refreshScene();
-      if (!visualRepair) {
+      if (quick) {
+        updateAgentProgress(this.mapAgentProgress, { phase: 'complete', label: '轻量魔法预览完成，等待应用' });
+      } else if (!visualRepair) {
         window.setTimeout(() => void this.runMapVisualFinalReview(), 0);
       }
     } catch (error) {
@@ -3318,6 +3337,7 @@ class MapEditor {
       if (!cancelled) this.mapAiLastFailure = {
         detail,
         mode,
+        quick,
         retainedCandidate,
         replayAvailable: Boolean(replayToken)
       };
@@ -3783,6 +3803,7 @@ class MapEditor {
           body: JSON.stringify({
             source: isTerrainPreview ? 'manual' : suggestion.agent || suggestion.codePlan ? 'agent' : 'basic-ai',
             label: suggestion.summary,
+            expectedVersion: map.version,
             operations: suggestion.operations,
             ai: !isTerrainPreview && (suggestion.agent || suggestion.codePlan) ? {
               prompt: this.mapAiPrompt,
@@ -8518,6 +8539,11 @@ function renderFoundationEditor(foundation: MapFoundation): string {
         <option value="solid" ${foundation.support !== 'deck' ? 'selected' : ''}>实心（底部贴地形）</option>
         <option value="deck" ${foundation.support === 'deck' ? 'selected' : ''}>高台（下方可通行）</option>
       </select></label>
+      ${foundation.support === 'deck' ? `<label class="field compact"><span>立柱</span><select data-foundation-posts>
+        <option value="none" ${foundation.posts === 'none' ? 'selected' : ''}>不加立柱 · 自带承托</option>
+        <option value="corners" ${foundation.posts === 'corners' ? 'selected' : ''}>仅拐角</option>
+        <option value="terrain" ${!foundation.posts || foundation.posts === 'terrain' ? 'selected' : ''}>沿边落地</option>
+      </select></label>` : ''}
       <div class="triple">
         <label><span>宽</span><input data-foundation-number="width" type="number" min="0.2" step="0.1" value="${foundation.width.toFixed(2)}" /></label>
         <label><span>深/长度</span><input data-foundation-number="depth" type="number" min="0.2" step="0.1" value="${foundation.depth.toFixed(2)}" /></label>
@@ -8556,7 +8582,12 @@ function bindFoundationEditor(host: HTMLElement, foundation: MapFoundation, chan
     changed();
   });
   host.querySelector<HTMLSelectElement>('[data-foundation-support]')?.addEventListener('change', (event) => {
+    foundation.posts = 'none';
     foundation.support = (event.target as HTMLSelectElement).value === 'deck' ? 'deck' : 'solid';
+    changed();
+  });
+  host.querySelector<HTMLSelectElement>('[data-foundation-posts]')?.addEventListener('change', event => {
+    foundation.posts = (event.target as HTMLSelectElement).value as MapFoundation['posts'];
     changed();
   });
   host.querySelector<HTMLSelectElement>('[data-foundation-top]')?.addEventListener('change', (event) => {

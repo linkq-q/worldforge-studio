@@ -52,12 +52,11 @@ it.each(['indoor','outdoor'] as const)('plans a single %s level before code and 
   expect(replay.codePlan?.placementCount).toBe(3);
 });
 
-it('leaves generic and raw evaluations on the original single call', async () => {
-  for (const override of [{gameplayProfile:'generic' as const},{codeRevisionMode:'first-pass' as const}]) {
-    const {map,calls,options} = setup();
-    const draft = await runMapAgent('丰收日',map,[],{...options,...override});
-    expect(calls).toHaveLength(1);
-    expect(draft.codePlan?.levelDesign).toBeUndefined();
-    expect(draft.codePlan?.gameplayReview).toBeUndefined();
-  }
+it.each(['generic','manduck'] as const)('allows %s independently of first-pass without building an extra perimeter', async gameplayProfile => {
+  const {map,calls,options} = setup();
+  const draft = await runMapAgent('丰收日',map,[],{...options, gameplayProfile, codeRevisionMode:'first-pass'});
+  expect(calls).toHaveLength(gameplayProfile === 'manduck' ? 2 : 1);
+  expect(draft.codePlan?.levelDesign).toBe(gameplayProfile === 'manduck' ? brief : undefined);
+  expect(calls.at(-1)!.messages[1].content).not.toContain('thematic fence');
+  expect(options.createAsset).not.toHaveBeenCalled();
 });

@@ -40,6 +40,7 @@ import type { RenderScheme } from '../shared/renderScheme';
 import type { RenderPlan } from '../shared/renderPlan';
 import { normalizeRenderSceneProfile } from '../shared/renderSceneProfile';
 import { runMapAgent } from './mapAi';
+import { quickEdit } from './mapQuickEdit';
 import { replayGeneratedMapCode } from './mapCodePlanner';
 import { reviewMapVisual } from './indoorVisualReview';
 import { planMapComposition } from './mapCompositionWorkflow';
@@ -764,6 +765,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
       codeRevisionMode?: MapCodeRevisionMode;
       codeSpatialPolicy?: MapCodeSpatialPolicy;
       selectedObjectIds?: string[];
+      quickEdit?: boolean;
       parentTraceId?: string;
     }>(req);
     if (service) {
@@ -772,6 +774,11 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
     }
     recordGenerationTrace('request.input', body);
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    const quick = body.quickEdit === true;
+    if (quick && (parts[4] !== 'refine' || body.baseOperations?.length || body.planOnly || body.baseTerrainOnly
+      || body.approvedCode || body.approvedCompositionPlan || prompt.length > 1200)) {
+      throw new HttpError(400, 'invalid_quick_edit');
+    }
     if (body.objectsPer100m2 !== undefined && !DRAFT_DENSITY_PRESETS.some(value => value === body.objectsPer100m2)) {
       throw new HttpError(400, 'invalid_draft_density');
     }
@@ -817,13 +824,13 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
     try {
       const [map, assets, libraryAssets, colorPalette] = await Promise.all([
         store.loadMap(mapId),
-        store.listAssets(),
+        quick ? Promise.resolve([]) : store.listAssets(),
         body.reuseExistingAssets === true && body.assetLibraryId
           ? store.listAssetLibraryAssets(body.assetLibraryId)
           : Promise.resolve([]),
-        body.paletteId ? store.loadColorPalette(body.paletteId) : Promise.resolve(null)
+        !quick && body.paletteId ? store.loadColorPalette(body.paletteId) : Promise.resolve(null)
       ]);
-      if (service && (body.expectedVersion !== undefined || body.baseOperations?.length)) {
+      if (quick || (service && (body.expectedVersion !== undefined || body.baseOperations?.length))) {
         if (map.version !== requireExpectedVersion(body.expectedVersion)) throw new HttpError(409, 'map_transaction_stale');
       }
       const directedPrompt = prompt;
@@ -904,7 +911,14 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
         }
         return;
       }
-      const suggestion = await runMapAgent(directedPrompt, planningMap, planningAssets, {
+      const suggestion = quick
+        ? await quickEdit(prompt, planningMap, libraryAssets, {
+            provider, signal: controller.signal, onProgress,
+            selectedObjectIds: body.selectedObjectIds,
+            targetVisualZoneId: body.targetVisualZoneId,
+            targetRegionId: body.targetRegionId
+          })
+        : await runMapAgent(directedPrompt, planningMap, planningAssets, {
           provider,
           signal: controller.signal,
           mode: parts[4] === 'refine' ? 'refine' : 'generate',
@@ -962,7 +976,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
     if (req.method === 'POST' && parts.length === 5) {
       const body = await readJson<Partial<MapTransactionRequest> & { approved?: boolean; expectedVersion?: number }>(req);
       recordGenerationTrace('transaction.input', body);
-      const expectedVersion = service ? requireExpectedVersion(body.expectedVersion) : undefined;
+      const expectedVersion = service || body.expectedVersion !== undefined ? requireExpectedVersion(body.expectedVersion) : undefined;
       if (service && body.approved !== true) throw new HttpError(400, 'map_approval_required');
       if (!isTransactionSource(body.source)) throw new HttpError(400, 'invalid_transaction_source');
       if (!Array.isArray(body.operations)) throw new HttpError(400, 'invalid_operations');
