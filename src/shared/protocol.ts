@@ -35,6 +35,10 @@ export type MapCodePromptMode = 'main' | 'standard' | 'minimal' | 'coupled' | `t
 export type MapCodeRevisionMode = 'repair' | 'first-pass';
 export type MapCodeSpatialPolicy = 'repair' | 'diagnose';
 
+export function defaultMapCodeRevisionMode(prompt: MapCodePromptMode | undefined, mode: 'generate' | 'refine' = 'generate'): MapCodeRevisionMode {
+  return prompt === 'main' && mode === 'generate' ? 'first-pass' : 'repair';
+}
+
 export function normalizeMapCodePromptMode(value: unknown): MapCodePromptMode {
   if (value === 'main' || value === 'standard' || value === 'minimal' || value === 'coupled') return value;
   if (typeof value === 'string' && value.startsWith('teacher-')

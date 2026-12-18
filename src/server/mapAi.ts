@@ -23,6 +23,7 @@ import {
 } from '../shared/map';
 import {
   CHAT_PROVIDER_OPTIONS,
+  defaultMapCodeRevisionMode,
   type AgentProgressEvent,
   type ChatProvider,
   type MapCodePromptMode,
@@ -158,7 +159,7 @@ export async function runMapAgent(
       mode,
       scope: 'scene',
       promptMode: options.codePromptMode,
-      revisionMode: options.codeRevisionMode,
+      revisionMode: options.codeRevisionMode ?? defaultMapCodeRevisionMode(options.codePromptMode, mode),
       spatialPolicy: options.codeSpatialPolicy
     });
   }

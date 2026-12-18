@@ -18,7 +18,7 @@ function setup() {
   };
   const options = {
     gameplayProfile:'manduck' as const, sceneAgent:true, codePromptMode:'main' as const,
-    discoveryOnly:true, createAsset:vi.fn(), fetchImpl
+    discoveryOnly:true, codeRevisionMode:'repair' as const, createAsset:vi.fn(), fetchImpl
   };
   return {map,calls,options};
 }

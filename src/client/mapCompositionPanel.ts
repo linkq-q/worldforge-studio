@@ -57,10 +57,10 @@ export function renderMapCompositionPlanApproval(plan: SceneCompositionPlan): st
 
 function renderDraftDensity(suggestion: MapAiSuggestion, stage: string): string {
   const density = suggestion.codePlan?.density;
-  if (!density) return '';
-  const missing = Math.max(0, density.minimum - density.count);
   const mix = suggestion.codePlan?.footprintMix;
   const sizes = mix ? `<br>按模型占地估算 · 大件 ≥25 ㎡：${mix.large} · 中件 4 至不足 25 ㎡：${mix.medium} · 小件 &lt;4 ㎡：${mix.small}${mix.unknown ? ` · 尺寸待定：${mix.unknown}` : ''}` : '';
+  if (!density) return mix ? `<p class="map-ai-density-result"><b>${stage} · ${mix.small + mix.medium + mix.large + mix.unknown} 件</b>${sizes}</p>` : '';
+  const missing = Math.max(0, density.minimum - density.count);
   return `<p class="map-ai-density-result"><b>${stage} · ${density.count} / ${density.minimum} 件</b>
     · ${(density.count * 100 / density.area).toFixed(2)} 件 / 100 ㎡ · ${missing ? `还差 ${missing} 件` : '数量已达标'}${sizes}</p>`;
 }

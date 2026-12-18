@@ -14,7 +14,7 @@ it.each(['generic', 'manduck'])('links a %s suggestion, its visual review and sa
   const server = http.createServer((req, res) => { pending.push(handleMapHttp(req, res, store)); });
   const nativeFetch = globalThis.fetch;
   const manduck = profile === 'manduck';
-  const settings = manduck ? { gameplayProfile: profile, codePromptMode: 'main' } : {};
+  const settings = manduck ? { gameplayProfile: profile, codePromptMode: 'main', codeRevisionMode: 'repair' } : {};
   const design = '草地中心留出追逐通路，两侧保留伪装物组。';
   const code = manduck ? "function plan(api) { api.terrain('plain',{amplitude:0}); }"
     : "function plan(api) { api.sceneIntent({kind:'natural'}); api.terrain({preset:'plain',amplitude:0}); }";

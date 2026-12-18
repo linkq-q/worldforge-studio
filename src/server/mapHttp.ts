@@ -874,7 +874,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
             codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
             gameplayProfile: body.gameplayProfile,
             objectsPer100m2: body.objectsPer100m2,
-            codeRevisionMode: body.codeRevisionMode === 'first-pass' ? 'first-pass' : 'repair',
+            codeRevisionMode: body.codeRevisionMode === 'first-pass' || body.codeRevisionMode === 'repair' ? body.codeRevisionMode : undefined,
             codeSpatialPolicy: body.codeSpatialPolicy === 'repair' ? 'repair' : 'diagnose',
             sceneAgent: body.sceneAgent === true,
             discoveryOnly: true,
@@ -937,7 +937,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
           focusPrompt: body.focusPrompt,
           codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
           objectsPer100m2: body.objectsPer100m2,
-          codeRevisionMode: body.codeRevisionMode === 'first-pass' ? 'first-pass' : 'repair',
+          codeRevisionMode: body.codeRevisionMode === 'first-pass' || body.codeRevisionMode === 'repair' ? body.codeRevisionMode : undefined,
           codeSpatialPolicy: body.codeSpatialPolicy === 'repair' ? 'repair' : 'diagnose',
           refinableObjectIds,
           selectedObjectIds: Array.isArray(body.selectedObjectIds)

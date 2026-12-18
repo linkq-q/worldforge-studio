@@ -3,11 +3,33 @@ import { foundationWorldBoundary } from '../shared/mapFoundationAccess';
 import { waterBoundaryContainsPoint, waterBoundaryPoints } from '../shared/mapWater';
 import { polygonArea } from '../shared/roomOutline';
 
-export function requestedObjectCount(prompt: string) {
-  const match = /(?:^|[^\d.])(\d{1,5})(?:\s*(?:-|–|—|~|～|至|到)\s*(\d{1,5}))?\s*(?:件(?!套)|个(?:物件|物体|道具|模型|物品)|(?:objects|instances|props)\b)/iu.exec(prompt);
-  if (!match) return;
-  const min = Number(match[1]), max = Number(match[2] ?? match[1]);
-  return min > 0 && max >= min ? {min, max} : undefined;
+type ObjectBudget = { min: number; max?: number };
+
+/** Only an unambiguous map-wide quantity should override the density setting. */
+export function requestedObjectCount(prompt: string): ObjectBudget | undefined {
+  const count = /(?<![\d.])(\d{1,5})(?:\s*(?:-|–|—|~|～|至|到)\s*(\d{1,5}))?\s*(?:件(?!套)|个(?:物件|物体|道具|模型|物品)|(?:objects|instances|props)\b)/giu;
+  const totals: ObjectBudget[] = [], unqualified: ObjectBudget[] = [];
+  for (const clause of prompt.split(/[，,。；;！？!?\n]/u)) {
+    let offset = 0;
+    for (const match of clause.matchAll(count)) {
+      const before = clause.slice(offset, match.index).trimEnd();
+      offset = match.index + match[0].length;
+      const after = clause.slice(offset).trimStart();
+      if (/每|各放|各摆|桌面|桌子?上|柜台上|台面上|[东西南北]区|\b(?:each|per)\b/iu.test(before)
+        || /^(?:[/／]|每|变体|组成|一组|\b(?:per|each)\b)/iu.test(after)) continue;
+      const total = /全图|全场|整张图|整张地图|整个场景|总共|总计|合计|一共|总数|总量|\btotal\b/iu.test(before)
+        || /^(?:in )?total\b/iu.test(after);
+      const n = Number(match[1]), max = Number(match[2] ?? n);
+      if (n === 0 || max < n) continue;
+      const budget = !match[2] && /(?:最多|不超过|至多|at most|up to)$/iu.test(before) ? { min: 0, max }
+        : !match[2] && /(?:至少|不少于|at least)$/iu.test(before) ? { min: n }
+        : { min: n, max };
+      (total ? totals : unqualified).push(budget);
+    }
+  }
+  const candidates = totals.length ? totals : unqualified;
+  const [first] = candidates;
+  if (first && candidates.every(c => c.min === first.min && c.max === first.max)) return first;
 }
 
 /** Estimate dry, walkable terrain after the layout exists. Elevated decks add separate usable floors. */

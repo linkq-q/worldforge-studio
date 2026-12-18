@@ -209,6 +209,7 @@ import {
 import {
   CHAT_PROVIDER_OPTIONS,
   MODEL_PROVIDERS,
+  defaultMapCodeRevisionMode,
   normalizeMapCodePromptMode,
   type AgentProgressEvent,
   type ChatProvider,
@@ -517,7 +518,10 @@ class MapEditor {
   private mapAiPaletteId = '';
   private mapAiCodePromptMode: MapCodePromptMode = 'main';
   private mapAiGameplayProfile: 'manduck' | 'generic' = 'manduck';
-  private mapAiCodeRevisionMode: MapCodeRevisionMode = 'repair';
+  private revisionOverride?: MapCodeRevisionMode;
+  private get mapAiCodeRevisionMode(): MapCodeRevisionMode {
+    return this.revisionOverride ?? defaultMapCodeRevisionMode(this.mapAiCodePromptMode);
+  }
   private mapAiCodeSpatialPolicy: MapCodeSpatialPolicy = 'diagnose';
   private mapAiUseSceneAgent = true;
   private mapAiDraftDensity: number = DRAFT_DENSITY_PRESETS[0];
@@ -1458,7 +1462,7 @@ class MapEditor {
           this.mapAiAssetProvider = plan.options.assetProvider ?? '';
           this.mapAiCodePromptMode = normalizeMapCodePromptMode(plan.options.codePromptMode);
           this.mapAiGameplayProfile = plan.options.gameplayProfile ?? 'generic';
-          this.mapAiCodeRevisionMode = plan.options.codeRevisionMode ?? 'repair';
+          this.revisionOverride = plan.options.codeRevisionMode;
           this.mapAiCodeSpatialPolicy = plan.options.codeSpatialPolicy ?? 'diagnose';
           this.pendingCodeSuggestion = plan.suggestion;
           this.codePlanSaved = true;
@@ -1963,7 +1967,7 @@ class MapEditor {
             </select>
           </label>
           <label class="field compact">
-            <span>Scene Code 代码处理</span>
+            <span>Scene Code 代码处理（首次生成）</span>
             <select id="map-ai-code-revision-mode" ${this.state.busy ? 'disabled' : ''}>
               <option value="repair" ${this.mapAiCodeRevisionMode === 'repair' ? 'selected' : ''}>自动修错并按真实资产调整</option>
               <option value="first-pass" ${this.mapAiCodeRevisionMode === 'first-pass' ? 'selected' : ''}>保留首版代码（执行错误直接失败）</option>
@@ -2158,7 +2162,7 @@ class MapEditor {
       this.renderMapAiPanel();
     });
     host.querySelector<HTMLSelectElement>('#map-ai-code-revision-mode')?.addEventListener('change', (event) => {
-      this.mapAiCodeRevisionMode = (event.target as HTMLSelectElement).value === 'first-pass' ? 'first-pass' : 'repair';
+      this.revisionOverride = (event.target as HTMLSelectElement).value === 'first-pass' ? 'first-pass' : 'repair';
       this.renderMapAiPanel();
     });
     host.querySelector<HTMLSelectElement>('#map-ai-code-spatial-policy')?.addEventListener('change', (event) => {
@@ -3226,7 +3230,7 @@ class MapEditor {
             sceneAgent: map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent,
             focusPrompt: this.mapAiFocusPrompt.trim() || undefined,
             codePromptMode: this.mapAiCodePromptMode,
-            codeRevisionMode: this.mapAiCodeRevisionMode,
+            codeRevisionMode: this.revisionOverride ?? defaultMapCodeRevisionMode(this.mapAiCodePromptMode, mode),
             codeSpatialPolicy: this.mapAiCodeSpatialPolicy,
             paletteId: this.mapAiPaletteId || undefined,
             selectedObjectIds: [...this.selectedObjectIds],

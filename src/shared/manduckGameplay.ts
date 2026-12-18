@@ -5,6 +5,9 @@ import {
 import type { Vec3 } from './protocol';
 import { isPerimeterId } from './manduckPerimeter';
 
+// Game defaults from hAIde-seek's DEFAULT_PLAYER_BODY, in metres.
+export const MANDUCK_STANDING = { height: 1.8, radius: 0.45, eyeHeight: 1.55 } as const;
+
 type Probe = { x: number; z: number; meanMeters: number; longestMeters: number; toward: [number, number] };
 export interface ManduckGameplay {
   spawn: Probe | null;
@@ -20,13 +23,14 @@ const round = (n: number) => Math.round(n * 10) / 10;
 export function measureManduckGameplay(
   map: EditableMap,
   placeholderDimensions?: ReadonlyMap<string, Vec3>,
-  fitToDimensionsObjectIds?: ReadonlySet<string>
+  fitToDimensionsObjectIds?: ReadonlySet<string>,
+  player: Pick<ReturnType<typeof getMapPlayerMetrics>, 'eyeHeight' | 'height'> = getMapPlayerMetrics(map)
 ): ManduckGameplay | undefined {
   if (map.world || map.sceneMode === 'mixed' || map.objects.length > 2048) return;
   const room = map.sceneMode === 'indoor' ? map.room : null;
   const [cx, floor, cz] = room?.position ?? [0, 0, 0];
   const [width, , depth] = room?.size ?? map.box.size;
-  const { eyeHeight, height } = getMapPlayerMetrics(map);
+  const { eyeHeight, height } = player;
   const preview = manduckPreviewMap(map, placeholderDimensions, fitToDimensionsObjectIds);
   const objects = preview.objects;
   const boxes = getMapObjectAabbs(preview);

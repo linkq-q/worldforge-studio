@@ -15,6 +15,8 @@ const WALKABLE_TAN = Math.tan(30 * Math.PI / 180);
 const CRAWL_FRACTION = 0.3;
 /** Fraction of a deck's top that terrain may cover before the deck is reported as buried. */
 const BURIED_FRACTION = 0.1;
+/** Ignore small seams and single stair risers when checking the continuous walk surface. */
+const RAMP_INTRUSION_METERS = 0.3;
 
 export interface FoundationAccessReport {
   /** Decks and free-standing foundations with no walkable chain of cells back to the ground. */
@@ -23,6 +25,8 @@ export interface FoundationAccessReport {
   lowClearance: string[];
   /** Decks with terrain poking through their walk surface. */
   buried: string[];
+  /** Worst sampled terrain protrusion near each outdoor flight's axis, not a proof of blockage. */
+  rampIntrusions: Array<{ id: string; x: number; z: number; meters: number }>;
   /** Share of each deck's footprint by what lies under it: standing room, crawl gap, or terrain above the top. */
   decks: Record<string, { walkUnder: number; crawl: number; buried: number }>;
   /** Walkable surfaces the walk stepped between, as id pairs; 'ground' is the terrain or room floor. */
@@ -62,7 +66,7 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
       };
     })
     .filter((surface) => Number.isFinite(surface.bounds[0]));
-  const report: FoundationAccessReport = { unreachable: [], lowClearance: [], buried: [], decks: {}, links: [] };
+  const report: FoundationAccessReport = { unreachable: [], lowClearance: [], buried: [], rampIntrusions: [], decks: {}, links: [] };
   const links = new Set<string>();
   if (!surfaces.length) return report;
   const { height, radius } = getMapPlayerMetrics(map);
@@ -78,6 +82,7 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
   // Indoors the floor ends at the (possibly irregular) wall outline.
   const room = map.sceneMode === 'indoor' ? map.room : null;
   const underside = surfaces.map(() => ({ cells: 0, walkUnder: 0, crawl: 0, buried: 0 }));
+  const intrusions: FoundationAccessReport['rampIntrusions'] = [];
 
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
@@ -99,6 +104,18 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
         const top = worldWalkHeight(surface, x, z);
         const deck = surface.foundation.support === 'deck';
         hits.push({ index, top, bottom: deck ? top - surface.foundation.thickness : -Infinity, inside });
+        // Solid flights hide the terrain layer in this graph but not in the collision world.
+        // Reuse the bounded grid. Ignore bank cuts along the sides of a wide flight.
+        if (inside && map.sceneMode === 'outdoor' && surface.foundation.top !== 'level') {
+          const meters = terrainY - top;
+          if (meters > (intrusions[index]?.meters ?? RAMP_INTRUSION_METERS)) {
+            const angle = surface.foundation.slopeDirection;
+            const offset = Math.abs(local[0] * Math.cos(angle) - local[1] * Math.sin(angle));
+            if (offset * localScale(surface) <= Math.max(radius, cell * Math.SQRT1_2)) {
+              intrusions[index] = { id: surface.id, x, z, meters };
+            }
+          }
+        }
         if (deck && inside) {
           const gap = top - surface.foundation.thickness - terrainY;
           const stats = underside[index];
@@ -158,6 +175,7 @@ export function measureFoundationAccess(map: EditableMap): FoundationAccessRepor
     report.links.push([a < 0 ? 'ground' : surfaces[a].id, surfaces[b].id]);
   }
   surfaces.forEach((surface, index) => {
+    if (intrusions[index]) report.rampIntrusions.push(intrusions[index]);
     const stats = underside[index];
     if (surface.foundation.support === 'deck' && stats.cells > 0) {
       const share = (count: number) => Math.round(count / stats.cells * 100) / 100;

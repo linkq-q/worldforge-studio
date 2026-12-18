@@ -130,28 +130,36 @@ export interface MapAssetSupportSurface {
  * Picks the highest large flat box top that nothing substantial covers; otherwise undefined, so the
  * caller keeps the plain AABB top.
  */
-export function mapAssetSupportSurface(asset: MapAsset): MapAssetSupportSurface | undefined {
-  const bounds = getMapAssetLocalBounds(asset);
-  const { parts, supportSurfaces } = inspectModelSpace(asset.modelJson);
-  const groups: { y: number; min: [number, number]; max: [number, number]; area: number }[] = [];
-  for (const surface of supportSurfaces) {
-    let group = groups.find((candidate) => Math.abs(candidate.y - surface.max[1]) <= 0.02);
-    if (!group) groups.push(group = { y: surface.max[1], min: [surface.min[0], surface.min[2]], max: [surface.max[0], surface.max[2]], area: 0 });
-    group.min[0] = Math.min(group.min[0], surface.min[0]);
-    group.min[1] = Math.min(group.min[1], surface.min[2]);
-    group.max[0] = Math.max(group.max[0], surface.max[0]);
-    group.max[1] = Math.max(group.max[1], surface.max[2]);
+export function mapAssetSupportSurface(asset: MapAsset, includeFlatTop = false): MapAssetSupportSurface | undefined {
+  const { parts, supportSurfaces, localBounds: bounds } = inspectModelSpace(asset.modelJson);
+  if (!bounds) return undefined;
+  // Only join boards along a complete shared edge. A bounding box around
+  // separated bottles or shelves at the same height would invent a tabletop.
+  let groups = supportSurfaces.map(({ min, max }) => ({ y: max[1], min: [min[0], min[2]], max: [max[0], max[2]] }));
+  for (const axis of [0, 1]) {
+    const other = 1 - axis;
+    const merged: typeof groups = [];
+    groups.sort((a,b) => a.y - b.y || a.min[other] - b.min[other] || a.max[other] - b.max[other] || a.min[axis] - b.min[axis]);
+    for (const part of groups) {
+      const prev = merged.at(-1);
+      if (prev && prev.y === part.y && prev.min[other] === part.min[other] && prev.max[other] === part.max[other]
+        && part.min[axis] <= prev.max[axis] + 1e-6) {
+        prev.max[axis] = Math.max(prev.max[axis], part.max[axis]);
+      } else merged.push(part);
+    }
+    groups = merged;
   }
-  for (const group of groups) group.area = (group.max[0] - group.min[0]) * (group.max[1] - group.min[1]);
+  const area = (rect: typeof groups[number]) => (rect.max[0] - rect.min[0]) * (rect.max[1] - rect.min[1]);
   const boxArea = (bounds.max[0] - bounds.min[0]) * (bounds.max[2] - bounds.min[2]);
-  const above = (y: number) => parts.filter((part) => part.max[1] > y + 0.05);
+  const above = (y: number) => parts.filter((part) => part.max[1] > y + 0.02);
   // Only a top in the upper half is usable: a deep platform is the interior of a basket or bin, where the
   // rim (the AABB top) stays the right support and stacked items must not sink to its floor.
-  const top = groups
-    .filter((group) => group.area >= boxArea * 0.25)
-    .filter((group) => group.y - bounds.min[1] >= (bounds.max[1] - bounds.min[1]) * 0.5)
-    .sort((a, b) => b.y - a.y)[0];
-  if (!top || Math.abs(top.y - bounds.max[1]) <= 0.02) return undefined;
+  const candidates = groups.filter(group => area(group) >= boxArea * 0.25
+    && group.y - bounds.min[1] >= (bounds.max[1] - bounds.min[1]) * 0.5);
+  const highest = candidates.at(-1);
+  if (!highest || (!includeFlatTop && bounds.max[1] - highest.y <= 0.02)) return undefined;
+  // A thin inset finish (within the default contact gap) must not crop the top.
+  const top = candidates.filter(group => highest.y - group.y <= 0.02).sort((a,b) => area(b) - area(a))[0];
   return {
     y: top.y,
     min: [top.min[0], top.min[1]],

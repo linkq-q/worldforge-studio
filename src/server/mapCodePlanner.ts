@@ -110,7 +110,7 @@ import type { AssetGenerationRequest } from './mapAi';
 import { validateMapSuggestion } from './mapSuggestionValidation';
 import { llmChat } from './modelApi';
 import { CLUSTER_API_PROMPT, solveCluster, type ClusterInput } from './mapCluster';
-import { formatManduckGameplay, manduckPreviewMap, measureManduckGameplay } from '../shared/manduckGameplay';
+import { MANDUCK_STANDING, formatManduckGameplay, manduckPreviewMap, measureManduckGameplay } from '../shared/manduckGameplay';
 import { formatIndoorLevel, indoorLevelFindings, measureIndoorLevel } from '../shared/indoorLevelMetrics';
 import { isPerimeterId, perimeterRequest, perimeterStyle } from '../shared/manduckPerimeter';
 import { parseLlmJsonObject } from './llmJson';
@@ -544,6 +544,34 @@ interface DressInput {
   groupId?: string;
 }
 
+type DressRect = [minX: number, maxX: number, minZ: number, maxZ: number];
+
+/** Keep the planned position when possible. Otherwise sweep free X intervals
+ * where a row can start, including narrow strips between host decorations. */
+function dressSlot(
+  [x, z]: Point2, w: number, d: number, gap: number,
+  [left, right, back, front]: DressRect, blocked: DressRect[]
+): Point2 | undefined {
+  const eps = 1e-6;
+  if (right - left < w - eps || front - back < d - eps) return undefined;
+  const clear = (u: number, v: number) => !blocked.some(([x0, x1, z0, z1]) =>
+    u < x1 + gap - eps && u + w > x0 - gap + eps && v < z1 + gap - eps && v + d > z0 - gap + eps);
+  if (clear(x, z)) return [x, z];
+  const byX = [...blocked].sort((a,b) => a[0] - b[0]);
+  // Bound the search on very detailed models. Every obstruction still participates in the check.
+  const starts = new Set([z, back, ...blocked.slice(0, 128).map(b => b[3] + gap)]);
+  for (const v of starts) {
+    if (v < back - eps || v + d > front + eps) continue;
+    let u = left;
+    for (const [x0, x1, z0, z1] of byX) {
+      if (v >= z1 + gap - eps || v + d <= z0 - gap + eps) continue;
+      if (u + w <= x0 - gap + eps) break;
+      u = Math.max(u, x1 + gap);
+    }
+    if (u + w <= right + eps) return [u, v];
+  }
+}
+
 interface RoomOpeningInput {
   id: string;
   kind: 'door' | 'window';
@@ -671,6 +699,7 @@ interface CodeExecutionIssue {
 }
 
 interface MapCodeReplayContext {
+  requested?: ReturnType<typeof requestedObjectCount>;
   perimeterAsset?: MapAsset;
   levelDesign?: string;
   objectsPer100m2?: number;
@@ -748,6 +777,31 @@ function selectRefinePromptAssets(
   return selected;
 }
 
+function reportInstanceBudget(suggestion: MapAiSuggestion, requested: ReturnType<typeof requestedObjectCount>) {
+  if (!requested) return;
+  const count = suggestion.operations.filter(op => op.type === 'object.add' &&
+    op.object.visible !== false && op.object.assetId && !op.object.foundation).length;
+  if (count >= requested.min && (requested.max === undefined || count <= requested.max)) return;
+  const target = requested.max === undefined ? '至少 ' + requested.min :
+    requested.min === 0 ? '至多 ' + requested.max : requested.min + '～' + requested.max;
+  (suggestion.diagnostics ??= []).push({
+    code: 'scene.object-budget', severity: 'warning', repaired: false,
+    message: '模型实例 ' + count + ' 件，目标 ' + target + ' 件。请检查未能放下的组合和可用空间。'
+  });
+}
+
+// The designer needs physical capacity, not handles, prompt text, or every small item's dimensions.
+function designInventory(assets: readonly MapAsset[]) {
+  const availableModels: string[] = [];
+  const furnishing: [string, ...Point3][] = [];
+  for (const asset of assets) {
+    const { size } = assetLocalGeometry(asset);
+    if (size[0] * size[2] >= 4 || size[1] >= 1.55) furnishing.push([asset.name, ...size]);
+    else availableModels.push(asset.name);
+  }
+  return { furnishing, availableModels };
+}
+
 export async function generateMapCodeSuggestion(
   prompt: string,
   map: EditableMap,
@@ -764,6 +818,8 @@ export async function generateMapCodeSuggestion(
   const manduck = options.gameplayProfile === 'manduck' && requestMode === 'generate'
     && options.scope === 'scene' && options.promptMode === 'main'
     && !options.systemPromptOverride && !options.legacyApis && !map.world && map.sceneMode !== 'mixed';
+  // Ephemeral planning copy. Do not change the author's map settings.
+  if (manduck) map = { ...map, playerHeight: MANDUCK_STANDING.height, playerRadius: MANDUCK_STANDING.radius };
   const assetRange = normalizeMapAiNewAssetRange(options.minNewAssets, options.maxNewAssets);
   const reusableIds = options.reusableAssetIds ? new Set(options.reusableAssetIds) : null;
   const reusableAssets = requestMode === 'refine'
@@ -788,16 +844,24 @@ export async function generateMapCodeSuggestion(
         '围绕用户主题组织视觉地标、活动区及邻接关系。按给定尺度和预算分配锚点、中件与重复小件，说明哪些组团适合围合或围绕中心布置。',
         '同时设计伪装和追逃。标明有使用理由的同类物件组、能阻断眼高视线的实体、出生朝向和第一次选择、可绕回的近路与故意暴露的空地。说明玩家从哪绕到哪。避免仅用十字路和均分地块。',
         map.sceneMode === 'indoor' ? '固定单房间内按家具、门口、桌面和过道安排，保持入口畅通。房间够高时按剖面设计楼层：哪些区域是夹层、整层楼板或通高中庭，楼梯在哪、上下层哪里能互相看到；楼板下方是藏身的低矮区，通高处是暴露的空地。主要夹层至少两处上下（楼梯、坡道或可跳下的低边），让上下层形成可绕圈的环路，避免只有一个出入口的死胡同平台；夹层边缘能俯瞰下层约两到四成，其余由货架、隔断遮挡。桌面、柜台、木箱顶要堆放多件小物并有叠放（书摞、盘摞、瓶罐成排），给伪装提供成组的同类小件。' : '让建筑正背面、地形与路口形成可读的路径，保留工作区和必要通行空间。',
-        map.sceneMode === 'indoor' ? '' : '如果主题适合立体玩法，说明哪些区域抬高成平台、连廊、看台或台地，平台下方是否留作可走入的遮蔽或藏身空间，每层如何上下（每层至少一条坡道或楼梯，重要高层再给第二条路或可跳下的边），以及高低层之间哪里能互相看到、哪里被遮挡。给出大致位置、高度和尺寸。平台、连廊、山洞顶这类人要走上去或钻过去的层，用高台地基（deck）搭出来，模型只做栏杆、立柱、屋顶等装饰。主题本身平坦时不要硬加层。'
+        map.sceneMode === 'indoor' ? '' : [
+          '先给出一个本图特有的追逃抉择。用方位、范围和标高串起出生、分岔、断视、伪装、回接。对比躲方近路的暴露代价和猎方拦截路线，留出相互独立的出口。',
+          '顺应题材规划剖面。适合起伏时让两片有实际用途的活动区形成连贯高差，写明坡梯两端和回路。高处能看见哪里，哪里被挡，如何绕背？平坦题材用建筑上下层或错位遮挡实现抉择。高模型、边缘景观、微噪声都不能代替可走的高低路线。走上或穿过的平台用 deck。',
+          '按玩家站姿留出通路和落脚点。furnishing 是库中有体量或高度的候选[名称,宽,高,深]，单位米，availableModels 为其余小件。按真实宽×深分配空间，先安排地标和沿路成组的中件，再分配桌面小件。库中缺少大建筑时，组合现有构件和地基围出街巷，不要假定单个仪器能当房屋。'
+        ].join('\n')
       ].filter(Boolean).join('\n') },
       { role: 'user', content: JSON.stringify({
         theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
         mode: map.sceneMode, width: size[0], height: size[1], depth: size[2], seed: map.seed,
         newAssetRange: assetRange, reuse: !!options.reuseExistingAssets,
-        minimumInstances: indoorRoom ? groundMinimum : requested?.min,
+        minimumInstances: requested?.min ?? (indoorRoom ? groundMinimum : undefined),
         maximumInstances: requested?.max,
         outdoorDensityPer100UsableM2: !indoorRoom ? density : undefined,
-        availableModels: reusableAssets.map(asset => asset.name)
+        player: MANDUCK_STANDING,
+        ...(indoorRoom ? { availableModels: reusableAssets.map(asset => asset.name) } : {
+          terrain: isTerraceTerrain(map) ? 'terrace: 1m steps, sub-step relief may disappear' : 'continuous',
+          ...designInventory(reusableAssets)
+        })
       }) }
     ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.45,
       maxTokens: 1000, maxAttempts: 1, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
@@ -837,24 +901,29 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     1,
     USER_PROMPT_HARD_MAX_CHARS
   );
+  const mainScene = requestMode === 'generate' && options.scope === 'scene' && options.promptMode === 'main';
+  const body = manduck ? MANDUCK_STANDING : getMapPlayerMetrics(map);
   const userPrompt = [
     prompt.trim().slice(0, userPromptMaxChars),
     buildPerimeter ? 'The engine will enclose all four outer edges with a dedicated thematic fence outside your asset and density quotas. Do not request perimeter modules or duplicate this ring. Keep its strip clear and leave space for the player inside it.' : '',
     levelDesign ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
-    requested ? `Total visible model budget: ${requested.min}..${requested.max} instances, including nested details. Reserve complete sets before loops and stop before the upper bound. No density minimum. Foundations and ramps are not model instances.` : '',
-    density === undefined ? '' : indoorRoom ? [
+    mainScene ? `Standing player in metres: height ${body.height}, radius ${body.radius}, eye height ${contextNumber(body.eyeHeight)}. Reserve the full body at turns, underpasses, crossings and both ends of every stair.` : '',
+    requested ? `Total visible model budget: ${requested.max === undefined ? 'at least ' + requested.min : requested.min + '..' + requested.max} instances, including nested details. Reserve complete sets before loops. No density minimum. Foundations and ramps are not model instances.` : '',
+    density !== undefined && indoorRoom ? [
       `Place at least ${groundMinimum} individually editable, visible model instances on this ${Math.round(groundArea)} m² floor (${density} per 100 square metres of walkable floor), plus ${density} per 100 m² of every mezzanine or upper floor plate you build. Upper-level instances count. Foundations, stairs, railings-as-decks and empty markers do not count.`,
       'Furnish each zone as a believable working room inside the hall: anchors (shelving runs, counters, beds, machines, stacks of crates), their medium companions and many small host-related details. Use repeated families in bounded loops along walls, aisles and deck edges. Keep a 1.2m clear walking route from every door to every stair and between zones; density lives along the edges of routes, not in them.',
       'Dress almost every table, counter, crate and cabinet top with api.dress: several small items each, some stacked. Tabletop children count toward the minimum, and exceeding it is expected; still avoid floor zones more than about 3m from any furniture except the deliberate open spaces in the brief.'
-    ].join('\n') : [
-      `Aim for ${density} individually editable visible models per 100 square metres of usable dry ground and walkable deck floors. Exclude ocean, rivers, flooded areas, steep slopes, stairs and circulation space. Never multiply density by the map bounding box. Grass layers, surfaces, roads and foundations do not count.`,
+    ].join('\n') : '',
+    !indoorRoom && density !== undefined ? `Aim for ${density} individually editable visible models per 100 square metres of usable dry ground and walkable deck floors. Exclude ocean, rivers, flooded areas, steep slopes, stairs and circulation space. Never multiply density by the map bounding box. Grass layers, surfaces, roads and foundations do not count.` : '',
+    // Absolute counts suppress the numeric density quota only. Preserve the composition guidance.
+    map.sceneMode === 'outdoor' && (mainScene || density !== undefined) ? [
       'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
       'Lay out the player journey before filling plots. Face the spawn toward the approach: api.spawn uses degrees, with 0 facing -Z and 180 facing +Z. Establish a readable first destination or meaningful choice early. Use landmarks, changed frontage or a framed view to signal what lies along each branch. Lead the main walk to usable activity entrances, and fit quieter side paths or a return connection to the places that benefit from them. Deliberate linear journeys and working clearings are valid.',
       'Plan footprints in metres before assigning counts. In a furnished outdoor setting, a useful reference per 3600 m² is about 5–8 large anchors (≥25 m² each), roughly one fifth to one quarter medium pieces (4–25 m²), then small details (<4 m²). Adapt this to the requested theme, terrain and intentional open spaces. Use real dimensions. A few different substantial facilities or natural forms should define the skyline.',
       'Place medium pieces along the working edges between each anchor and its route: equipment, stalls, racks, outbuildings or terrain-specific vegetation. Give small details a nearby host and a reason to be there. Aim for roughly one third model footprint coverage in a populated scene. Budget connected work areas across the available ground, including the space between zones, before spending instances on repeated details. Reserve routes, doorways and intentional clearings.',
       'For cultivated land, keep recognizable furrows. Give neighboring beds different row lengths, orientations or ends shaped by boundaries, access and harvest state; use field-edge tasks to connect them to the rest of the scene. Preserve deliberate precision when the request calls for mechanized, formal or geometric planting.'
-    ].join('\n'),
-    requestMode === 'generate' && options.scope === 'scene' && options.promptMode === 'main' ? [
+    ].join('\n') : '',
+    mainScene ? [
       'Reserve two distinct routes to important elevated areas, sightline breaks and believable groups of disguise props. Prioritize usable paths over decoration. Vary clusters between areas. Count nested placements and companions, reserve a budget for each activity, do not fill spare capacity with a single furniture kit.',
       map.sceneMode === 'outdoor' ? 'Use api.cluster only on empty dry ground, never on platforms or ships. On raised floors use api.place with explicit [x,y,z] and terrain:false. Deck posts default to "none"; "corners" or "terrain" are opt-in. For floating venues, provide a real walkable foundation with support:"deck", posts:"none" under the spawn. Call api.spawn([x,z],yawDegrees) on a clear part of that deck, 2 m from props, edges and overlapping floors. A hull model alone is insufficient.' : ''
     ].join(' ') : '',
@@ -890,16 +959,6 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     : await discoverMapCodeWithRepairs(code, userPrompt, systemPrompt, map, executionAssets, maxNewAssets, options);
   code = execution.code;
   let discovery = execution.discovery;
-  if (requested) {
-    const count = discovery.suggestion.operations.filter(op => op.type === 'object.add' &&
-      op.object.visible !== false && op.object.assetId && !op.object.foundation).length;
-    if (count < requested.min || count > requested.max) {
-      (discovery.suggestion.diagnostics ??= []).push({
-        code:'scene.object-budget', severity:'warning', repaired:false,
-        message:'模型实例 ' + count + ' 件，目标 ' + requested.min + '～' + requested.max + ' 件。已保留完整组合与通道。'
-      });
-    }
-  }
   const budget = discovery.suggestion.codePlan?.density;
   if (budget && budget.count < budget.minimum && !options.approvedCode && options.revisionMode !== 'first-pass') {
     const gap = budget.minimum - budget.count;
@@ -1038,6 +1097,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       options.onProgress?.({ phase: 'replanning', label: message });
     }
   }
+  reportInstanceBudget(discovery.suggestion, requested);
   options.onPlanPreview?.(distillCodePlanPreview(
     discovery.suggestion, discovery.requirements, discovery.fitToDimensionsObjectIds
   ));
@@ -1062,7 +1122,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
   if (!options.createAsset) throw new Error('map_code_asset_generation_unavailable');
 
   const repeatCounts = new Map<string, number>();
-  if (density !== undefined && map.assetGenerationMode === 'voxel') {
+  if ((density !== undefined || (mainScene && requested)) && map.assetGenerationMode === 'voxel') {
     for (const op of discovery.suggestion.operations) {
       if (op.type !== 'object.add' || op.object.visible === false || !op.object.assetId) continue;
       const key = placeholderKeyOf(op.object.assetId);
@@ -1157,6 +1217,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
   const failedTasks = tasks.filter((_task, index) => generatedResults[index] === null);
   const replayContext: Omit<MapCodeReplayContext, 'expiresAt'> = {
     perimeterAsset,
+    requested,
     levelDesign,
     objectsPer100m2: density,
     mapId: map.id,
@@ -1442,6 +1503,7 @@ function completeGeneratedMapCodeSuggestion(
     operation.type === 'object.add' && operation.object.assetId ? [operation.object.assetId] : []
   )));
   const unplacedGeneratedAssets = context.generatedAssets.filter((asset) => !placedAssetIds.has(asset.id));
+  reportInstanceBudget(final, context.requested);
   const finalProgramIssues = findAuthoredSceneProgramIssues(map, final);
   return withPerimeter(withCodePlanDetails({
     ...final,
@@ -1549,6 +1611,7 @@ function executeMapCodePlanInternal(
     && options.scope === 'scene';
 
   const placements: PlacementIntent[] = [];
+  const dressed = new Map<string, DressRect[]>();
   const sceneOperations: MapOperation[] = [];
   const routeOperations = new Map<MapOperation, string>();
   const renderPromptSuggestions: string[] = [];
@@ -3373,7 +3436,9 @@ function executeMapCodePlanInternal(
       }
       const asset = assetId ? assetById.get(assetId) : undefined;
       const semantic = [input.name, asset?.name, asset?.prompt, ...(asset?.tags ?? [])].filter(Boolean).join(' ');
-      const entranceBottomAnchor = input.anchorY === undefined && ENTRANCE_ASSET.test(semantic);
+      // Only a mounted attachment has a vertical second offset. Supported
+      // props use X/Z, even when their modelling prompt mentions "entrance".
+      const entranceBottomAnchor = input.kind === 'mounted' && input.anchorY === undefined && ENTRANCE_ASSET.test(semantic);
       const attachmentOffset = input.offset ? point2(input.offset) : undefined;
       if (entranceBottomAnchor && attachmentOffset) attachmentOffset[1] = 0;
       const anchorY = normalizeAttachmentAnchor(input.anchorY) ?? (entranceBottomAnchor ? 'bottom' : undefined);
@@ -3437,11 +3502,23 @@ function executeMapCodePlanInternal(
       const edge = clampFinite(input.edge ?? 0.05, 0, 1);
       const gap = clampFinite(input.gap ?? 0.04, 0.01, 1);
       const limit = Math.max(1, Math.min(24, Math.trunc(finite(input.count ?? 24))));
-      const halfW = hostSize[0] / 2 - edge, halfD = hostSize[2] / 2 - edge;
+      const support = hostAsset ? mapAssetSupportSurface(hostAsset, true) : undefined;
+      if (hostAsset && !support) {
+        reportIssue({key: 'dress:' + hostId, code: 'code.geometry-unresolved',
+          message: `「${host.name}」未识别到连续的平坦桌面，已跳过陈列。`, repaired: false });
+        return [];
+      }
+      // Pack in metres on the measured top, not the wider base or projecting trim.
+      const sx = host.size[0] * host.scale[0], sz = host.size[2] * host.scale[2];
+      const left = (support ? support.min[0] * sx : -hostSize[0] / 2) + edge;
+      const right = (support ? support.max[0] * sx : hostSize[0] / 2) - edge;
+      const back = (support ? support.min[1] * sz : -hostSize[2] / 2) + edge;
+      const front = (support ? support.max[1] * sz : hostSize[2] / 2) - edge;
+      const halfW = (right - left) / 2, halfD = (front - back) / 2;
       // Shelf packing in the host's local XZ: rows along X, justified so the slack reads as spacing, not a grid.
-      // Cells use each item's turned footprint (worst-case stacked yaw included) so no child clips a neighbour or overhangs the host top.
+      // Upper copies inherit the base rotation: the whole stack has one footprint.
       const extent = (item: typeof items[number]) => {
-        const yaw = Math.abs(finite(item.rotationY ?? 0)) + 0.2;
+        const yaw = finite(item.rotationY ?? 0);
         const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
         return [c * item.dimensions[0] + s * item.dimensions[2], s * item.dimensions[0] + c * item.dimensions[2]] as const;
       };
@@ -3465,35 +3542,30 @@ function executeMapCodePlanInternal(
         z += row.depth + gap;
         used += row.depth;
       }
-      const rowSlack = rows.length ? Math.max(0, 2 * halfD - used) / (rows.length + 1) : 0;
-      // Host parts standing above the usable top (a tape roll on a stall table) stay clear so goods never clip the host itself.
-      const support = hostAsset && hostBounds ? mapAssetSupportSurface(hostAsset) : undefined;
-      const centerX = hostBounds ? (hostBounds.min[0] + hostBounds.max[0]) / 2 : 0;
-      const centerZ = hostBounds ? (hostBounds.min[2] + hostBounds.max[2]) / 2 : 0;
-      // Model-local footprints reach world metres through scale * size (placement objects carry both).
-      const world = [0, 1, 2].map((axis) => host.size[axis] * host.scale[axis]);
-      const blocked = (support?.blocked ?? []).map((rect) => [
-        (rect.min[0] - centerX) * world[0], (rect.max[0] - centerX) * world[0],
-        (rect.min[1] - centerZ) * world[2], (rect.max[1] - centerZ) * world[2]
-      ]);
-      const hitsBlocked = (x: number, z: number, w: number, d: number) => blocked.some(([x0, x1, z0, z1]) =>
-        x < x1 + gap && x + w > x0 - gap && z < z1 + gap && z + d > z0 - gap);
+      const rowSlack = Math.max(0, 2 * halfD - used - (rows.length - 1) * gap) / (rows.length + 1);
+      const blocked = dressed.get(hostId) ?? (support?.blocked ?? []).map<DressRect>(b =>
+        [b.min[0] * sx, b.max[0] * sx, b.min[1] * sz, b.max[1] * sz]);
+      dressed.set(hostId, blocked);
       const references: string[] = [];
-      let rowZ = -halfD + rowSlack;
+      let rowZ = back + rowSlack, placed = 0;
       for (const row of rows) {
         const filled = row.cells.reduce((sum, cell) => sum + cell.width, 0);
-        const slack = Math.max(0, 2 * halfW - filled) / (row.cells.length + 1);
-        let cellX = -halfW + slack;
+        const slack = Math.max(0, 2 * halfW - filled - (row.cells.length - 1) * gap) / (row.cells.length + 1);
+        let cellX = left + slack;
         for (const { item, width, depth } of row.cells) {
           const jitter = (random() - 0.5) * Math.min(slack, 0.1);
           const cellZ = rowZ + row.depth / 2 - (row.depth - depth) * random() / 2;
-          if (hitsBlocked(cellX, cellZ - depth / 2, width, depth)) { cellX += width + slack; continue; }
+          const slot = dressSlot([cellX + jitter, cellZ - depth / 2], width, depth, gap, [left, right, back, front], blocked);
+          cellX += width + slack + gap;
+          if (!slot) continue;
+          blocked.push([slot[0], slot[0] + width, slot[1], slot[1] + depth]);
+          placed++;
           let parentId = hostId;
           for (let level = 0; level < item.stack; level++) {
             const childId = api.attach({
               assetId: item.assetId, name: item.name, parentId, kind: 'supported', scale: item.scale,
-              offset: level ? [0, 0] : [cellX + width / 2 + jitter, cellZ],
-              rotationY: finite(item.rotationY ?? 0) + (level ? (random() - 0.5) * 0.3 : 0),
+              offset: level ? [0, 0] : [slot[0] + width / 2, slot[1] + depth / 2],
+              rotationY: level ? 0 : finite(item.rotationY ?? 0),
               role: 'decor', groupId: input.groupId
             });
             const intent = placements.find((placement) => placement.referenceId === childId);
@@ -3501,9 +3573,12 @@ function executeMapCodePlanInternal(
             intent.attachment.worldOffset = true;
             references.push(parentId = childId);
           }
-          cellX += width + slack;
         }
-        rowZ += row.depth + rowSlack;
+        rowZ += row.depth + rowSlack + gap;
+      }
+      if (input.count !== undefined && placed < limit) {
+        reportIssue({ key: 'dress:' + hostId, code: 'scene.object-budget', repaired: false,
+          message: `「${host.name}」桌面按指定尺寸与间距排入 ${placed}/${limit} 组，共 ${references.length} 件。未放下的物件已跳过。` });
       }
       return references;
     },
@@ -4070,7 +4145,7 @@ function executeMapCodePlanInternal(
             ...(placement.compositionLayer ? { compositionLayer: placement.compositionLayer } : {})
           });
         } catch (error) {
-          if (placement.attachment.kind === 'local') {
+          if (placement.attachment.kind === 'local' || placement.attachment.worldOffset) {
             reportIssue({ key: `local:${placement.referenceId}`, code: 'code.geometry-unresolved', message: `已跳过无法安全放置的局部物件 ${placement.name}：${error instanceof Error ? error.message : 'invalid_placement'}`, repaired: false });
             continue;
           }
@@ -4078,7 +4153,7 @@ function executeMapCodePlanInternal(
           object = attachmentFallbackObject(placement, objectId);
         }
       } else {
-        if (placement.attachment.kind === 'local' && mode === 'final') {
+        if ((placement.attachment.kind === 'local' || placement.attachment.worldOffset) && mode === 'final') {
           reportIssue({ key: `local:${placement.referenceId}`, code: 'code.geometry-unresolved', message: `局部物件 ${placement.name} 缺少可用宿主或资产，已跳过。`, repaired: false });
           continue;
         }
@@ -4295,7 +4370,7 @@ function executeMapCodePlanInternal(
         for (let i = 0; i < req.variants; i++) dimensions.set(codeAssetPlaceholder(req.key, i), req.dimensions);
       }
     }
-    const gameplay = measureManduckGameplay(validation?.previewMap ?? planningMap, dimensions, fitToDimensionsObjectIds);
+    const gameplay = measureManduckGameplay(validation?.previewMap ?? planningMap, dimensions, fitToDimensionsObjectIds, MANDUCK_STANDING);
     if (gameplay) {
       validated.codePlan.gameplayReview = formatManduckGameplay(gameplay);
       recordGenerationTrace('map.gameplay-review', { mode, gameplay });
@@ -4312,7 +4387,7 @@ function executeMapCodePlanInternal(
     }
   }
   let measurePlacement: CodeExecutionResult['measurePlacement'];
-  if (options.objectsPer100m2 !== undefined && validated.codePlan) {
+  if ((options.objectsPer100m2 !== undefined || mainMode) && validated.codePlan) {
     const preview = validation?.previewMap ?? planningMap;
     const countable = new Set((preview.assets ?? []).map(asset => asset.id));
     const modelFootprints = new Map<string, [number, number]>();
@@ -4369,18 +4444,20 @@ function executeMapCodePlanInternal(
       };
     }
     validated.codePlan.footprintMix = mix;
-    // Indoors, density is per walkable floor: the room polygon plus every elevated deck.
-    const room = map.sceneMode === 'indoor' ? preview.room ?? map.room : null;
-    const area = room
-      ? roomFloorArea(room) + preview.objects
-        .filter(object => object.foundation?.support === 'deck' && object.transform.position[1] - room.position[1] >= 2)
-        .reduce((sum, object) => sum + polygonArea(foundationWorldBoundary(object)), 0)
-      : outdoorPlacementArea(preview);
-    validated.codePlan.density = {
-      per100m2: options.objectsPer100m2, area: Math.round(area),
-      minimum: Math.ceil(area * options.objectsPer100m2 / 100),
-      count: placed.length
-    };
+    if (options.objectsPer100m2 !== undefined) {
+      // Indoors, density is per walkable floor: the room polygon plus every elevated deck.
+      const room = map.sceneMode === 'indoor' ? preview.room ?? map.room : null;
+      const area = room
+        ? roomFloorArea(room) + preview.objects
+          .filter(object => object.foundation?.support === 'deck' && object.transform.position[1] - room.position[1] >= 2)
+          .reduce((sum, object) => sum + polygonArea(foundationWorldBoundary(object)), 0)
+        : outdoorPlacementArea(preview);
+      validated.codePlan.density = {
+        per100m2: options.objectsPer100m2, area: Math.round(area),
+        minimum: Math.ceil(area * options.objectsPer100m2 / 100),
+        count: placed.length
+      };
+    }
   }
   const boundedOperations = scopeMapRefinement(planningMap, validated.operations, options.refineScope ?? {});
   if (scopedOperations.length !== suggestion.operations.length || boundedOperations.length !== validated.operations.length) {
@@ -5028,7 +5105,8 @@ Roads may be regular, branching, curved or mixed. Connect traversable routes, bu
 Declare terrain and water before sampling candidate sites. Use api.environmentSample to compare plausible locations and elevations before committing roads and buildings; sample again after a local terrain change that affects that decision. Plan in 3D: place structures on suitable terrain, use foundations or local grading where needed, and connect height differences with walkable ramps, steps or bridges. For requested levels, build walkable platforms, skywalks and cave roofs as decks, not assets. Keep 2.2 m under decks; give upper levels a second route.
 
 ## Landform and levels
-Shape the named landform before placing: canyon walls, cliffs, valleys, coasts, dunes and hills come from api.terrain or api.modifyTerrain, never surface paint or assets. preset:'plain' writes zero height and suits only an explicitly flat site. Use that relief for level change and sample the result. When the request names levels, make each climb legible: a route that climbs, a deck edge with a ramp, a switchback. Keep a canyon or valley's play area in its floor band, walls framing it as backdrop, the channel along the map's long side so both walls stay in frame.
+Shape the named landform before placing: canyon walls, cliffs, valleys, coasts, dunes and hills come from api.terrain or api.modifyTerrain, never surface paint or assets. preset:'plain' writes zero height before local grading. Choose a coherent cross-section for the theme. Shape connected playable districts, not just perimeter bumps or a single pit in an otherwise empty plane. Respect deliberately level sites. Use api.environmentSample to read the resulting heights. When the request names levels, make each climb legible: a route that climbs, a deck edge with a ramp, a switchback. Keep a canyon or valley's play area in its floor band, walls framing it as backdrop, the channel along the map's long side so both walls stay in frame.
+Before decorating, implement the route choice in the brief: a fast exposed line, a screened detour, where they reconnect and how a pursuer can cut across. A high route should reveal a destination but have a blind side and an escape. Reserve each connector's full run plus clear landings before placing structures or props. Check intermediate terrain heights along and across ramps: keep the ground below the walking surface, including at terrace lips. Color and frame entrances so a player can read the next move from eye level.
 Compose one focal landmark at the end of the main approach, with foreground detail and a framed middle ground. A large empty center needs an edge (water, planting, a deck) and a focal point; avoid a bare lawn or graded yard between props. Repeat props as deliberate rows, stalls or groves, not even sprinkles.
 Route surfaces must contrast with the ground they cross; brick-paver for built plazas.
 
@@ -5036,10 +5114,9 @@ Use shared helpers for repeated relations. Use api.sampleProbabilityField for ve
 
 ## Architectural composition
 Ordinary repeated homes, apartment blocks and small shops should be complete reusable building assets, including their fixed doors, windows, balconies and roofs. Signs and other exterior attachments may be placed separately.
-For large focal architecture with repeated bays, stories, wings, arcades, buttresses or seating, decide the footprint -> depth layers -> massing tiers/stories -> boundary runs -> ordinary/corner/entrance modules before requesting assets. The scene program owns their connections, floor heights, silhouette and deliberate voids such as courtyards, arenas and entrance passages; reusable assets own the detail of each part. A unique tightly coupled roof, sculpture or simple complete building may remain one asset. Choose decomposition for structural benefit, not a minimum part count.
+For large focal architecture with repeated bays, plan massing, voids, entrances and floor heights first. Use local frames for repeated tiers. A unique roof or sculpture can be one asset.
 Users/activities→public/service→entry/void/roof; no lists/extras.
-Use shared dimensions and local frames so related placements follow footprint changes. Distinguish entrance/corner/transition bays; preserve asymmetry and depth. Transform points with JavaScript and Math.
-For connected modules, describe canonical dimensions, span axis, joining faces, open passages and front direction in the asset prompt. Use spanAxis:'x' for side-by-side bays and spanAxis:'z' for longitudinal parts. Fit individual bays with placeBetween; do not stretch one detailed module across an entire building. Sample a closed outline into short segments near the canonical module span before applying this transferable tier rule:
+Specify joining faces, span, front and clear openings. Use spanAxis:'x' for side-by-side bays, 'z' for longitudinal parts. Subdivide at canonical spans:
 function placeTier(points, elevation, spec) {
   for (let i = 0; i < points.length; i++) {
     const kind = spec.kindAt ? spec.kindAt(i) : 'ordinary';
@@ -5049,15 +5126,14 @@ function placeTier(points, elevation, spec) {
     api.placeBetween({assetId, start:points[i], end:points[(i+1)%points.length], dimensions:spec.dimensions, spanAxis:'x', terrain:false, elevation, frontTarget:spec.frontTarget});
   }
 }
-Here elevation is absolute Y (terrain:false). Sample a supported base, then use baseHeight + storyIndex * storyHeight with distinct outlines/exceptions. This optional pattern need not form rings. Keep voids/access free of slabs; fixed facade details belong to their host module.
-Asset-family count is not placement count. Reuse modules; variants serve diversity. Built areas need primary/support/detail objects, not perimeter filler. Check entrances, supports, tiers, joints and voids.
+Use absolute Y (terrain:false), baseHeight + storyIndex * storyHeight. Vary outlines. Keep voids and access free of slabs. Reuse modules with fixed details.
 
 ## Settlement formation
 Let contours, shoreline and access shape connected neighborhoods. Changing a grid position by a small random offset does not change topology; sample safe ground and provide plausible crossings. Keep alleys and street widths proportionate to buildings. Use the urban morphology contract below; do not flatten the whole site to fit a grid.
 
 ## Ground cover
 Use terrain/surface/grass/water APIs for continuous cover (snow, sand, mud, grass and similar effects), never model assets or tiled blocks, slabs or blankets. Use surface:'snow' for snowfields, ski routes and drifts; its renderer supplies thickness. Assets represent separate objects. Use supported API values.
-Where grass belongs, first cover broad suitable ground with one or more habitat-aware grass layers, then add smaller overlapping patches for local variation. Mix short grass, tall grass and flowers within layers, and vary preset, height and density between compatible layers. Aim for grass that reads clearly across the visible ground in both overhead and oblique views; many tiny circles or a high blade count alone do not provide visible coverage. Keep paved, rocky, submerged and occupied ground legible.
+Where grass belongs, first cover broad suitable ground with habitat-aware layers, then add smaller overlapping patches. Vary height, density and flower mix. Keep paving, rock, water and paths legible.
 
 ${URBAN_LAYOUT_CONTRACT}
 
@@ -5067,7 +5143,7 @@ The sandbox exposes exactly these WorldForge API keys; write your own other help
 - Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}) (ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
 - Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter,direction,dimensions}) crosses the actual water boundary; center lies inside it and direction crosses opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
 - Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?,maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
-- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?,assetId?}) links levels (auto ≤28°). Stairs, ramps, decks and platforms are slots: pass assetId of a library asset (tagged slot:stairs, slot:ramp, slot:deck or slot:platform, authored rising toward +Z) to skin one; the program stretches it over the slot, otherwise the first tagged library asset or a plain procedural shape is used. api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis. api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects in world metres onto a flat api.place/api.placeBetween top and returns the child IDs; use it for market goods, stacked crates, firewood and sacks instead of hand-written attach offsets, on flat level tops only.
+- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?,assetId?}) links levels (auto ≤28°). Stairs, ramps, decks and platforms are slots: pass assetId of a library asset (tagged slot:stairs, slot:ramp, slot:deck or slot:platform, authored rising toward +Z) to skin one; the program stretches it over the slot, otherwise the first tagged library asset or a plain procedural shape is used. api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis. api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects onto a flat api.place/api.placeBetween top in metres. count is requested stacks, not guaranteed items. Use the returned child IDs' length for actual count. Existing decor consumes space. Prefer clear tops and reserve other suitable hosts for overflow.
 
 Use one object for surface, e.g. api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); reuse it as {waterId:stream}. Keep display names separate from IDs.
 ${CODE_ASSET_PROMPT_CONTRACT}
@@ -5078,7 +5154,7 @@ Declare ${minNewAssets}..${maxNewAssets} useful asset families and place every d
 const TERRACE_TERRAIN_NOTE = `
 
 ## Terrace terrain
-This map draws terrain as flat voxel terraces: heights snap to whole 1 m levels with vertical walls and straight or 45° edges. Keep most ground level: prefer api.terrain('plain') or low amplitude (≤3), then raise a few broad platforms with api.modifyTerrain({modifier:'terrace'|'cliff',region,amplitude}) or api.sculptTerrain({mode:'flatten',...}). A 1 m step is a jumpable ledge; 2 m or more is a cliff whose top needs a connector, api.ramp({from,to,stairs:true}). Only ponds and lakes sit below the surrounding ground.`;
+This map draws terrain as flat voxel terraces: heights snap to whole 1 m levels with vertical walls and straight or 45° edges. Sub-metre noise can vanish. For playable relief shape broad regions with api.modifyTerrain({modifier:'terrace',region,amplitude,access:'walkable'}) or local grading. Dry depressions are valid. Link distinct levels by ramps or stairs using actual surface heights; never rely on a jump for the only entrance.`;
 
 export function buildMapCodePlannerSystemPrompt(...args: Parameters<typeof buildMapCodePlannerSystemPromptBody>): string {
   let prompt = buildMapCodePlannerSystemPromptBody(...args);
@@ -5182,7 +5258,7 @@ Architectural geometry: api.subdividePathBySpan({points,span,closed?,startInset?
 ${MAP_CODE_GENERATIVE_ARCHITECTURE_CONTRACT}
 Assets: api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions:[width,height,depth]?,role:'structure'|'environment',optional?}) -> key; api.asset(key,index?) -> generated assetId. Use a count for unspecified variations, or a nonempty array of individual variation descriptions. role is required in unified scene ownership; only loose natural decoration may be optional. Give each new asset plausible canonical dimensions so the greybox has its intended size before the model exists; otherwise its pending placeholder is only 1x1x1. Choose dimensions from the scene plan, not to compensate for unknown model output.
 Output: api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,scale?,size?,terrain?,role?,groupId?,layer?:1|2|3|4}); terrain:true makes a three-component position terrain-relative, with y as its elevation offset. api.placeAlongRoute(...) uses existing routes. api.foundation(...) creates an independent editable foundation after its target objects are placed; pass their placement references or existing object IDs in under. Its bottom follows terrain and its top is level, sloped or stepped; keep maxThickness bounded. support:'deck' is an elevated slab (given thickness) with walkable space below; it needs position:[x,topY,z]. api.ramp({name?,from:[x,z]|[x,y,z],to,width?,stairs?,material?,assetId?}) makes a ramp or stairs: [x,z] ends sit on terrain, [x,y,z] at height y; put the high end on a deck edge. Ramps over 28° are lengthened (about 1.8 m run per metre of rise). Stairs, ramps, decks and platforms are slots: pass assetId of a library asset (tagged slot:stairs, slot:ramp, slot:deck or slot:platform, authored rising toward +Z) to skin one; the program stretches it over the slot, otherwise the first tagged library asset or a plain procedural shape is used. api.bridge({waterId,assetId?,name?,crossingCenter:[x,z],direction:[dx,dz],dimensions:[width,height,depth],kind?:'straight'|'curved',curveOffset?,segmentCount?,bankInset?,deckClearance?,abutments?,groupId?,layer?}) solves shoreline endpoints and water clearance.
-Stack outdoor props: api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects in world metres onto the flat top of an api.place/api.placeBetween result (crates, carts, stalls, tables, barrels, plinths) and returns the child IDs; it scales each item into its cell and keeps every footprint inside the host top, so nothing clips the host or its neighbours. Use it for market goods, loading yards, workshops and camp supplies — vendors with produce, crates stacked two to four high, firewood and sacks. Dress only flat, level tops; leave carts, boats and sloped or curved roofs alone.
+Stack outdoor props: api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects in world metres onto the flat top of an api.place/api.placeBetween result (crates, carts, stalls, tables, barrels, plinths) and returns the child IDs; count is the requested stack count. Check the returned length because existing decor may occupy the usable top. Use it for market goods, loading yards, workshops and camp supplies — vendors with produce, crates stacked two to four high, firewood and sacks. Dress only flat, level tops; leave carts, boats and sloped or curved roofs alone.
 Include doors, windows, banners, signs and facade ornaments in their host asset when they must remain physically joined to it.
 Refine existing content: api.move({objectId,position?,rotationY?,scale?}); api.removeObject(objectId); api.updateWater({waterId,level?,depth?,width?,points?}); api.removeWater(waterId); api.noChange(reason). These APIs are available only during refinement. noChange is exclusive: use it only when no operation is needed.
 facing may be a direction [dx,dz], {direction:[dx,dz]}, {tangent:[dx,dz]}, {normal:[nx,nz]}, {target:[x,z]}, or any of those with offsetY; it overrides rotationY when present.

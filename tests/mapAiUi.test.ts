@@ -16,7 +16,7 @@ describe('map AI controls', () => {
 
   it('renders, persists and sends independent Scene Code modes', () => {
     expect(source).toContain("private mapAiCodePromptMode: MapCodePromptMode = 'main';");
-    expect(source).toContain("private mapAiCodeRevisionMode: MapCodeRevisionMode = 'repair';");
+    expect(source).toContain("this.revisionOverride ?? defaultMapCodeRevisionMode(this.mapAiCodePromptMode)");
     expect(source).toContain("private mapAiCodeSpatialPolicy: MapCodeSpatialPolicy = 'diagnose';");
     expect(source).toContain('id="map-ai-code-prompt-mode"');
     expect(source).toContain('value="main"');
@@ -24,14 +24,15 @@ describe('map AI controls', () => {
     expect(source).toContain('id="map-ai-code-revision-mode"');
     expect(source).toContain('id="map-ai-code-spatial-policy"');
     expect(source.match(/codePromptMode: this\.mapAiCodePromptMode/g)).toHaveLength(3);
-    expect(source.match(/codeRevisionMode: this\.mapAiCodeRevisionMode/g)).toHaveLength(3);
+    expect(source.match(/codeRevisionMode: this\.mapAiCodeRevisionMode/g)).toHaveLength(2);
+    expect(source).toContain("defaultMapCodeRevisionMode(this.mapAiCodePromptMode, mode)");
     expect(source.match(/codeSpatialPolicy: this\.mapAiCodeSpatialPolicy/g)).toHaveLength(3);
     expect(source).toContain('normalizeMapCodePromptMode(plan.options.codePromptMode)');
     expect(source).toContain('老师分支 · 原始 Code 实验');
-    expect(source).toContain("plan.options.codeRevisionMode ?? 'repair'");
+    expect(source).toContain("this.revisionOverride = plan.options.codeRevisionMode");
     expect(source).toContain("plan.options.codeSpatialPolicy ?? 'diagnose'");
     expect(httpSource).toContain('normalizeMapCodePromptMode(body.codePromptMode)');
-    expect(httpSource).toContain("body.codeRevisionMode === 'first-pass' ? 'first-pass' : 'repair'");
+    expect(httpSource).toContain("body.codeRevisionMode === 'repair' ? body.codeRevisionMode : undefined");
     expect(httpSource).toContain("body.codeSpatialPolicy === 'repair' ? 'repair' : 'diagnose'");
     expect(mapAiSource).toContain('promptMode: options.codePromptMode');
     expect(mapAiSource).toContain('revisionMode: options.codeRevisionMode');

@@ -39,7 +39,8 @@ export interface MapLintIssue {
     | 'scene.group-relations-unclear' | 'scene.primary-focus-missing' | 'scene.focus-underdominant'
     | 'scene.group-massing-flat' | 'scene.unassigned-ground' | 'scene.circulation-incomplete' | 'scene.level-circulation' | 'scene.object-budget' | 'scene.cluster-adjusted'
     | 'scene.group-route-unbound' | 'scene.group-route-disconnected' | 'scene.vegetation-uniform'
-    | 'foundation.max-thickness' | 'foundation.unreachable' | 'foundation.low-clearance' | 'foundation.buried' | 'foundation.ramp-adjusted' | 'water.flooded' | 'scene.refine-scope'
+    | 'foundation.max-thickness' | 'foundation.unreachable' | 'foundation.low-clearance' | 'foundation.buried' | 'foundation.ramp-terrain'
+    | 'foundation.ramp-adjusted' | 'water.flooded' | 'scene.refine-scope'
     | 'settlement.building-coverage-low' | 'settlement.frontage-low'
     | 'settlement.unassigned-open-space'
     | 'roadside.route-unbound' | 'roadside.route-bound';
@@ -787,8 +788,12 @@ function roomDoorInsidePoint(
 }
 
 function lintFoundationAccess(map: EditableMap, issues: MapLintIssue[]): void {
-  const { unreachable, lowClearance, buried } = measureFoundationAccess(map);
+  const { unreachable, lowClearance, buried, rampIntrusions } = measureFoundationAccess(map);
   const names = (ids: string[]) => ids.map((id) => map.objects.find((object) => object.id === id)?.name ?? id).join('、');
+  for (const { id, x, z, meters } of rampIntrusions) issues.push({
+    code: 'foundation.ramp-terrain', severity: 'warning', objectIds: [id], repaired: false,
+    message: `「${names([id])}」在 X ${x.toFixed(2)}、Z ${z.toFixed(2)} 处的地形高出通行面 ${meters.toFixed(2)} 米，请检查能否不跳跃走过。`
+  });
   if (unreachable.length) issues.push({
     code: 'foundation.unreachable', severity: 'warning', objectIds: unreachable, repaired: false,
     message: `高台「${names(unreachable)}」没有从地面走上去的坡道或楼梯。`
