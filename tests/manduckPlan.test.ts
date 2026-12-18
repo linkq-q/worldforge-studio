@@ -209,3 +209,62 @@ it('keeps the ground usable under furniture placed on an upper floor with enough
   expect(run(5).codePlan?.manduckReport?.zones[0].actual[1]).toBeGreaterThanOrEqual(4);
   expect(run(1).codePlan?.manduckReport?.zones[0].actual[1]).toBe(0);
 });
+
+it('adds explicitly requested back rows without counting narrow upright pieces as medium or replacing the front row',()=>{
+  const map=createEmptyMap('组合','test',[36,16,36]);
+  const shelf=asset('shelf',2.5,3,.75);
+  const code=`function plan(api){
+    api.terrain('plain');
+    api.furnish({zone:'a',items:['case'],backs:['shelf'],count:4,maxBackings:2,pattern:'stall'});
+  }`;
+  const r=executeMapCodePlan(code,map,[...models,shelf],options);
+  const placed=applyMapOperations(map,r.operations).objects;
+  const fronts=placed.filter(o=>o.assetId==='case'), backs=placed.filter(o=>o.assetId==='shelf');
+  expect(fronts.length).toBe(4);
+  expect(backs.length).toBeGreaterThan(0);
+  expect(backs.length).toBeLessThanOrEqual(2);
+  expect(fronts.every(o=>o.transform.scale[0]*o.transform.size[0]===2)).toBe(true);
+  expect(r.codePlan?.manduckReport?.zones[0].actual).toEqual([backs.length,4,0]);
+});
+
+it('protects a furnished footprint from later loose ground props but preserves upper level placements', () => {
+  const map=createEmptyMap('层次','test',[36,16,36]);
+  const run = (extra:string) => executeMapCodePlan(`function plan(api){
+    api.terrain('plain');
+    api.furnish({zone:'a',items:['case'],count:1,pattern:'yard'});
+    ${extra}
+  }`,map,models,options);
+  const [x,,z] = applyMapOperations(map,run('').operations).objects[0].transform.position;
+  const r = run(`
+    api.place({assetId:'book', position:[${x},${z}]});
+    api.place({assetId:'book', position:[${x},5,${z}],terrain:false});
+    api.place({assetId:'book', position:[10,8]});
+    api.place({assetId:'book', position:[${x},${z}],dimensions:[2.8,3.4,.71]});
+  `);
+  const [table,loose,upper,free,upright] = applyMapOperations(map,r.operations).objects;
+  expect(table.transform.position[0]).toBe(x);
+  const [nx,,nz]=loose.transform.position;
+  expect(Math.hypot(nx-x,nz-z)).toBeGreaterThan(1.1);
+  expect(Math.hypot(nx-x,nz-z)).toBeLessThanOrEqual(3.01);
+  expect(upper.transform.position).toEqual([x,5,z]);
+  expect(free.transform.position[0]).toBe(10);
+  expect(free.transform.position[2]).toBe(8);
+  expect(Math.hypot(upright.transform.position[0]-x,upright.transform.position[2]-z)).toBeGreaterThan(1.3);
+});
+
+it('omits a blocked loose item and its dependents without aliasing the next reference', () => {
+  const map=createEmptyMap('狭窄','test',[36,16,36]);
+  const run = (extra:string) => executeMapCodePlan(`function plan(api){
+    api.terrain('plain');
+    api.furnish({zone:'a',items:['case'],count:1,pattern:'yard'});
+    ${extra}
+  }`,map,models,options);
+  const [x,,z]=applyMapOperations(map,run('').operations).objects[0].transform.position;
+  const r=run(`
+    api.place({assetId:'house',position:[${x},${z}],dimensions:[9,5,9]});
+    const skipped=api.place({assetId:'book',position:[${x},${z}]});
+    api.place({assetId:'case',position:[10,8]});
+    api.dress({hostId:skipped,items:[{assetId:'book'}],count:1});
+  `);
+  expect(applyMapOperations(map,r.operations).objects.map(o=>o.assetId)).toEqual(['case','house','case']);
+});

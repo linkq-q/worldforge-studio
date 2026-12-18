@@ -42,6 +42,7 @@ it('keeps spatial guidance and measures sizes without reintroducing a numeric fl
   expect(brief.furnishing).toContainEqual(['货垛',2,1,2]);
   expect(brief.availableModels).toContain('提灯');
   expect(calls[1][0]).not.toMatch(/Keep most ground level|Only ponds and lakes/);
+  expect(calls[0][0]).toContain('中件约占总件数的 38–45%');
   expect(calls[1][1]).toContain('one fifth to one quarter');
   expect(calls[1][1]).toContain('one third model footprint');
   expect(calls[1][1]).not.toMatch(/252|Aim for 7 individually/);
@@ -91,8 +92,14 @@ it('carries actual area capacity into both stages when the only large library mo
     routes:[['f','fast','a','b'],['h','hide','a','b']],watch:[0,.5,0]
   }));
   const stairs={...models[0],tags:['slot:stairs']};
-  await runMapAgent('热闹市集 200–240 件',map,[stairs,models[1]],options);
+  const shelf=model('asset-33445566-7890','陈列柜',2.7,3.1,.75);
+  await runMapAgent('热闹市集 200–240 件',map,[stairs,models[1],shelf],options);
   const brief=JSON.parse(calls[0][1]);
+  expect(brief.uprightCandidates).toEqual(['陈列柜']);
+  expect(calls[1][0]).toContain('visualDetail');
+  expect(calls[1][1]).toContain('backs?:');
+  expect(calls[1][1]).toContain('both sides of the main crossing');
+  expect(calls[1][1]).toContain('deck width is local X');
   expect(brief.footprintBudget).toMatchObject({groundM2:3600,typicalMediumM2:4,largeCandidates:0});
   expect(calls[0][0]).not.toContain('平地标高也要填0');
   expect(calls[1][1]).toContain('districts imply 11%');

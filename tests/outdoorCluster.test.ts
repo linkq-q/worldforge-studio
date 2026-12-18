@@ -46,6 +46,18 @@ describe('outdoor cluster preflight and bounded recovery', () => {
         { objectId:'desk',min:[-7.759,1.02,-26.747],max:[-5.036,1.16,-24.362] }],2878792640);
   });
 
+  it('uses the ground beneath a high deck but keeps its supports, headroom and tall items clear', () => {
+    const map = createEmptyMap('two floors', 'market', [60, 16, 60]);
+    const input: ClusterInput = { formation:'cluster', center:[0,0], radius:3, passage:.4, items:[box,herb] };
+    const deck = (y: number): MapObjectAabb => ({ objectId:'deck', min:[-30,y,-30], max:[30,y+.4,30] });
+    const post: MapObjectAabb = { objectId:'post', min:[-.2,-1,-.2], max:[.2,6,.2] };
+    const result = solveCluster(input, map, [deck(6), post], () => 0);
+    expect(Math.hypot(result[0].x, result[0].z)).toBeGreaterThan(1.15);
+    expect(() => solveCluster(input, map, [deck(1.6)], () => 0)).toThrow(/cluster_no_fit/);
+    const tall = { ...input, items:[box, {dimensions:[1,7,1] as [number,number,number]}] };
+    expect(() => solveCluster(tall, map, [deck(6)], () => 0)).toThrow(/cluster_no_fit/);
+  });
+
   it('stops on a completely blocked map and identifies the blocking cause', () => {
     expect(() => verify({ formation:'cluster', center:[0,0], radius:2, passage:0.3, items:[box,box] },
       [{objectId:'block',min:[-30,0,-30],max:[30,3,30]}], 4)).toThrow(/cluster_no_fit:.*occupied/);

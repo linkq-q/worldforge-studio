@@ -1,4 +1,4 @@
-import { getMapBounds, type EditableMap, type MapObjectAabb } from '../shared/map';
+import { getMapBounds, sampleTerrainHeight, type EditableMap, type MapObjectAabb } from '../shared/map';
 import { isPointInsidePlayableArea } from '../shared/mapLayout';
 import { isNearWater } from '../shared/mapWater';
 import { mapGuidePolyline } from '../shared/mapGuide';
@@ -65,7 +65,10 @@ export function solveCluster(
           || (room && (Math.abs(x-room.position[0])+r > room.size[0]/2 || Math.abs(z-room.position[2])+r > room.size[2]/2 || items[i].dimensions[1] > room.size[1]))
           || (adaptive && !isPointInsidePlayableArea(map.layout, map.box.size, x, z))) { rejected.boundary++; continue; }
         if (placed.some(p => Math.hypot(x-p.x,z-p.z) + 1e-8 < r+p.r+passage)) { rejected.member++; continue; }
-        if (nearby.some(b => Math.hypot(Math.max(b.min[0]-x,0,x-b.max[0]), Math.max(b.min[2]-z,0,z-b.max[2])) < r+passage)) { rejected.occupied++; continue; }
+        // Outdoor groups sit on terrain. An upper floor only blocks them when
+        // the item or a standing player would run out of headroom underneath.
+        const top = adaptive ? sampleTerrainHeight(map, x, z) + Math.max(1.8, items[i].dimensions[1]) + .15 : Infinity;
+        if (nearby.some(b => b.min[1] < top && Math.hypot(Math.max(b.min[0]-x,0,x-b.max[0]), Math.max(b.min[2]-z,0,z-b.max[2])) < r+passage)) { rejected.occupied++; continue; }
         if (routes.some(({points,half}) => points.some((p,j) => j > 0 && segmentDistance(x,z,points[j-1],p) < half+r))) { rejected.route++; continue; }
         if (adaptive && isNearWater(map, x, z, 0)) { rejected.water++; continue; }
         placed[i] = { x, z, r, rotationY: anchor ? 0 : Math.atan2(x0-x,z0-z) };

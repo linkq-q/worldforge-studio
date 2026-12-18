@@ -137,3 +137,26 @@ describe('first-pass outdoor ramps', () => {
     expect(measureFoundationAccess(map).unsafeLandings[0]?.reason).toBe('narrow');
   });
 });
+
+describe('quarter-turned outdoor decks', () => {
+  const deck = (x:number) => `api.foundation({position:[${x},6,0],width:9.5,depth:20,rotationY:Math.PI/2,support:'deck'});`;
+  const approach = (x:number,z=10) => `api.ramp({from:[${x},.5,24],to:[${x},6,${z}],width:3,stairs:true});`;
+  const yaw = (lines:string,legacy=false) => plan(lines,legacy).map.objects
+    .find(o=>o.foundation?.support==='deck')!.transform.rotation[1];
+
+  it('restores the in-bounds direction only with a matching walkable stair end in either declaration order',()=>{
+    for (const script of [deck(25)+approach(27),approach(27)+deck(25)]) {
+      const {map,diagnostics}=plan(script);
+      expect(map.objects.find(o=>o.foundation?.support==='deck')!.transform.rotation[1]).toBeCloseTo(0);
+      expect(diagnostics?.some(d=>d.message.includes('转回'))).toBe(true);
+    }
+  });
+  it('leaves in-bounds, still outside, mismatched, already connected and legacy layouts alone',()=>{
+    const connected = 'api.ramp({from:[21,.5,-20],to:[21,6,-4.75],width:3,stairs:true});';
+    for (const script of [deck(0)+approach(2),deck(31)+approach(31),deck(25)+approach(8),
+        deck(25)+connected+approach(27),deck(25)+approach(25,14)]) {
+      expect(yaw(script)).toBeCloseTo(Math.PI/2);
+    }
+    expect(yaw(deck(25)+approach(27),true)).toBeCloseTo(Math.PI/2);
+  });
+});
