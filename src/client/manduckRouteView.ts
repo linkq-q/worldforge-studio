@@ -1,3 +1,4 @@
+import { flightSample } from './manduckFlightReference';
 import { mapGuidePolyline } from '../shared/mapGuide';
 import { createManduckNavigation, type WalkResult } from '../shared/manduckNavigation';
 import { getMapObjectAabbs, type EditableMap } from '../shared/map';
@@ -218,6 +219,29 @@ export function walkRouteNotices(result: WalkResult | undefined, point:(at:Vec3)
   return {markers:markers.join(''),legend:legend.join(''),notes:notes.join('')};
 }
 
+export function walkFlightReference(ends: (End | undefined)[], result: WalkResult | undefined, point:(at:Vec3)=>string) {
+  const empty={guide:'',legend:'',panel:''};
+  const [a,b]=ends;
+  if (!result || result.state==='blocked' || !a?.levels.includes(a.point[1]) || !b?.levels.includes(b.point[1])) return empty;
+  const rise=b.point[1]-a.point[1], run=Math.hypot(b.point[0]-a.point[0],b.point[2]-a.point[2]);
+  if (Math.hypot(run,rise)<.01) return empty;
+  const sample=flightSample(run,rise);
+  const change=Math.abs(rise)<.05?'同高':(rise>0?'上升 ':'下降 ')+metres(Math.abs(rise));
+  const line=!result.routes.length && run>.01;
+  const guide=line ? `<polyline fill="none" points="${point(a.point)} ${point(b.point)}" stroke="#c8d5de"
+    stroke-width="2" stroke-dasharray="5 6"><title>两点直线，未测碰撞</title></polyline>` : '';
+  const legend=line ? '<span>┄ 两点直线 · 未测碰撞</span>' : '';
+  const panel=`<details class="mr-air">
+    <summary>飞行参考 · 未测碰撞
+      <small>水平 ${metres(run)} · ${change}</small>
+      <small>${sample ? '空场样本最少振翅 '+sample.flaps+' 次 · 躲鸭 '+sample.hiderCost+' 体力' : '超出样本 · 拍数与用时未知'}</small>
+    </summary>
+    <small>原体不冲刺，每 0.4 秒振翅，比较起跳后 0–5 次振翅。末次后按住滑翔，下降限速 2.2 米/秒。</small>
+    <small>躲鸭起跳、振翅每次各耗 5，猎鸭 0。${sample ? '空场落至此标高约 '+sample.seconds.toFixed(2)+' 秒。' : ''}未查沿途净空和落点，实际用时、暴露未知。</small>
+  </details>`;
+  return {guide,legend,panel};
+}
+
 function walkPanel(base: BaseMap, ends: (End | undefined)[], active: number, selected: number,
   result: WalkResult | undefined, stage: string, survey: Survey | undefined, busy: boolean) {
   const point = (p:Vec3)=>base.point(p[0],p[2]);
@@ -234,23 +258,24 @@ function walkPanel(base: BaseMap, ends: (End | undefined)[], active: number, sel
     <polyline points="${r.path.map(point).join(' ')}" stroke="#0b171a" stroke-width="10"/>
     <polyline points="${r.path.map(point).join(' ')}" stroke="${color(i)}" stroke-width="6"/>`).join('');
   const notices=walkRouteNotices(result,point);
+  const air=walkFlightReference(ends,result,point);
   const title=busy?'正在检查全图…':result?.state==='blocked'?'端点不可站立':
-    result?.state==='unknown'?'连通性待核实':result?`找到 ${routes.length} 条代表走法`:'点击图面放置 '+(active?'B':'A');
+    result?.state==='unknown'?'步行连通性待核实':result?`找到 ${routes.length} 条步行候选`:'点击图面放置 '+(active?'B':'A');
   return `<header><div><small>${text(stage)}　·　站姿步行</small><h2>自由选点</h2></div>
     <div class="mr-tools">${survey?'<button type="button" data-plan>策划对照</button>':''}
     <button type="button" class="small secondary" data-close>关闭</button></div></header>
     <div class="mr-columns"><div class="mr-plot">
       <svg data-walk-map viewBox="0 0 600 600" tabindex="0" role="button" aria-label="点选 ${active?'B':'A'}，方向键微调，回车切换端点">
       ${base.bottom}<g fill="none" stroke-linecap="round" stroke-linejoin="round">${lines}</g>
-      ${notices.markers}${points}</svg>
-      <div class="mr-legend"><span>灰色 · 各层碰撞投影</span><span>彩线 · 站姿候选</span>${notices.legend}</div>
+      ${air.guide}${notices.markers}${points}</svg>
+      <div class="mr-legend"><span>灰色 · 各层碰撞投影</span>${routes.length?'<span>彩线 · 步行候选</span>':''}${air.legend}${notices.legend}</div>
       <small>点击图面设点，方向键微调。重叠楼面可选择标高。</small>
       ${stage==='灰盒规划'?'<p class="mr-note">灰盒仅按占位尺寸检查，请在模型落位后重查。</p>':''}
     </div><div class="mr-panel">
       ${pins}<div class="mr-tools"><button type="button" data-reverse ${ends.every(Boolean)?'':'disabled'}>交换 A / B</button>
         <button type="button" data-reset>重新选点</button>${selected>=0?'<button type="button" data-all>对照全部</button>':''}</div>
       <strong role="status">${title}</strong>${result?.reason?`<p class="mr-note">${text(result.reason)}</p>`:''}
-      ${notices.notes}
+      ${air.panel}${notices.notes}
       ${routes.map((r,i)=>{
         const ys=r.path.map(p=>p[1]);
         const mid=r.path[Math.floor(r.path.length/2)];
