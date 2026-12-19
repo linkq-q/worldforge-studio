@@ -636,6 +636,11 @@ describe('map lint and deterministic repair', () => {
     fridge.id = 'fridge-object';
     fridge.transform.position = [0, 0, 0];
     map.objects = [fridge];
+    const reviewed=lintMap(map,{planRoomRelocations:false});
+    expect(reviewed.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({code:'room.path-blocked',repaired:false})
+    ]));
+    expect(reviewed.repairOperations.some(o=>o.type==='object.update' && o.objectId===fridge.id)).toBe(false);
 
     const lint = lintMap(map);
     const repaired = applyMapOperations(map, lint.repairOperations);

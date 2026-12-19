@@ -31,7 +31,9 @@ export function validateMapSuggestion(
   options: { repairableObjectIds?: ReadonlySet<string>; repair?: boolean } = {}
 ): ValidatedMapSuggestion {
   const candidate = applyMapOperations(map, suggestion.operations);
-  const lint = lintMap(candidate, { repairableObjectIds: options.repairableObjectIds });
+  const lint = lintMap(candidate, {
+    repairableObjectIds: options.repairableObjectIds, planRoomRelocations:options.repair!==false
+  });
   const repairOperations = options.repair === false ? [] : lint.repairOperations;
   const operations = [...suggestion.operations, ...repairOperations];
   const lintIssues = options.repair === false

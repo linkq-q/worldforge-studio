@@ -57,7 +57,7 @@ export interface MapLintResult {
 
 export function lintMap(
   map: EditableMap,
-  options: { repairableObjectIds?: ReadonlySet<string> } = {}
+  options: { repairableObjectIds?: ReadonlySet<string>; planRoomRelocations?: boolean } = {}
 ): MapLintResult {
   const issues: MapLintIssue[] = [];
   const repairOperations: MapOperation[] = [];
@@ -69,7 +69,10 @@ export function lintMap(
   workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
   lintOverlaps(workingMap, removedIds, issues, repairOperations, options.repairableObjectIds ?? new Set());
   workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
-  lintRoomPaths(workingMap, issues, repairOperations);
+  // Reviewing a first draft must inspect the authored route, never a route
+  // through a succession of tentative furniture moves that will be discarded.
+  const moveForPaths = options.planRoomRelocations !== false;
+  lintRoomPaths(moveForPaths ? workingMap : map, issues, repairOperations, moveForPaths);
   workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
   lintOperationalClearance(workingMap, issues, repairOperations);
   workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
@@ -586,7 +589,7 @@ function hexRgb(color: string): [number, number, number] | null {
   return [value >> 16, value >> 8 & 255, value & 255];
 }
 
-function lintRoomPaths(map: EditableMap, issues: MapLintIssue[], repairs: MapOperation[]): void {
+function lintRoomPaths(map: EditableMap, issues: MapLintIssue[], repairs: MapOperation[], move: boolean): void {
   const room = map.room;
   if (!room) return;
   const doors = room.openings.filter((opening) => opening.kind === 'door');
@@ -605,7 +608,7 @@ function lintRoomPaths(map: EditableMap, issues: MapLintIssue[], repairs: MapOpe
       : allObstacles;
     const goal = roomDoorInsidePoint(room, door, radius);
     if (hasRoomPath(room, [start[0], start[2]], goal, obstacles, radius, height)) continue;
-    const relocation = findRoomPathRelocation(pathMap, room, [start[0], start[2]], goal, obstacles, radius, height);
+    const relocation = move && findRoomPathRelocation(pathMap, room, [start[0], start[2]], goal, obstacles, radius, height);
     if (relocation) {
       const operation: MapOperation = {
         type: 'object.update',
@@ -659,6 +662,8 @@ function findRoomPathRelocation(
 
   for (const candidate of candidates) {
     const otherObstacles = obstacles.filter((obstacle) => obstacle.objectId !== candidate.object.id);
+    // Even removing this object cannot free the route. No edge position can do better.
+    if (!hasRoomPath(room,start,goal,otherObstacles,playerRadius,playerHeight)) continue;
     for (const position of roomEdgePositions(room, candidate.object.transform.position, candidate.bounds, playerRadius)) {
       const moved = translateBounds(candidate.bounds, position[0] - candidate.object.transform.position[0], position[2] - candidate.object.transform.position[2]);
       if (otherObstacles.some((obstacle) => boundsOverlapWithClearance(moved, obstacle, 0.12))) continue;
@@ -747,21 +752,35 @@ function hasRoomPath(
   ];
   const [startX, startZ] = cellOf(start);
   const [goalX, goalZ] = cellOf(goal);
+  if (startX===goalX && startZ===goalZ) return true;
+  // Rasterise only the footprint of each obstacle, using the exact original
+  // clearance predicate. Avoid re-testing thousands of 3D parts per cell.
+  const blocked=new Uint8Array(width*depth);
+  const gap=playerRadius+.05;
+  for (const obstacle of obstacles) {
+    if (obstacle.max[1]<=room.position[1]+.05 || obstacle.min[1]>=room.position[1]+playerHeight) continue;
+    const [left,top]=cellOf([obstacle.min[0]-gap,obstacle.min[2]-gap]);
+    const [right,bottom]=cellOf([obstacle.max[0]+gap,obstacle.max[2]+gap]);
+    for (let z=top;z<=bottom;z++) for(let x=left;x<=right;x++) {
+      if (!blocked[z*width+x] && roomPathPointBlocked(room.position[1],minX+x*step,minZ+z*step,obstacle,playerRadius,playerHeight))
+        blocked[z*width+x]=1;
+    }
+  }
+  if (blocked[goalZ*width+goalX]) return false;
   const queue: Array<[number, number]> = [[startX, startZ]];
-  const visited = new Set([`${startX},${startZ}`]);
+  blocked[startZ*width+startX]=1;
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
     const [xIndex, zIndex] = queue[cursor];
     if (xIndex === goalX && zIndex === goalZ) return true;
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const nextX = xIndex + dx;
       const nextZ = zIndex + dz;
-      const key = `${nextX},${nextZ}`;
-      if (nextX < 0 || nextX >= width || nextZ < 0 || nextZ >= depth || visited.has(key)) continue;
+      const key = nextZ*width+nextX;
+      if (nextX < 0 || nextX >= width || nextZ < 0 || nextZ >= depth || blocked[key]) continue;
+      blocked[key]=1;
       const worldX = minX + nextX * step;
       const worldZ = minZ + nextZ * step;
       if (room.cuts?.length && !roomContainsPoint(room, worldX, worldZ, playerRadius)) continue;
-      if (obstacles.some((obstacle) => roomPathPointBlocked(room.position[1], worldX, worldZ, obstacle, playerRadius, playerHeight))) continue;
-      visited.add(key);
       queue.push([nextX, nextZ]);
     }
   }
