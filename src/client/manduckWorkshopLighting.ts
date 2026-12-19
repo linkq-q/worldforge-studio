@@ -1,18 +1,50 @@
 import * as THREE from 'three';
-import type { EditableMap } from '../shared/map';
+import type { EditableMap, ManduckIndoorPreset } from '../shared/map';
+
+interface LightProfile {
+  focus: RegExp;
+  bounce: string;
+  lift: number;
+  point: string;
+  intensity: number;
+  height: number;
+  fill: string;
+}
+
+// Three.js light units in this renderer differ from the game's sun and HDRI.
+// Only the local colour, relative height and placement strategy are shared.
+export const indoorLightProfiles: Record<ManduckIndoorPreset, LightProfile> = {
+  'warm-workshop': {
+    focus:/工作台|炉|酿|缸|茶灶|长桌|案|工台|counter|bench|kettle/i,
+    bounce:'#ffdfba', lift:.54, point:'#ffbd75', intensity:42, height:2.85, fill:'#9dcced'
+  },
+  'clean-daylight': {
+    focus:/诊|观察|化验|护理|候|接待|泊座|器械|柜|reception|exam|lab/i,
+    bounce:'#f5fbff', lift:.68, point:'#fff3da', intensity:39, height:3.9, fill:'#c0e5ff'
+  },
+  gallery: {
+    focus:/展台|陈列|标本|雕|石像|画框|展柜|博物|鉴定|plinth|exhibit|sculpture/i,
+    bounce:'#fff1d7', lift:.48, point:'#ffe2b5', intensity:35, height:3.55, fill:'#ffdfa3'
+  }
+};
 
 /** Warm work surfaces + cooler window bounce, adapted from the game's
  * alchemyInteriorLighting. Use spare local light slots, never a second budget. */
 export function workshopLighting(map: EditableMap, sparePoints: number, spareSpots: number) {
   const room=map.room;
-  if (!room || map.sceneMode!=='indoor' || map.lighting.indoorPreset!=='workshop') return;
+  const id=map.lighting.indoorPreset;
+  if (!room || map.sceneMode!=='indoor' || !id) return;
+  const profile=id==='workshop' ? undefined : indoorLightProfiles[id];
   const rig=new THREE.Group();
-  rig.name='manduckWorkshop';
+  rig.name=profile ? 'manduck:'+id : 'manduckWorkshop';
   const [cx,floor,cz]=room.position, [w,h,d]=room.size;
   const inside=([x,y,z]:number[])=>Math.abs(x-cx)<w/2-.3 && Math.abs(z-cz)<d/2-.3 && y>=floor-.1 && y<floor+h;
   const visible=map.objects.filter(o=>o.visible && !o.foundation && !o.light && inside(o.transform.position));
   const works=visible.filter(o=>/台|桌|柜|桌案|吧|摊|工作|书架|展架|bench|table|desk|counter/i.test(o.name));
-  const areas=works.length ? works : visible;
+  const pendants=profile ? visible.filter(o=>o.light!==null && o.transform.position[1]-floor>=Math.max(2.5,h*.35)
+    && /吊灯|顶灯|环灯|悬灯|工灯|pendant|chandelier|ceiling.?light/i.test(o.name)) : [];
+  const focus=profile ? visible.filter(o=>profile.focus.test(o.name) && !/灯|lamp|light/i.test(o.name)) : [];
+  const areas=focus.length ? focus : works.length ? works : visible;
   const slots=Math.min(sparePoints, Math.max(1,Math.ceil(w*d/210)),5);
   const targets=areas.map(o=>o.transform.position);
   if (!targets.length) targets.push([cx,floor,cz]);
@@ -29,15 +61,63 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
     if(i && best<30) break;
     const [x,y,z]=targets.splice(index,1)[0];
     chosen.push(new THREE.Vector3(x,y,z));
-    const light=new THREE.PointLight('#ffcb89',46,11,2);
-    light.position.set(x,Math.min(floor+h-.25,y+3.1),z);
+    const light=new THREE.PointLight(profile?.point ?? '#ffcb89',profile?.intensity ?? 46,11,2);
+    light.position.set(x,Math.min(floor+h-.25,y+(profile?.height ?? 3.1)),z);
+    if (profile) {
+      // Reflected light against a cabinet is useful. A point source within
+      // centimetres of plaster blows out an entire wall at player height.
+      const xMargin=Math.min(3,w*.27), zMargin=Math.min(3,d*.27);
+      light.position.x=THREE.MathUtils.clamp(x,cx-w/2+xMargin,cx+w/2-xMargin);
+      light.position.z=THREE.MathUtils.clamp(z,cz-d/2+zMargin,cz+d/2-zMargin);
+      light.position.y=Math.min(light.position.y,floor+h-Math.min(h*.3,2));
+    }
     rig.add(light);
   }
-  if(spareSpots>0 && !room.openings.some(o=>o.kind==='window')){
+  // The asset may be purely visual. Put remaining beams UNDER its shade
+  // and pick nearby activity islands instead of lighting an arbitrary corner.
+  if (profile && pendants.length && spareSpots>0) {
+    const pools:THREE.Vector3[]=[];
+    const area=areas.filter(o=>o.transform.position[1]<floor+h*.6 && !/灯|lamp|light/i.test(o.name));
+    for(let i=0;i<spareSpots && pendants.length;i++) {
+      const score=({transform:{position:[x,,z]}}:typeof pendants[number])=>
+        pools.length ? Math.min(...pools.map(p=>(p.x-x)**2+(p.z-z)**2)) : -((cx-x)**2+(cz-z)**2);
+      pendants.sort((a,b)=>score(b)-score(a));
+      if(i && score(pendants[0])<36) break;
+      const [x,y,z]=pendants.shift()!.transform.position;
+      const origin=new THREE.Vector3(x,y-.18,z);
+      pools.push(origin);
+      const target=new THREE.Vector3(x,floor+.85,z);
+      let best=Math.min(4,(y-floor)*.55)**2;
+      for (const {transform:{position:[u,v,w]}} of area) {
+        const gap=(u-x)**2+(w-z)**2;
+        if(gap<best && v<origin.y-2.35) {
+          target.set(u,v+.85,w);
+          best=gap;
+        }
+      }
+      const distance=origin.distanceTo(target);
+      const beam=new THREE.SpotLight(profile.point,Math.min(255,3.7*distance**2),Math.max(9,distance*1.85),
+        Math.atan2(3.5,distance),.81,2);
+      beam.position.copy(origin);
+      beam.target.position.copy(target);
+      rig.add(beam,beam.target);
+    }
+  } else if(id==='gallery' && profile) {
+    // Aim across rather than down through the exhibit. No independent light
+    // budget: authored spotlights and points always retain their slots.
+    if (!chosen.length) chosen.push(new THREE.Vector3(...(areas[0]?.transform.position ?? [cx,floor,cz])));
+    for (const target of chosen.slice(0,spareSpots)) {
+      const beam=new THREE.SpotLight(profile.fill,72,14,Math.PI/5,.77,2);
+      beam.position.set(target.x+(cx-target.x)*.2, Math.min(floor+h-.3,target.y+5.15), target.z+(cz-target.z)*.22);
+      beam.target.position.copy(target);
+      beam.target.position.y=Math.min(beam.position.y-.1,target.y+.92);
+      rig.add(beam,beam.target);
+    }
+  } else if(spareSpots>0 && !room.openings.some(o=>o.kind==='window')){
     const window=visible.find(o=>/窗|天井|天光|门厅/.test(o.name));
     const x=window?.transform.position[0]??cx+w*.26;
     const z=window?.transform.position[2]??cz+d*.43;
-    const cool=new THREE.SpotLight('#aacff1',98,22,Math.PI/3,.8,2);
+    const cool=new THREE.SpotLight(profile?.fill ?? '#aacff1',id==='clean-daylight'?124:98,22,Math.PI/3,.8,2);
     cool.position.set(x,floor+Math.min(h*.75,7),z);
     cool.target.position.set(cx+(x-cx)*.46,floor+1,cz+(z-cz)*.25);
     rig.add(cool,cool.target);

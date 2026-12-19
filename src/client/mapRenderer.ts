@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { structureMesh, structureTile } from './structureSurface';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
+import { createRoomCutaway } from './roomCutaway';
 import { createGlassQualityControl } from './mapGlassQuality';
 import { mapOceanCoast, sampleCoastGrid, type CoastGrid, type OceanCoastField } from '../shared/oceanCoast';
 import {
@@ -60,6 +61,7 @@ import type { RuntimeIndex } from '@voxel-studio/render-runtime';
 import type { MapPrimitiveBatchStats } from './mapPrimitiveBatching';
 import type { MeshCollisionWorld } from './mapMeshCollision';
 import type { Vec3 } from '../shared/protocol';
+import { buildIndoorContactShadows, drawIndoorEdgeShade } from './manduckContact';
 import { buildMapLocalLights, resolvedMapObjectLight } from './mapLocalLights';
 import { isPointInsidePlayableArea } from '../shared/mapLayout';
 import { isPointInsideWaterBody, riverEdgePairs, riverPathSamples, sampleRiverProfile, waterBoundaryPoints, waterSurfaceLevelAt } from '../shared/mapWater';
@@ -380,6 +382,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   );
   modelsRoot.add(instancing.root);
   await populateObjectVisuals(map, assets, objectGroups, instancing.handledObjectIds);
+  const contacts=buildIndoorContactShadows(map,assets,objectGroups);
+  if(contacts) modelsRoot.add(contacts);
   const setGlassQuality = createGlassQualityControl(modelsRoot);
   const objectVisualFinishedAt = performance.now();
   if (options.motionAdapter) {
@@ -405,6 +409,10 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   }
   pickables.push(...instancing.pickables);
   pickables.push(...lightHelpers.pickables);
+  const cutaway = roomShell && map.room
+    ? createRoomCutaway(map.room, map.objects, assets, objectGroups, roomShell.surfaceGroups, instancing.syncObjectTransform)
+    : undefined;
+  const syncObjectTransform = cutaway?.sync ?? instancing.syncObjectTransform;
 
   const applySceneArt = (): void => {
     if (artPlan) sceneArt.apply(artPlan, { map: currentMap, modelsRoot, terrain, grassRoot: grass?.group ?? null, runtimeIndex: instancing.runtimeIndex, renderer: options.renderer }, artPalette);
@@ -443,7 +451,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     objectGroups,
     pickables,
     buildProfile,
-    syncObjectTransform: (id) => { instancing.syncObjectTransform(id); if (artPlan?.lights.length) setArtLights(); },
+    syncObjectTransform: (id) => { syncObjectTransform(id); if (artPlan?.lights.length) setArtLights(); },
     update: (deltaTime, camera, maxDistance) => {
       if (options.terrainOnly) {
         if (sandFlow.strength > 0) {
@@ -526,7 +534,10 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       sandFlow.strength = THREE.MathUtils.clamp(strength, 0, 1);
       syncTerrainSandShader(sandFlow);
     },
-    setRoomWallDisplayMode: (mode, camera) => roomShell?.setDisplayMode(mode, camera),
+    setRoomWallDisplayMode: (mode, camera) => {
+      roomShell?.setDisplayMode(mode, camera);
+      cutaway?.update(mode === 'cutaway');
+    },
     setLightingTimeOfDay: (value) => { artTimeOfDay = value; localLights.setTimeOfDay(value); },
     setLightingQuality: (value) => {
       artQuality = value;
@@ -577,6 +588,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       motionControllers.forEach((controller) => controller.dispose());
       paletteMaterials.clear();
       grass?.dispose();
+      contacts?.dispose();
       instancing.dispose();
       sandFlow.snowSurface.dispose();
       sandFlow.sandSurface.dispose();
@@ -3033,6 +3045,7 @@ function createSurfaceTexture(
       const pattern = authoredPattern(ctx, finish.materialId, [textureSize / w, textureSize / h]);
       if (pattern) { ctx.fillStyle = pattern; ctx.fillRect(0, 0, textureSize, textureSize); }
     }
+    if (segment && finish?.recipe !== 'glass.panel') drawIndoorEdgeShade(ctx,map,segment.surface,textureSize);
     if (surface !== 'terrain' || !surfaceWeight) drawSubtleGrid(ctx, canvas.width, canvas.height);
     for (const stroke of map.paintStrokes) {
       if (stroke.surface !== surface && !(surface === 'terrain' && stroke.surface === 'floor')) continue;

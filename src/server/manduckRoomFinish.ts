@@ -1,6 +1,7 @@
-import { ROOM_SURFACES } from '../shared/map';
+import { ROOM_SURFACES, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
+import type { MapOperation } from '../shared/mapOperations';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
-import { INTERIOR_SURFACE_RECIPES, type InteriorArtDirectionInput } from '../shared/interiorArtDirection';
+import { INTERIOR_SURFACE_RECIPES, type InteriorArtDirectionInput, type SurfaceFinishRecipe } from '../shared/interiorArtDirection';
 
 /** A prop swatch is an opaque colour, not a room-sized texture. Keep the
  * procedural finish underneath it. The two room paints are intentional solids. */
@@ -31,4 +32,66 @@ export function manduckRoomFinish(input: InteriorArtDirectionInput) {
     changed.push(side);
   }
   return { input: changed.length ? { ...input, surfaces } : input, changed };
+}
+
+function roomTheme(text: string): ManduckIndoorPreset | undefined {
+  if (/医院|诊所|诊疗|医务|医疗|药房|疗养|实验室|洁净|卫生站|勘探舱|研究舱|水族馆|潜水|科研舱|转运站|中转站|车库|研究基地|行李转盘|aquarium|clinic|hospital|laboratory|infirmary/i.test(text)) return 'clean-daylight';
+  if (/博物馆|展厅|展馆|美术馆|画廊|展览|艺术馆|古物|文物|戏院|剧院|音乐厅|图书馆|书庭|天文馆|演出|stage|theatre|theater|library|gallery|museum|exhibition/i.test(text)) return 'gallery';
+  if (/工坊|工房|工匠|酿酒|修道院|酒窖|木工|茶楼|茶馆|修复|锻造|炼金|陶艺|浴场|旅馆|织染|菜场|厂房|花艺|餐厅|面包|工厂|车间|workshop|brewery|monastery|\bforge\b|tea ?house/i.test(text)) return 'warm-workshop';
+}
+
+/** Local finishes and light placement only. A confirmed render scheme remains
+ * a separate choice. The gallery and workshop use different scans and metres
+ * per tile; the clean room uses ceramic joints instead of a furniture swatch. */
+function roomFinishes(theme: ManduckIndoorPreset, description: string) {
+  const warm = theme === 'warm-workshop', clean = theme === 'clean-daylight';
+  const floor: Partial<SurfaceFinishRecipe> = clean
+    ? {recipe:'tile.ceramic', palette:['#c4cbbc','#819b94','#b0c5be'], scale:.94, jointWidth:.014, roughness:.58}
+    : {recipe:'wood.plank', materialId:warm ? 'mandala-alchemy-floorboards-stained' : 'mandala-alchemy-floorboards',
+       palette:warm ? ['#8e7863','#705c46','#a08b70'] : ['#bb8659','#865b41','#dcc193'], roughness:warm ? .89 : .62};
+  const ceiling: Partial<SurfaceFinishRecipe> = warm
+    ? {recipe:'wood.plank',materialId:'mandala-alchemy-roof-boards-stained',palette:['#624231','#916d50'],roughness:.92}
+    : clean ? {recipe:'paint.solid',materialId:'mandala-room-day-ceiling',palette:['#f3f0ea','#e8e7df']}
+    : {recipe:'ceiling.panel',palette:['#ede2c8','#bbad91'],scale:1.8,jointWidth:.022};
+  const north: Partial<SurfaceFinishRecipe> = warm
+    ? {recipe:'wallpaper.geometric',materialId:'mandala-alchemy-element-paper',palette:['#84583c','#c09968','#95714e']}
+    : clean ? {recipe:'wallpaper.geometric',materialId:'mandala-room-day-clover',palette:['#8dbfa2','#86b69b']}
+    : {recipe:'wallpaper.geometric',palette:['#536d68','#6a8078','#bac1a2'],scale:1.3,jointWidth:.014};
+  const wall: Partial<SurfaceFinishRecipe> = {recipe:'plaster.soft', variation:.1,
+    palette: warm ? ['#d4b687','#b79268','#eed8b6'] : clean ? ['#b5c9bd','#8eafa7','#ccdbd2'] : ['#e6d2af','#bfa582','#f1e0c5']};
+  // Technical work bays use the same daylight rig as clean rooms. Keep
+  // the pale equipment legible against a darker enamel shell.
+  if (clean && /勘探舱|研究舱|科研舱|工程舱|潜艇|潜水舱|水族馆|aquarium|空间站|潜水实验室|research pod|submarine|dive lab/i.test(description)) {
+    floor.palette=['#91b3b7','#42666f','#7dabae'];
+    floor.scale=1.35;
+    wall.palette=['#427385','#295365','#90c3c8'];
+    return {floor, south:wall, east:wall, west:wall,
+      ceiling:{recipe:'ceiling.panel',palette:['#809fa9','#385661'],scale:2.1,jointWidth:.04} as Partial<SurfaceFinishRecipe>,
+      north:{recipe:'tile.ceramic',palette:['#224558','#447782','#1f3848'],scale:2.8,jointWidth:.031} as Partial<SurfaceFinishRecipe>};
+  }
+  return {floor,ceiling,north,south:wall,east:wall,west:wall};
+}
+
+export function manduckIndoorLighting(map: EditableMap, prompt: string, operations: readonly MapOperation[]): MapOperation[] {
+  if (map.sceneMode !== 'indoor' || !map.room || map.confirmedAt != null || map.objects.length ||
+      map.renderSchemeId || map.interiorArtDirection || map.lighting.indoorPreset ||
+      operations.some(op=>op.type==='map.update' && op.lighting?.indoorPreset)) return [];
+  const explicitSurface = /mandala-|#[0-9a-f]{6}|墙纸|壁纸|墙色|墙面|[白灰红黄蓝绿黑粉紫色]墙|地板|地砖|地面(?:材质|颜色|铺|用|刷)|天花板|顶棚|保留.*材质|wallpaper|flooring|floor finish|ceiling finish|(?:white|dark|blue|wood|oak|painted) (?:walls?|floor)/i;
+  const explicitLight = /灯光|灯位|布光|照明|开灯|关灯|无灯|[冷暖白红蓝黄]光|明暗|昏暗|lighting|no lights/i;
+  if (explicitSurface.test(prompt) || explicitLight.test(prompt)) return [];
+  const theme = roomTheme(map.name) ?? roomTheme(prompt);
+  if (!theme) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
+  const prior = [...operations].reverse().find(op=>op.type==='interior.art-direction.set')?.artDirection;
+  if (prior?.finishSettings?.locked?.length) return [];
+  const surfaces = roomFinishes(theme, map.name+' '+prompt);
+  if (prior?.surfaces?.ceiling?.recipe === 'glass.panel') surfaces.ceiling=prior.surfaces.ceiling;
+  // The editor multiplies procedural colours by the box tint; avoid applying
+  // the empty scene's brown tint a second time to the ceramic or plaster.
+  const colors = Object.fromEntries(ROOM_SURFACES.filter(side=>!surfaces[side].materialId).map(side=>[side,'#ffffff']));
+  return [
+    {type:'map.update', lighting:{indoorPreset:theme}, colors},
+    {type:'interior.art-direction.set',artDirection:{
+      ...prior, surfaces, palette:surfaces.west.palette, finishSettings:{...prior?.finishSettings,uniformWalls:false}
+    }}
+  ];
 }

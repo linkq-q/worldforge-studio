@@ -6,6 +6,7 @@ import {
   DEFAULT_WATER_DEPTH,
   createMapObject,
   createPaintStroke,
+  isIndoorLightingPreset,
   normalizeMap,
   normalizeMapRoom,
   placeRoomOpeningObjectInPlace,
@@ -308,8 +309,8 @@ export function applyMapOperations(map: EditableMap, operations: readonly MapOpe
         if (next.world && operation.size && (operation.size[0] !== next.world.bundle.plan.recipe.size
           || operation.size[2] !== next.world.bundle.plan.recipe.size)) throw new Error('world_size_is_recipe_owned');
         if (operation.name !== undefined) next.name = operation.name;
-        if (operation.lighting?.indoorPreset==='workshop') next.lighting.indoorPreset='workshop';
-        if (operation.lighting !== undefined && (operation.lighting?.indoorPreset!=='workshop' || operation.lighting.pointLightBudget!==undefined)) {
+        if (isIndoorLightingPreset(operation.lighting?.indoorPreset)) next.lighting.indoorPreset=operation.lighting.indoorPreset;
+        if (operation.lighting !== undefined && (!isIndoorLightingPreset(operation.lighting?.indoorPreset) || operation.lighting.pointLightBudget!==undefined)) {
           const budget = operation.lighting?.pointLightBudget;
           if (typeof budget !== 'number' || !Number.isFinite(budget)) throw new Error('invalid_point_light_budget');
           next.lighting.pointLightBudget = budget;

@@ -1,4 +1,4 @@
-import { workshopLighting } from './manduckWorkshopLighting';
+import { indoorLightProfiles, workshopLighting } from './manduckWorkshopLighting';
 import * as THREE from 'three';
 import type { EditableMap, MapAsset, MapLightRole, MapObject, MapObjectLight } from '../shared/map';
 import { MAX_MAP_POINT_LIGHT_BUDGET } from '../shared/map';
@@ -251,6 +251,10 @@ function buildInteriorIndirectProbe(
     if(map.lighting.indoorPreset==='workshop') {
       bounce.lerp(new THREE.Color('#fff1de'),.74);
       probe.intensity+=timeOfDay==='night' ? .32 : .45;
+    } else if (map.lighting.indoorPreset) {
+      const profile=indoorLightProfiles[map.lighting.indoorPreset];
+      bounce.lerp(new THREE.Color(profile.bounce),.8);
+      probe.intensity+=profile.lift*(timeOfDay==='night' ? .7 : 1);
     }
     probe.sh.coefficients[0].set(bounce.r, bounce.g, bounce.b).multiplyScalar(2 * Math.sqrt(Math.PI));
   };
