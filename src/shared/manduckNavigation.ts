@@ -1,8 +1,6 @@
 import { getMapObjectAabbs, PLAYER_MAX_WALKABLE_SLOPE, type EditableMap } from './map';
-import { buildModelColliderPlan, MAP_ASSET_COLLIDER_PROFILE, modelSideRailBoxes } from './modelBounds';
-import { fitBoundsToBox, foundationVisualSkinBox } from './mapFoundation';
-import { buildTerraceMesh, isTerraceTerrain } from './terrainTerrace';
-import { buildManduckProbe, type WalkObstacle } from './manduckCirculation';
+import { buildModelColliderPlan, MAP_ASSET_COLLIDER_PROFILE } from './modelBounds';
+import { buildManduckProbe, withWalkGeometry } from './manduckCirculation';
 import { MANDUCK_STANDING } from './manduckGameplay';
 import { manduckWaterTest } from './manduckPlan';
 import type { Vec3 } from './protocol';
@@ -78,41 +76,7 @@ function walkObstacles(map: EditableMap) {
       maxBoxes: Number.MAX_SAFE_INTEGER, minExtent:0, minVolume:0, minHeight:0, minPlanArea:0, fallbackToBounds:false});
     return plan.boxes.length ? {...asset,colliderPlan:plan} : asset;
   });
-  const boxes: WalkObstacle[] = getMapObjectAabbs({...map,assets});
-  // Terrace wall quads have two triangles. The first and third vertices of
-  // each first triangle give opposite corners, including diagonal chamfers.
-  if (map.sceneMode==='outdoor' && isTerraceTerrain(map)) {
-    const {walls}=buildTerraceMesh(map);
-    for (let i=0; i<walls.length; i+=18) {
-      const x=walls[i],y=walls[i+1],z=walls[i+2],u=walls[i+6],low=walls[i+7],v=walls[i+8];
-      boxes.push({objectId:'__terrain__',min:[Math.min(x,u),low,Math.min(z,v)],
-        max:[Math.max(x,u),y,Math.max(z,v)],wall:[[x,y,z],[u,y,v]]});
-    }
-  }
-  // Continuous flights use the fitted model rails in addition to their walk mesh.
-  for (const o of map.objects) {
-    if (!o.visible || o.foundation?.walkSurface!=='continuous' || !o.assetId) continue;
-    const model=assets?.find(a=>a.id===o.assetId)?.modelJson;
-    const rail=modelSideRailBoxes(model);
-    const skin=rail && foundationVisualSkinBox(o.foundation,model);
-    if (!rail || !skin) continue;
-    const fit=fitBoundsToBox(rail.bounds,skin);
-    const {position,scale,size,rotation}=o.transform;
-    const cos=Math.cos(rotation[1]),sin=Math.sin(rotation[1]);
-    for (const corners of rail.parts) {
-      const min:Vec3=[Infinity,Infinity,Infinity], max:Vec3=[-Infinity,-Infinity,-Infinity];
-      for (const p of corners) {
-        const [x,y,z]=p.map((v,i)=>(v*fit.scale[i]+fit.offset[i])*scale[i]*size[i]);
-        const q=[x*cos+z*sin,y,z*cos-x*sin];
-        for (let i=0;i<3;i++) {
-          min[i]=Math.min(min[i],q[i]+position[i]);
-          max[i]=Math.max(max[i],q[i]+position[i]);
-        }
-      }
-      boxes.push({objectId:o.id+'#rail',min,max});
-    }
-  }
-  return boxes;
+  return withWalkGeometry(map, getMapObjectAabbs({...map,assets}));
 }
 
 // Read-only, one map snapshot per dialog. No AI guides or authored route counts are used.

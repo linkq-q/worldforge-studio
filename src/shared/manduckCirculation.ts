@@ -6,11 +6,13 @@ import {
   type MapObjectAabb
 } from './map';
 import { assetSlots } from './mapAssetMetadata';
-import { foundationBoundary, foundationWalkHeight } from './mapFoundation';
+import { fitBoundsToBox, foundationBoundary, foundationVisualSkinBox, foundationWalkHeight } from './mapFoundation';
 import { foundationSurfaceHeightAt, foundationWorldBoundary } from './mapFoundationAccess';
 import { mapGuidePolyline, sampleMapGuide, type MapGuideSample } from './mapGuide';
 import { isPointInsidePlayableArea } from './mapLayout';
 import { terrainSlopeDegrees } from './mapTerrainAnalysis';
+import { modelSideRailBoxes } from './modelBounds';
+import { buildTerraceMesh, isTerraceTerrain } from './terrainTerrace';
 import { MANDUCK_STANDING } from './manduckGameplay';
 import type { ManduckPlan, ManduckZone } from './manduckPlan';
 import type { Vec3 } from './protocol';
@@ -57,11 +59,52 @@ interface Layer {
 }
 interface Node {
   p: Vec3;
+  layer: Layer;
   cost: number;
   previous?: Node;
 }
 
 export type WalkObstacle = MapObjectAabb & { wall?: [Vec3, Vec3] };
+
+// The authored corridor and free navigation must see the same fitted rails
+// and terrace walls. Do not add them to the editor's source collider list.
+export function withWalkGeometry(map: EditableMap, source: MapObjectAabb[]) {
+  const boxes: WalkObstacle[] = [...source];
+  // Terrace wall quads have two triangles. The first and third vertices of
+  // each first triangle give opposite corners, including diagonal chamfers.
+  if (map.sceneMode==='outdoor' && isTerraceTerrain(map)) {
+    const {walls}=buildTerraceMesh(map);
+    for (let i=0; i<walls.length; i+=18) {
+      const x=walls[i],y=walls[i+1],z=walls[i+2],u=walls[i+6],low=walls[i+7],v=walls[i+8];
+      boxes.push({objectId:'__terrain__',min:[Math.min(x,u),low,Math.min(z,v)],
+        max:[Math.max(x,u),y,Math.max(z,v)],wall:[[x,y,z],[u,y,v]]});
+    }
+  }
+  // Continuous flights use the fitted model rails in addition to their walk mesh.
+  for (const o of map.objects) {
+    if (!o.visible || o.foundation?.walkSurface!=='continuous' || !o.assetId) continue;
+    const model=map.assets?.find(a=>a.id===o.assetId)?.modelJson;
+    const rail=modelSideRailBoxes(model);
+    const skin=rail && foundationVisualSkinBox(o.foundation,model);
+    if (!rail || !skin) continue;
+    const fit=fitBoundsToBox(rail.bounds,skin);
+    const {position,scale,size,rotation}=o.transform;
+    const cos=Math.cos(rotation[1]),sin=Math.sin(rotation[1]);
+    for (const corners of rail.parts) {
+      const min:Vec3=[Infinity,Infinity,Infinity], max:Vec3=[-Infinity,-Infinity,-Infinity];
+      for (const p of corners) {
+        const [x,y,z]=p.map((v,i)=>(v*fit.scale[i]+fit.offset[i])*scale[i]*size[i]);
+        const q=[x*cos+z*sin,y,z*cos-x*sin];
+        for (let i=0;i<3;i++) {
+          min[i]=Math.min(min[i],q[i]+position[i]);
+          max[i]=Math.max(max[i],q[i]+position[i]);
+        }
+      }
+      boxes.push({objectId:o.id+'#rail',min,max});
+    }
+  }
+  return boxes;
+}
 
 function touchedEdge(x:number,z:number,a:Vec3,end:Vec3,clearance:number) {
   const vx=end[0]-a[0], vz=end[2]-a[2];
@@ -196,9 +239,39 @@ export function buildManduckProbe(map: EditableMap, boxes: WalkObstacle[], wet: 
 
 type Probe = ReturnType<typeof buildManduckProbe>['probe'];
 
+function canStep(a: Layer, b: Layer, run: number, destination: Layer[]) {
+  const dy = b.y - a.y;
+  if (Math.abs(dy) <= maxSlope * run + 0.05) return true;
+  if (dy > 0) return b.stair && dy <= 0.45;
+  if ((a.stair || b.stair) && -dy <= 0.45) return true;
+  // An open mezzanine permits a one-way drop. A cliff or a flight losing
+  // contact with the next tread is not a continuous walk down the guide.
+  return !!a.id && !a.flight && !a.stair && dy < -0.5 &&
+    !destination.some((l) => l.y > b.y + 0.05 && l.y <= a.y + 0.05);
+}
+
+// A turn makes adjacent lateral samples fan apart. Insert an angular
+// bisector for the local retry rather than extending the permitted step.
+function sampleTurns(points: MapGuideSample[]) {
+  const result: MapGuideSample[] = [];
+  for (const [i, p] of points.entries()) {
+    const a = points[i - 1];
+    if (a && a.tangentX * p.tangentX + a.tangentZ * p.tangentZ < 0.999) {
+      const dx = a.tangentX + p.tangentX, dz = a.tangentZ + p.tangentZ;
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-6) result.push({
+        ...p, x: (a.x + p.x) / 2, z: (a.z + p.z) / 2,
+        tangentX: dx / len, tangentZ: dz / len
+      });
+    }
+    result.push(p);
+  }
+  return result;
+}
+
 // A bounded forward search within the guide's own corridor. Do not seek a
 // distant alternate street and present it as fulfilment of this route.
-function traceGuide(points: MapGuideSample[], start: ManduckZone, end: ManduckZone, probe: Probe, sideSteps: number) {
+function traceGuide(points: MapGuideSample[], start: ManduckZone, end: ManduckZone, probe: Probe, interior: Probe, sideSteps: number) {
   let prev: Node[] = [];
   let issue: Issue | undefined;
   for (const [i, s] of points.entries()) {
@@ -210,7 +283,7 @@ function traceGuide(points: MapGuideSample[], start: ManduckZone, end: ManduckZo
       const side = 0.35 * Math.ceil(n / 2) * (n % 2 ? -1 : 1);
       const x = s.x + s.tangentZ * side,
         z = s.z - s.tangentX * side;
-      const { layers, ground, reason, objectId } = probe(x, z);
+      const { layers, ground, reason, objectId } = (first || last ? probe : interior)(x, z);
       const anchor = first ? start : last ? end : undefined;
       if (!n)
         issue = {
@@ -222,20 +295,18 @@ function traceGuide(points: MapGuideSample[], start: ManduckZone, end: ManduckZo
         if (anchor && Math.abs(layer.y - anchor.y) > height / 2) continue;
         const p: Vec3 = [x, layer.y, z];
         if (first) {
-          next.push({ p, cost: 0 });
+          next.push({ p, layer, cost: 0 });
           continue;
         }
         let best: Node | undefined;
         for (const prior of prev) {
-          const d = horizontal(p, prior.p),
-            dy = p[1] - prior.p[1];
-          if (d > 0.57 || (dy > maxSlope * d + 0.05 && !(layer.stair && dy <= 0.45))) continue;
+          const d = horizontal(p, prior.p);
+          if (d > 0.57 || !canStep(prior.layer, layer, d, layers)) continue;
           const cost = prior.cost + distance(p, prior.p) + Math.abs(side) * 0.02;
           if (best && cost >= best.cost) continue;
-          // Descents are directional. Keep a whole capsule over the edge
-          // instead of dropping through an intermediate deck.
-          if (dy < -0.5 && layers.some((l) => l.y > layer.y + 0.05 && l.y <= prior.p[1] + 0.05)) continue;
-          best = { p, cost, previous: prior };
+          const mid = interior((x + prior.p[0]) / 2, (z + prior.p[2]) / 2);
+          if (!mid.layers.some((m) => canStep(prior.layer, m, d / 2, mid.layers) && canStep(m, layer, d / 2, layers))) continue;
+          best = { p, layer, cost, previous: prior };
         }
         if (best) next.push(best);
       }
@@ -260,7 +331,9 @@ export function measureManduckCirculation(
   wet: (x: number, z: number) => boolean,
   seen: (p: Vec3) => boolean
 ): ManduckCirculation {
-  const { probe, outside } = buildManduckProbe(map, boxes, wet);
+  const geometry = withWalkGeometry(map, boxes);
+  const { probe, outside } = buildManduckProbe(map, geometry, wet);
+  const { probe: interior } = buildManduckProbe(map, geometry, wet, 0.03);
   const at = plan.watch,
     observation = probe(at[0], at[2]);
   const support = observation.layers.find((l) => Math.abs(l.y - at[1]) <= 0.1);
@@ -311,9 +384,9 @@ export function measureManduckCirculation(
         return trace;
       }
     }
-    let result = traceGuide(points, a, b, probe, 0);
+    let result = traceGuide(points, a, b, probe, interior, 0);
     if (result.issue)
-      result = traceGuide(points, a, b, probe, Math.min(6, Math.ceil((guide.width / 2 + radius) / 0.35)));
+      result = traceGuide(sampleTurns(points), a, b, probe, interior, Math.min(6, Math.ceil((guide.width / 2 + radius) / 0.35)));
     if (result.issue) trace.issue = result.issue;
     else {
       let cursor = 0;

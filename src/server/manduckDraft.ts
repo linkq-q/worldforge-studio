@@ -1,4 +1,5 @@
 import { createMapObject, getMapObjectVisualAabbs, getRoomShellAabbs, getSpawnPoints, sampleTerrainHeight, type EditableMap } from '../shared/map';
+import { isSpawnPositionSafe } from '../shared/mapSpawnSafety';
 import { isPointInsideWaterBody } from '../shared/mapWater';
 import type { MapAiSuggestion, MapOperation } from '../shared/mapOperations';
 import { validateMapSuggestion } from './mapSuggestionValidation';
@@ -30,6 +31,16 @@ export function manduckDraft(map: EditableMap, reason: string): MapAiSuggestion 
     object.transform.position=[x,y,z];
     object.transform.size=[dx*2,Math.min(j%2?1.95:1.12,floor+h-y-.2),dz*2];
     operations.push({type:'object.add',object});
+  }
+  // getSpawnPoints lifts the viewer onto the terrain but leaves the serialized
+  // point buried. Only persist that lift for an untouched outdoor template.
+  // reference.set replaces the entire list, so inspect the raw points first.
+  if (placed && map.sceneMode==='outdoor' && !map.world && map.confirmedAt===null &&
+      !map.objects.length && !map.guides.length && !map.paintStrokes.length &&
+      !map.waterBodies.length && !map.grassLayers.length && map.spawnYaw===0 &&
+      map.spawnPoints.length===1 && map.spawnPoints[0].every(n=>n===0) &&
+      spawn[0][1]>0 && isSpawnPositionSafe(map,0,0,spawn[0][1])) {
+    operations.push({type:'reference.set',point:spawn[0]});
   }
   const summary='模板草稿 · '+reason+'。'+(placed?'保留可编辑的通道与 '+placed+' 处掩体，尚未完成主题布置。':'场地不足，保留原场景，未放置掩体。');
   return validateMapSuggestion(map,{summary,draftFallback:{kind:'template',reason},operations,renderPromptSuggestions:[],generatedAssets:[],

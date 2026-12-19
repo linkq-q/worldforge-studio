@@ -65,3 +65,13 @@ it('surfaces a preview-only template during the optional approval stage without 
     expect(chat).toHaveBeenCalledTimes(2);
   }finally{chat.mockRestore()}
 });
+
+it('reports connection failures separately from empty design content, without another planning call',async()=>{
+  const chat=vi.spyOn(model,'llmChat').mockRejectedValueOnce(new Error('chat_service_unreachable'));
+  try {
+    const generated=await generateMapCodeSuggestion('茶园',createEmptyMap(),[],opts);
+    expect(generated.summary).toContain('未能连接');
+    expect(generated.operations.some(o=>o.type==='object.add')).toBe(true);
+    expect(chat).toHaveBeenCalledTimes(1);
+  }finally{chat.mockRestore()}
+});

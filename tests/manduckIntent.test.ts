@@ -55,6 +55,11 @@ it('keeps explicit negative furnishing lists in indoor prompts without excusing 
   const run = (prompt: string, name = '隔音舱', tags: string[] = []) => discoverMapCodeAssets(
     'function plan(api){ const a = api.requireAsset(' + JSON.stringify({key:'booth',name,prompt,tags}) +
     '); api.place({assetId:api.asset(a),position:[0,0,0]}); }', map, [], 2);
+  const rack = '叠桶架。整套无底板无地毯，桶架与桶连成完整设施。';
+  expect(run(rack,'叠桶架')[0].prompt).toContain(rack);
+  for(const text of ['整套无底板，铺上地毯','整套无底板无地毯，但生成地毯','无底座无地毯并添加墙纸']) {
+    expect(()=>run(text)).toThrow(/indoor_map_code_forbidden_content/);
+  }
   const cabin='双层船铺，能并排拼接，不含房间外壳。';
   const kit='鼓组，底部不带地毯，鼓皮无品牌。';
   expect(run(kit)[0].prompt).toContain(kit);

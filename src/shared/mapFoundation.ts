@@ -16,7 +16,7 @@ export interface MapFoundation {
   walkSurface?: 'continuous';
   /** New modular structures only. Older maps have no family and are never auto-swapped. */
   kit?: string;
-  kitFinish?: 'pigment';
+  kitFinish?: 'pigment' | 'surface';
   support?: MapFoundationSupport;
   /** Missing on historical decks, which always had terrain posts. */
   posts?: 'none' | 'corners' | 'terrain';
@@ -53,7 +53,7 @@ export function normalizeMapFoundation(value: unknown): MapFoundation | undefine
   return {
     shape,
     top: MAP_FOUNDATION_TOPS.includes(input.top as MapFoundationTop) ? input.top as MapFoundationTop : 'level',
-    ...(input.kitFinish === 'pigment' && input.kit ? { kitFinish:'pigment' as const } : {}),
+    ...((input.kitFinish === 'pigment' || input.kitFinish === 'surface') && input.kit ? { kitFinish:input.kitFinish } : {}),
     ...(typeof input.kit === 'string' && /^kit-[a-z0-9][a-z0-9_-]{0,43}$/.test(input.kit) ? { kit: input.kit } : {}),
     ...(input.walkSurface === 'continuous' && (input.top === 'steps' || input.top === 'slope')
       ? { walkSurface: 'continuous' as const } : {}),

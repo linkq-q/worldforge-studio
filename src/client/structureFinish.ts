@@ -37,15 +37,18 @@ function deckColor(model: unknown) {
   return sum>0 ? mean.multiplyScalar(1/sum) : undefined;
 }
 
-export function structurePigments(model: unknown, top: MapFoundation['top'], board?: unknown, floorId?: string) {
+export function structurePigments(model: unknown, top: MapFoundation['top'], board?: unknown, floorId?: string, surfaceId?: string) {
   const colors=paints(model);
   const {localBounds,parts}=inspectModelSpace(model);
-  const base=deckColor(board);
+  // A neutral grain image is a detail layer. Give it the same wood stain
+  // across an entire family, including standalone ramps without a deck asset.
+  const finish=getMandalaMaterial(surfaceId==='mandala-alchemy-gallery-timber' ? 'mandala-alchemy-wood' : surfaceId);
+  const base=finish && finish.method!=='原模型基色' ? new THREE.Color(finish.colors[0]) : deckColor(board);
   if (!localBounds || !base) return colors;
   // Borrow the room's floor tint without copying its pattern onto the flight.
   // Outside, pale neutral steel easily clips under the game daylight preset.
   const floor=getMandalaMaterial(floorId);
-  if (floor) base.lerp(new THREE.Color(floor.colors[0]),.44);
+  if (floor) base.lerp(new THREE.Color(floor.colors[0]),finish ? .22 : .44);
   const peak=Math.max(base.r,base.g,base.b);
   const neutral=peak-Math.min(base.r,base.g,base.b)<.13;
   const ceiling=neutral ? (floor ? .24 : .095) : (floor ? .43 : .4);

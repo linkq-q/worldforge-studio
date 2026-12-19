@@ -1,0 +1,101 @@
+import { expect, it } from 'vitest';
+import { createEmptyMap } from '../src/shared/map';
+import type { ManduckZone } from '../src/shared/manduckPlan';
+import { furnishZone, type Furnishing, type FloorBox } from '../src/server/manduckFurnish';
+import { furnishOutdoorZone } from '../src/server/manduckOutdoor';
+
+const zone: ManduckZone = {
+  id:'shop', name:'码头交换站', x:0, y:0, z:0, width:32, depth:18, cover:.25, target:[20,12,1]
+};
+const fronts: Furnishing[] = [.75,.67,.04,.18].map((detail,i) => ({
+  assetId:String(i), dimensions:[2.8,1.2,1.6], detail
+}));
+const crate: Furnishing = { assetId:'box', dimensions:[.8,.7,.75], companion:true, detail:.65 };
+function outside() {
+  const map = createEmptyMap('码头','custom',[42,8,32],'voxel','outdoor');
+  map.seed = 13;
+  return map;
+}
+
+it('separates different high-detail families without losing planned frontages or changing the map seed', () => {
+  const map = outside();
+  const layout = (solve: typeof furnishZone) => solve(map, zone, [...fronts,crate], [], 'stall', 12, 0, [18,14]);
+  function nearby(sites: ReturnType<typeof furnishZone>) {
+    const fine = sites.filter(s => fronts.some(f => f.assetId===s.assetId && f.detail! > .5));
+    return fine.reduce((n, {position:[x,z]}, i) =>
+      n + fine.slice(i+1).filter(s => Math.hypot(s.position[0]-x,s.position[1]-z)<5.4).length, 0);
+  }
+  const sites = layout(furnishOutdoorZone);
+  expect(nearby(sites)).toBeLessThan(nearby(layout(furnishZone)));
+  expect(sites.filter(s=>!s.companion)).toHaveLength(12);
+  expect(new Set(sites.map(s=>s.assetId)).size).toBe(5);
+  expect(sites).toEqual(layout(furnishOutdoorZone));
+  expect(map.seed).toBe(13);
+});
+
+it('avoids piling detailed secondary props around busy stalls and reserves only the selected footprints', () => {
+  const occupied: FloorBox[] = [], notes: string[] = [];
+  const items = [...fronts.map(f=>({...f,detail:.7})),crate];
+  const sites = furnishOutdoorZone(outside(), zone, items, occupied, 'stall', 12, 0, [18,14], 0, undefined, s=>notes.push(s));
+  const sides = sites.filter(s=>s.companion);
+  expect(sites.length-sides.length).toBe(12);
+  expect(sides.length).toBeGreaterThanOrEqual(4);
+  expect(sides.length).toBeLessThan(12);
+  expect(notes.join('')).toContain('配件');
+  expect(occupied).toHaveLength(sites.length);
+  for (const {position:[x,z]} of sites) expect(occupied.some(b=>b.x===x && b.z===z)).toBe(true);
+});
+
+it('keeps signatures, blockers, service strips and the open aisle in the selected proposal only', () => {
+  const map=outside(), work:FloorBox[]=[], notes:string[]=[];
+  const landmark={x:4,z:3,dx:2,dz:1};
+  const occupied:FloorBox[]=[landmark];
+  const items: Furnishing[] = [{...fronts[0],signature:true,remaining:1},...fronts.slice(1),
+    {assetId:'cabinet',dimensions:[2.4,2,.9],backing:true}, crate];
+  const sites=furnishOutdoorZone(map,zone,items,occupied,'stall',12,0,[18,14],4,b=>work.push(b),s=>notes.push(s));
+  expect(sites.filter(s=>s.assetId==='0')).toHaveLength(1);
+  expect(work.length).toBeGreaterThan(0);
+  expect(work).toHaveLength(sites.filter(s=>s.backing).length);
+  expect(occupied[0]).toBe(landmark);
+  expect(occupied).toHaveLength(sites.length+1);
+  for (const box of occupied.slice(1)) {
+    expect(Math.abs(box.z)-box.dz).toBeGreaterThanOrEqual(1);
+    expect(Math.abs(box.z)+box.dz).toBeLessThanOrEqual(zone.depth/2);
+    expect(Math.abs(box.x)+box.dx).toBeLessThanOrEqual(zone.width/2);
+    expect([landmark,...work].some(o=>Math.abs(o.x-box.x)<o.dx+box.dx-1e-6 && Math.abs(o.z-box.z)<o.dz+box.dz-1e-6)).toBe(false);
+  }
+  expect(new Set(notes).size).toEqual(notes.length);
+});
+
+it('does not replace an impossible group or leak warnings from rejected trials', () => {
+  const occupied=[{x:0,z:0,dx:16,dz:9}], notes:string[]=[];
+  const sites=furnishOutdoorZone(outside(),zone,fronts,occupied,'yard',8,0,[18,14],0,undefined,s=>notes.push(s));
+  expect(sites).toEqual([]);
+  expect(occupied).toHaveLength(1);
+  expect(notes).toHaveLength(1);
+});
+
+it('keeps explicitly assigned companion sets complete, even around dense stalls', () => {
+  const items = [...fronts.map(f=>({...f,detail:.7})),{...crate,hosts:fronts.map(f=>f.assetId)}];
+  const sites = furnishOutdoorZone(outside(),zone,items,[],'stall',12,0,[18,14]);
+  expect(sites.filter(s=>s.companion)).toHaveLength(12);
+});
+
+it('keeps deliberate crop rows intact, including their secondary planting', () => {
+  const items = [...fronts.map(f=>({...f,detail:.7})),crate];
+  const rows = (solve:typeof furnishZone) => solve(outside(),zone,items,[],'aisle',12,0,[18,14]);
+  expect(rows(furnishOutdoorZone)).toEqual(rows(furnishZone));
+});
+
+it('counts a cabinet and its frontage together when checking for crowded stall details', () => {
+  const items: Furnishing[] = [...fronts.map(f=>({...f,detail:.15})),
+    {assetId:'rack',dimensions:[2.4,2,.9],backing:true,detail:.62}, crate];
+  const sites = furnishOutdoorZone(outside(),zone,items,[],'stall',12,0,[18,14],10);
+  const sides = sites.filter(s=>s.companion);
+  expect(sides.length).toBeGreaterThan(2);
+  for (const s of sides) {
+    const near = sites.filter(o=>o!==s && Math.hypot(s.position[0]-o.position[0],s.position[1]-o.position[1])<5.4);
+    if (near.some(o=>o.backing) && near.filter(o=>!o.companion).length>=2)
+      expect(near.some(o=>o.companion)).toBe(false);
+  }
+});

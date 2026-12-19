@@ -22,6 +22,13 @@ describe('coherent new structure surfaces',()=>{
     expect(Math.max(steelTone.r,steelTone.g,steelTone.b)).toBeLessThan(.17);
     expect(structurePigments(stair,'steps').get('tread')!.getHex()).toBe(0xc5cbcf);
   });
+  it('uses the specified walking material even if the standalone ramp has no board in the map',()=>{
+    const honey={nodes:[part('panel',0xffcf44,0,.4,0,3,.25,6)]};
+    const grain=structurePigments(honey,'slope',undefined,undefined,'mandala-alchemy-gallery-timber');
+    expect(grain.get('panel')!.getHex()).not.toBe(0xffcf44);
+    expect(grain.get('panel')!.r).toBeLessThan(.45);
+    expect(structurePigments(honey,'slope').get('panel')!.getHex()).toBe(0xffcf44);
+  });
   it('opts into pigments only for a new kit',()=>{
     const f={shape:'polygon',points:[[0,0],[3,0],[2,3]],kit:'kit-oak'};
     expect(normalizeMapFoundation(f)).not.toHaveProperty('kitFinish');

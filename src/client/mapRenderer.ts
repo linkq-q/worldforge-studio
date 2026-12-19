@@ -2450,9 +2450,10 @@ async function buildFoundationSkin(
 ): Promise<THREE.Group> {
   const bounds = calculateModelVisualBounds(asset.modelJson);
   const panels = foundationDeckPanels(foundation, bounds);
-  const coordinated = foundation.kit && foundation.kitFinish === 'pigment' && assetKit(asset) === foundation.kit;
+  const coordinated = foundation.kit && foundation.kitFinish && assetKit(asset) === foundation.kit;
   const template = await takeAssetVisual(coordinated ? {...asset,id:'kit:'+asset.id} : asset, templates);
-  if (coordinated) applyStructurePigments(template, structurePigments(asset.modelJson, foundation.top, board, floorId));
+  if (coordinated) applyStructurePigments(template, structurePigments(asset.modelJson, foundation.top, board, floorId,
+    foundation.kitFinish==='surface' ? foundation.material : undefined));
   const group = new THREE.Group();
   group.name = 'foundation-skin';
   for (const panel of panels ?? [{box:skin}]) {

@@ -39,6 +39,10 @@ import { assetVisualDetail } from '../shared/assetVisualDetail';
 import { manduckGroups, parseManduckPlan, measureManduckPlan, zoneAt } from '../shared/manduckPlan';
 import { portalFor } from './manduckPortal';
 import { findLooseSite } from './manduckLoose';
+import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
+import { manduckRoomFinish } from './manduckRoomFinish';
+import { furnishingSets } from './manduckSets';
+import { furnishOutdoorZone } from './manduckOutdoor';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { compileManduckSpace } from './manduckSpace';
 import { briefForLayout, designCards, moduleGuide, planShape } from './manduckBrief';
@@ -212,6 +216,7 @@ const INDOOR_FORBIDDEN_CONTENT = /\b(?:whole|complete|entire)\s+(?:room|interior
 // Validation only. Never rewrite what the artist or planner asked the model to make.
 function indoorPromptForCheck(prompt: string): string {
   return prompt
+    .replace(/(^|[，,。！？；;\n])\s*(?:整套)?(?:无(?:底板|底座|地台|地毯|墙纸|房间外壳))+(?=[，,。！？；;\n]|$)/g,'$1')
     .replace(/(^|[.,;!?\n])\s*no\s+(?:floor slab|carpet|rug|room shell|wallpaper)(?=\s*(?:[.,;!?\n]|$))/gi, '$1')
     .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
       (clause: string, boundary: string, list: string) => {
@@ -228,7 +233,15 @@ type MapCodeRequestMode = 'generate' | 'refine';
 type CodeAssetRole = 'structure' | 'environment' | 'functional' | 'decor';
 type CodeSceneIntent = 'natural' | 'authored';
 
+interface LayoutPreferences {
+  automaticEndpoints?: boolean;
+  preserveFinishes?: boolean;
+  preserveHeading?: boolean;
+}
+
 export interface MapCodePlannerOptions extends MapRefineScope {
+  /** Derived once from the creator input; discovery and final replay must agree. */
+  layoutPreferences?: LayoutPreferences;
   gameplayProfile?: 'manduck' | 'generic';
   levelDesign?: string;
   apiBase?: string;
@@ -690,7 +703,7 @@ interface CodeAssetRequirementInput {
   optional?: boolean;
 }
 
-interface CodeExecutionOptions {
+interface CodeExecutionOptions extends LayoutPreferences {
   levelDesign?: string;
   objectsPer100m2?: number;
   /** Standalone historical scripts only; newly generated code never enables this. */
@@ -730,6 +743,7 @@ interface CodeExecutionIssue {
 }
 
 interface MapCodeReplayContext {
+  layoutPreferences?: LayoutPreferences;
   requested?: ReturnType<typeof requestedObjectCount>;
   perimeterAsset?: MapAsset;
   levelDesign?: string;
@@ -877,6 +891,7 @@ export async function generateMapCodeSuggestion(
     if(stage==='校验' || (stage==='执行' && !/map_code|indoor_map|invalid_|missing_|unknown_|plan_|relief_|(?:Syntax|Type|Reference)Error/.test(message))) throw error;
     reason=stage==='执行' ? '布局脚本执行失败' : stage+'没有返回可用内容';
     if(/Unexpected end of input|unterminated/i.test(message)) reason='布局脚本不完整';
+    if(/chat_service_unreachable|fetch failed|network error/i.test(message)) reason=stage+'请求未能连接到生成服务';
     if(/timed_out|timeout/i.test(message)) reason=stage+'超时';
     if(/relief_requires_half_metre/.test(message)) reason='台地标高不符合半米层级或站立净空';
     if(/relief_region_too_small/.test(message)) reason='台地范围小于地形采样网格';
@@ -968,7 +983,13 @@ async function generateMapCodeInner(
     levelDesign = design.trim().slice(0, 2000);
     if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
   }
-  options = { ...options, objectsPer100m2: density, levelDesign };
+  const intentText = prompt+' '+(options.focusPrompt ?? '');
+  const layoutPreferences: LayoutPreferences | undefined = manduck ? {
+    automaticEndpoints: !explicitEndpoints(intentText),
+    preserveHeading: /朝向|面向|朝[东西南北]|旋转|角度|方位|facing|orientation|rotation/i.test(intentText),
+    preserveFinishes: /mandala-|指定材质|纯色|原色|纯灰|大理石|marble|solid colou?r|#[a-f0-9]{6}/i.test(intentText),
+  } : undefined;
+  options = { ...options, objectsPer100m2: density, levelDesign, layoutPreferences };
   const refineScope: MapRefineScope | undefined = requestMode === 'refine'
     ? { targetVisualZoneId: options.targetVisualZoneId, targetRegionId: options.targetRegionId } : undefined;
   const scopePrompt = refineScope ? describeMapRefineScope(map, refineScope) : '';
@@ -1058,7 +1079,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       'Reserve two distinct routes to important elevated areas, sightline breaks and believable groups of disguise props. Prioritize usable paths over decoration. Vary clusters between areas. Count nested placements and companions, reserve a budget for each activity, do not fill spare capacity with a single furniture kit.',
       map.sceneMode === 'outdoor' ? 'Use api.cluster only on empty dry ground, never on platforms or ships. On raised floors use api.place with explicit [x,y,z] and terrain:false. Deck posts default to "none"; "corners" or "terrain" are opt-in. For floating venues, provide a real walkable foundation with support:"deck", posts:"none" under the spawn. Call api.spawn([x,z],yawDegrees) on a clear part of that deck, 2 m from props, edges and overlapping floors. A hull model alone is insufficient.' : ''
     ].join(' ') : '',
-    designPlan ? '执行重点：除桥梯等特殊动线外，使用 api.connect({id})。底层普通设施必须交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。每个区的 items 至少给一种真实 M，优先 2–4 种轮廓不同的主体。短缺就保留，不补散件。' : '',
+    designPlan ? '执行重点：除桥梯等特殊动线外，使用 api.connect({id})。底层普通设施必须交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。每区提供 2–4 种轮廓不同的真实中件，不同活动用 sets 分配套件。避免挤占出发点和梯口。短缺就保留，不补散件。' : '',
     scopePrompt,
     requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
       && !options.selectedObjectIds?.length && !options.approvedCode && !options.systemPromptOverride
@@ -1352,6 +1373,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
   });
   const failedTasks = tasks.filter((_task, index) => generatedResults[index] === null);
   const replayContext: Omit<MapCodeReplayContext, 'expiresAt'> = {
+    layoutPreferences: options.layoutPreferences,
     perimeterAsset,
     requested,
     levelDesign,
@@ -1450,6 +1472,7 @@ async function adaptMapCodeToGeneratedAssets(
     }), true);
     if (candidateCode === code) return { code, discovery };
     const candidateDiscovery = runMapCodePlan(candidateCode, map, assets, {
+      ...options.layoutPreferences,
       levelDesign: options.levelDesign,
       objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
@@ -1484,6 +1507,7 @@ async function adaptMapCodeToGeneratedAssets(
       )].join(',')}`);
     }
     const candidateFinal = runMapCodePlan(candidateCode, map, assets, {
+      ...options.layoutPreferences,
       levelDesign: options.levelDesign,
       objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
@@ -1596,6 +1620,7 @@ function executeFinalMapCodeReplay(
   executionTimeoutMs: number
 ): MapAiSuggestion {
   return runMapCodePlan(context.code, context.planningMap, context.assets, {
+    ...context.layoutPreferences,
     levelDesign: context.levelDesign,
     objectsPer100m2: context.objectsPer100m2,
     refineScope: context.refineScope,
@@ -1715,6 +1740,7 @@ function runMapCodePlan(
 ): CodeExecutionResult {
   const started = Date.now();
   recordGenerationTrace('code.execution.start', {
+    automaticEndpoints: options.automaticEndpoints, preserveHeading: options.preserveHeading, preserveFinishes: options.preserveFinishes,
     code, mapId: map.id, mapVersion: map.version, mode: options.mode ?? 'final', requestMode: options.requestMode ?? 'generate',
     assetIds: assets.map((asset) => asset.id),
     bindings: options.assetBindings ? Object.fromEntries([...options.assetBindings].map(([key, family]) => [key, family.map((asset) => asset?.id ?? null)])) : undefined
@@ -1934,7 +1960,7 @@ function executeMapCodePlanInternal(
       if (family) {
         currentKit = family;
         foundation.kit = family.id;
-        foundation.kitFinish = 'pigment';
+        foundation.kitFinish = modular && !options.preserveFinishes ? 'surface' : 'pigment';
       }
       return id;
     }
@@ -1944,7 +1970,7 @@ function executeMapCodePlanInternal(
     const part = kitSurface(currentKit, foundation);
     if (part || foundation.support === 'deck') {
       foundation.kit = currentKit.id;
-      foundation.kitFinish = 'pigment';
+      foundation.kitFinish = modular && !options.preserveFinishes ? 'surface' : 'pigment';
     }
     return part?.id;
   };
@@ -2014,7 +2040,7 @@ function executeMapCodePlanInternal(
   const workAreas: FloorBox[] = [];
   const furnished: FloorBox[] = [];
   let skippedLoose = 0;
-  const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false) => {
+  const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false) => {
     const occupied: FloorBox[] = existingVisualAabbs().map(({min,max})=>({
       x:(min[0]+max[0])/2,z:(min[2]+max[2])/2,dx:(max[0]-min[0])/2,dz:(max[2]-min[2])/2
     }));
@@ -2049,7 +2075,12 @@ function executeMapCodePlanInternal(
             z:z - u*Math.sin(angle) + v*Math.cos(angle), dx:half, dz:half});
         }
       }
-      occupied.push({x,z,dx:(width*c+depth*t)/2+apron,dz:(width*t+depth*c)/2+apron,ceiling,
+      // Keep both landings. When testing a turn, reserve a full standing
+      // radius at the sides (findLooseSite adds the last 18 cm).
+      const side = apron && turning ? MANDUCK_STANDING.radius - .18 : apron;
+      const lateral = turning ? side*c+apron*t : apron;
+      const axial = turning ? side*t+apron*c : apron;
+      occupied.push({x,z,dx:(width*c+depth*t)/2+lateral,dz:(width*t+depth*c)/2+axial,ceiling,
         deck: physicalOnly && deck ? { top:p.position[1], outline:deckPlacementOutline(p) } : undefined});
     }
     return { occupied, existing };
@@ -2066,9 +2097,11 @@ function executeMapCodePlanInternal(
       for (const [i,key] of keys.entries()) {
         const zone=spatialPlan.zones.find(z=>z.id===key);
         if (!zone || spatialPlan.clear?.includes(key) || Math.abs(zone.y-room.position[1])>.1) continue;
+        const endpoint=i===0 || i===keys.length-1;
+        if (endpoint && (options.automaticEndpoints===false || map.guides.some(g=>g.id===guide.id))) continue;
         const center=guide.points[i];
         const point=assigned.get(key) ?? portalFor(zone,center,guide.points[i ? i-1 : 1],occupied,room);
-        if (!point) {
+        if (!point || (endpoint && Math.hypot(center[0]-point[0],center[1]-point[1])>2)) {
           reportIssue({key:'portal:'+key,code:'code.route-unresolved',message:zone.name+' 未找到同区安全接点，原位待核。',repaired:false});
           continue;
         }
@@ -2076,7 +2109,7 @@ function executeMapCodePlanInternal(
         if (center[0]!==point[0] || center[1]!==point[1]) {
           guide.points[i]=point;
           reportIssue({key:'portal:'+key,code:'scene.cluster-adjusted',repaired:true,
-            message:zone.name+' 中心被占，同区入口取 '+point.map(n=>n.toFixed(1)).join(', ')+'，保留地标。'});
+            message:zone.name+' 中心 ['+center.join(',')+'] 被占，同区入口取 '+point.map(n=>n.toFixed(1)).join(', ')+'，保留地标。'});
         }
       }
     }
@@ -2114,14 +2147,24 @@ function executeMapCodePlanInternal(
       });
       if(!blocks) continue;
       const zone=zoneAt(spatialPlan.zones,p.position,p.designGroupId);
-      const source=sourceByAssetId.get(p.assetId)??assetById.get(p.assetId);
+      const asset=assetById.get(p.assetId);
+      const source=sourceByAssetId.get(p.assetId)??asset;
+      const tags=[...source?.tags??[], ...asset?.tags??[], ...asset?.libraryMetadata?.tags??[]];
       const fixed=!zone || (p.designGroupId && zone.id!==p.designGroupId) || reservedBy.has(p.assetId) ||
-        source?.tags?.some(t=>['rare','landmark','signature','fixed','role-anchor'].includes(t)) ||
+        tags.some(t=>['rare','landmark','signature','fixed','role-anchor'].includes(t)) ||
         (source && ['anchor','structure'].includes(assetSpatialRole(source))) ||
         placements.some(q=>q.attachment?.parentId===p.referenceId || q.foundation?.linkedObjectIds?.includes(p.referenceId));
-      const next=fixed ? undefined : findLooseSite(ground,box,h,floorReservations(undefined,p).occupied,spawnRequest?.point,zone,true);
+      let next=fixed ? undefined : findLooseSite(ground,box,h,floorReservations(undefined,p).occupied,spawnRequest?.point,zone,true);
+      const heading = p.rotationY;
+      if (!next && !fixed && !options.preserveHeading &&
+          asset?.libraryMetadata?.rotation!=='fixed' && Math.abs(box.dx-box.dz)>.01) {
+        next=findLooseSite(ground,{...box,dx:box.dz,dz:box.dx},h,
+          floorReservations(undefined,p,false,true).occupied,spawnRequest?.point,zone,true);
+        if(next) p.rotationY+=Math.PI/2;
+      }
+      const angle=(r:number)=>+(r*180/Math.PI).toFixed(2)+'°';
       reportIssue({key:'flight-obstacle:'+p.referenceId,code:'scene.cluster-adjusted',repaired:!!next,
-        message:p.name+' 占用梯口或坡面，'+(next ? '同区从 '+[x,z].join(',')+' 移至 '+next.map(n=>n.toFixed(2)).join(',') :
+        message:p.name+' 占用梯口或坡面，'+(next ? '同区从 '+[x,z].join(',')+' '+angle(heading)+' 移至 '+next.map(n=>n.toFixed(2)).join(',')+' '+angle(p.rotationY) :
           fixed?'保留指定设施或关联物，请检查通行。':'同区附近没有安全位置，保留原位。')});
       if(next) p.position=[next[0],p.heightMode==='terrain'?y:sampleTerrainHeight(ground,next[0],next[1])+y-floor,next[1]];
     }
@@ -2240,6 +2283,15 @@ function executeMapCodePlanInternal(
     roomFinishes(input: InteriorArtDirectionInput): void {
       record('roomFinishes');
       requireIndoorRoom(indoorRoom);
+      if (modular && !options.preserveFinishes && !map.interiorArtDirection?.finishSettings?.locked?.length) {
+        const safe=manduckRoomFinish(input);
+        if (safe.changed.length) {
+          input=safe.input;
+          emitSceneOperation({type:'map.update',colors:Object.fromEntries(safe.changed.map(side=>[side,'#ffffff']))});
+          reportIssue({key:'room-surface',code:'terrain.surface-material-repaired',repaired:true,
+            message:safe.changed.join('、')+' 的物品色样已改为适合整面的程序纹理。'});
+        }
+      }
       const current = map.interiorArtDirection;
       const artDirection = normalizeInteriorArtDirection({
         ...current,
@@ -3505,7 +3557,7 @@ function executeMapCodePlanInternal(
       const ids: string[] = [];
       const batch = groups.slice(0,10);
       for (const group of batch) {
-        if (!group || !Array.isArray(group.items) || typeof group.signature!=='string' ||
+        if (!group || (!Array.isArray(group.items) && !Array.isArray(group.sets)) || typeof group.signature!=='string' ||
             !spatialPlan?.zones.some(z=>z.id===group.zone) || spatialPlan.clear?.includes(group.zone)) continue;
         const id=libraryId(group.signature);
         if (!reservedBy.has(id)) reservedBy.set(id, group.zone);
@@ -3519,12 +3571,13 @@ function executeMapCodePlanInternal(
       record('furnish');
       bindIndoorPortals();
       const zone = spatialPlan?.zones.find(a=>a.id===input?.zone);
-      if (!spatialPlan || !zone || !Array.isArray(input?.items)) {
+      if (!spatialPlan || !zone || (!Array.isArray(input?.items) && !Array.isArray(input?.sets))) {
         reportIssue({key:'furnish:zone', code:'scene.object-budget', message:'未找到陈列分区或候选清单，已跳过该组。', repaired:false});
         return [];
       }
       if (++spatialQueryCount > MAX_SPATIAL_QUERIES) throw new Error('map_code_spatial_query_limit');
-      const backingIds = Array.isArray(input.backs) ? input.backs.slice(0, 16) : [];
+      const sets = furnishingSets(input,libraryId);
+      const backingIds = sets.backs;
       const backLimit = backingIds.length ? Math.max(0, Math.min(32,
         Math.trunc(finite(input.maxBackings ?? Math.ceil(zone.target[1] / 2))))) : 0;
       const candidates = (values: string[], backing: boolean, companion = false) => [...new Set(values)].flatMap(value => {
@@ -3536,8 +3589,9 @@ function executeMapCodePlanInternal(
         const asset = assetById.get(assetId);
         let profile = visualDetails.get(assetId);
         // Generated families keep their declared proportions across discovery and binding.
-        if (asset && !roleByAssetId.has(assetId) && !profile) {
+        if (asset && !profile) {
           profile = assetVisualDetail(asset);
+          if (roleByAssetId.has(assetId)) profile = {...profile, scaleHint:1};
           visualDetails.set(assetId, profile);
         }
         const scale = (asset?.libraryMetadata?.recommendedScale ?? 1) * (profile?.scaleHint ?? 1);
@@ -3545,11 +3599,12 @@ function executeMapCodePlanInternal(
           asset?.libraryMetadata?.tags?.includes('rare') || asset?.tags?.includes('rare');
         const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || owner ? 2 : undefined;
         const remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
-        return [{assetId, remaining, signature:owner===zone.id, priorUses:sharedUses(zone.id,placements,assetId), dimensions:dimensions.map(n=>n*scale) as Point3,
+        const hosts = (backing ? sets.backings : companion ? sets.partners : undefined)?.get(assetId);
+        return [{assetId, remaining, hosts, signature:owner===zone.id, priorUses:sharedUses(zone.id,placements,assetId), dimensions:dimensions.map(n=>n*scale) as Point3,
           detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
           role:assetSpatialRole(sourceByAssetId.get(assetId) ?? asset ?? {})}];
       });
-      const primary = typeof input.signature==='string' ? [input.signature,...input.items] : input.items;
+      const primary = typeof input.signature==='string' ? [libraryId(input.signature),...sets.items] : sets.items;
       const fronts=candidates(primary.slice(0,32),false);
       const alternatives=fronts.filter(f=>f.dimensions[0]*f.dimensions[2]>=4 &&
         f.dimensions[0]*f.dimensions[2]<25 && !['anchor','detail','structure','seat','terrain'].includes(f.role));
@@ -3565,7 +3620,7 @@ function executeMapCodePlanInternal(
           a.libraryMetadata?.enabled!==false && a.libraryMetadata?.analysisStatus!=='pending') : undefined;
       const items = [...(jamb ? candidates([jamb.id],false).map(c=>({...c,portalOnly:true})) : []),
         ...fronts.filter(f=>f.remaining===undefined || f.remaining>0), ...candidates(backingIds, true),
-        ...candidates(Array.isArray(input.companions)?input.companions.slice(0,8):[],false,true)];
+        ...candidates(sets.companions,false,true)];
       const { occupied, existing } = floorReservations(zone);
       const watch = spatialPlan.watch;
       occupied.push({x:watch[0],z:watch[2],dx:.65,dz:.65,ceiling:watch[1] > zone.y+1.8 ? watch[1] : undefined});
@@ -3573,7 +3628,8 @@ function executeMapCodePlanInternal(
       const reserved = occupied.length;
       const environment = currentEnvironmentMap();
       const layout = indoorRoom ? {...environment,room:{...indoorRoom,openings:roomOpenings}} : environment;
-      const sites = furnishZone(layout,zone,items,occupied,input.pattern,count,existing,
+      const arrange = indoorRoom || options.legacyApis ? furnishZone : furnishOutdoorZone;
+      const sites = arrange(layout,zone,items,occupied,input.pattern,count,existing,
         spawnRequest?.point,backLimit,b => workAreas.push(b), (message: string) => reportIssue({
           key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
         }), {
@@ -4913,6 +4969,19 @@ function executeMapCodePlanInternal(
       reportIssue({key:'flat-flight:'+ref,code:repaired?'scene.cluster-adjusted':'code.route-unresolved',message,repaired});
     }
   }
+  if ((mode==='final' || !requirements.size) && spatialPlan && !options.legacyApis) {
+    for (const [id,owner] of reservedBy) {
+      if (!objectOperations.some(o=>o.object.assetId===id && o.object.designGroupId===owner)) {
+        reportIssue({key:'unplaced-signature:'+id, code:'asset.unplaced', repaired:false,
+          message:owner+' 区专属主体「'+(assetById.get(id)?.name ?? requirements.get(id.split('/')[2])?.name ?? '未绑定资产')+'」未实际落位，'+
+            (isCodeMissingAsset(id) ? '模型未能生成。':'请检查尺寸、可用空间与摆放限制。')});
+      }
+    }
+    if (mainMode && options.automaticEndpoints && !map.guides.length) {
+      alignAutomaticEndpoints(applyMapOperations(planningMap,operations),spatialPlan,routeOperations,operations,spawnRequest?.point,
+        (key,message,repaired)=>reportIssue({key:'endpoint:'+key,code:'code.route-unresolved',message,repaired}));
+    }
+  }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
     ? applyMapOperations(planningMap, operations) : undefined;
   if (visualReviewMap) reportPlayabilityIssues(visualReviewMap, rampLandings, reportIssue);
@@ -6058,7 +6127,7 @@ This is one standalone parameterized room. Its size is user-owned and must not b
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
 ${indoorFootprintContract(room, requestMode)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
-When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling. Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
+When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Use tile.stone or tile.ceramic for stone floors. A solid prop swatch is unsuitable for an entire floor or wall. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling. Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
 ## Indoor coordinate API
@@ -6263,6 +6332,7 @@ function runFirstPassMapCodeDiscovery(
 ): { code: string; discovery: CodeExecutionResult; repairAttempts: number } {
   try {
     const discovery = runMapCodePlan(code, map, assets, {
+      ...options.layoutPreferences,
       levelDesign: options.levelDesign,
       objectsPer100m2: options.objectsPer100m2,
       refineScope: options.mode === 'refine' ? options : undefined,
@@ -6311,6 +6381,7 @@ async function discoverMapCodeWithRepairs(
   while (true) {
     try {
       const discovery = runMapCodePlan(code, map, assets, {
+        ...options.layoutPreferences,
         levelDesign: options.levelDesign,
         objectsPer100m2: options.objectsPer100m2,
         refineScope: options.mode === 'refine' ? options : undefined,
