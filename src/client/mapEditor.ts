@@ -86,7 +86,7 @@ import {
   renderMapDesignSummary,
   renderMapGenerationFailure
 } from './mapCompositionPanel';
-import { manduckDraftMap, openManduckRoutes } from './manduckRouteView';
+import { manduckDraftMap, openManduckNavigation, openManduckRoutes } from './manduckRouteView';
 import './manduckRouteView.css';
 import {
   bindMaterialTagScenePanel,
@@ -156,6 +156,8 @@ import {
   loadBrowserMapPlan,
   loadBrowserMapDraft,
   recoverBrowserMapDraft,
+  planAssetLibraries,
+  type PlanLibraries,
   saveBrowserMapPlan,
   saveBrowserMapDraft,
   type BrowserMapDraft
@@ -239,7 +241,8 @@ import {
   type AssetLibraryPack
 } from '../shared/assetLibrary';
 import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize';
-import { assetSlots } from '../shared/mapAssetMetadata';
+import { assetKit, assetSlots } from '../shared/mapAssetMetadata';
+import { changeStructureKit, structureKits } from '../shared/structureKit';
 import {
   MODEL_GENERATION_MODES,
   normalizeModelGenerationMode,
@@ -531,10 +534,18 @@ class MapEditor {
   private mapAiUseSceneAgent = true;
   private mapAiDraftDensity: number = DRAFT_DENSITY_PRESETS[0];
   private mapAiReuseExistingAssets = false;
+  private mapAiStructureLibraryId = '';
+  private get mapAiLibraries(): PlanLibraries {
+    return {
+      assetLibraryId: this.activeAssetLibraryId,
+      reuseExistingAssets: this.mapAiReuseExistingAssets,
+      structureLibraryId: this.mapAiStructureLibraryId
+    };
+  }
   private mapAiConfirmCompositionPlan = false;
   private pendingCompositionPlan: SceneCompositionPlan | null = null;
   // The separate asset browser may switch libraries while a draft is pending.
-  private pendingCode: { suggestion: MapAiSuggestion; prompt: string; assetLibraryId: string; reuseExistingAssets: boolean } | null = null;
+  private pendingCode: ({ suggestion: MapAiSuggestion; prompt: string } & PlanLibraries) | null = null;
   private get pendingCodeSuggestion() { return this.pendingCode?.suggestion ?? null; }
   private codePlanPreviewPayload: CodePlanPreviewPayload | null = null;
   private codePlanSaved = false;
@@ -1162,7 +1173,13 @@ class MapEditor {
     };
     const file = menu('文件', project, exports, byId('import-transfer-file'));
     const edit = menu('编辑', byId('undo-edit'), byId('redo-edit'), byId('undo-transaction'), byId('redo-transaction'));
-    const map = menu('地图', tools, transforms, byId('add-object'), byId('confirm-map'), button('地图设置…', 'map'));
+    const walk = document.createElement('button');
+    walk.type = 'button';
+    walk.textContent = '任选两点找路…';
+    walk.addEventListener('click', () => {
+      if (this.displayedMap()) openManduckNavigation(this.mapWithEditorAssets());
+    });
+    const map = menu('地图', tools, transforms, walk, byId('add-object'), byId('confirm-map'), button('地图设置…', 'map'));
     const assets = menu('资产', button('资产面板…', 'asset'));
     const generate = menu('生成', button('生成地图…', 'generate'), button('生态分区…', 'map'), toolbar.querySelector<HTMLElement>('[data-open-workspace="experiments"]')!);
     const render = menu('渲染', button('渲染设置…', 'render'), byId('toggle-developer-mode'));
@@ -1435,6 +1452,7 @@ class MapEditor {
     const draftRecovery = await this.prepareBrowserMapDraftRecovery(savedMap);
     this.clearMapAiPreview();
     this.state.map = savedMap;
+    this.mapAiStructureLibraryId = '';
     this.worldPlaySpawn = null;
     if (savedMap.world) this.worldWidth = savedMap.world.bundle.plan.recipe.size;
     if (savedMap.world && ['terrain', 'grass', 'paint'].includes(this.state.tool)) this.state.tool = 'select';
@@ -1464,6 +1482,8 @@ class MapEditor {
           this.mapAiDraftDensity = plan.suggestion.codePlan?.density?.per100m2 ?? DRAFT_DENSITY_PRESETS[0];
           this.mapAiReuseExistingAssets = plan.options.reuseExistingAssets;
           this.activeAssetLibraryId = plan.options.assetLibraryId;
+          const savedLibraries = planAssetLibraries(plan.options, plan.options.gameplayProfile);
+          this.mapAiStructureLibraryId = savedLibraries.structureLibraryId ?? '';
           this.mapAiPaletteId = plan.options.paletteId;
           this.mapAiProvider = plan.options.provider ?? 'gpt';
           this.mapAiAssetProvider = plan.options.assetProvider ?? '';
@@ -1472,8 +1492,7 @@ class MapEditor {
           this.revisionOverride = plan.options.codeRevisionMode;
           this.mapAiCodeSpatialPolicy = plan.options.codeSpatialPolicy ?? 'diagnose';
           if (savedMap.sceneMode === 'outdoor') this.mapAiUseSceneAgent = true;
-          this.pendingCode = { suggestion: plan.suggestion, prompt: plan.prompt,
-            assetLibraryId: plan.options.assetLibraryId, reuseExistingAssets: plan.options.reuseExistingAssets };
+          this.pendingCode = { suggestion: plan.suggestion, prompt: plan.prompt, ...savedLibraries };
           this.codePlanSaved = true;
           if (plan.preview) this.showCodePlanPreview(plan.preview);
           this.state.message = '已恢复本地保存的规划，可直接继续生成或重新规划';
@@ -1901,8 +1920,9 @@ class MapEditor {
       || Boolean(this.pendingCompositionPlan || this.pendingCodeSuggestion) || !hasRefinableMapContent(map);
     const mapAiOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="map-ai"]')?.open ?? true;
     const advancedOpen = host.querySelector('#map-ai-code-prompt-mode')?.closest('details')?.open ?? false;
-    const planLibrary = this.pendingCode?.assetLibraryId ?? this.activeAssetLibraryId;
-    const planReuse = this.pendingCode?.reuseExistingAssets ?? this.mapAiReuseExistingAssets;
+    const { assetLibraryId: planLibrary, reuseExistingAssets: planReuse, structureLibraryId } =
+      planAssetLibraries(this.pendingCode ?? this.mapAiLibraries, this.gameplayProfile(map));
+    const structureLibraries = this.state.assetLibraries.filter(library => library.id !== planLibrary);
     const layoutHtml = map.sceneMode === 'indoor' ? '' : this.renderMapLayoutHtml(map);
     if (layoutHost) layoutHost.innerHTML = layoutHtml;
     host.innerHTML = `
@@ -1994,7 +2014,7 @@ class MapEditor {
             <span>Scene Code 代码处理（首次生成）</span>
             <select id="map-ai-code-revision-mode" ${this.state.busy ? 'disabled' : ''}>
               <option value="repair" ${this.mapAiCodeRevisionMode === 'repair' ? 'selected' : ''}>自动修错并按真实资产调整</option>
-              <option value="first-pass" ${this.mapAiCodeRevisionMode === 'first-pass' ? 'selected' : ''}>保留首版代码（执行错误直接失败）</option>
+              <option value="first-pass" ${this.mapAiCodeRevisionMode === 'first-pass' ? 'selected' : ''}>保留首稿（曼德鸭执行失败时提供模板）</option>
             </select>
           </label>
           <label class="field compact">
@@ -2020,6 +2040,18 @@ class MapEditor {
               `).join('')}
             </select>
           </label>
+          ${compositionAvailable && this.gameplayProfile(map) === 'manduck' && planReuse && planLibrary ? `
+          <label class="field compact">
+            <span>附加建筑库（仅成套楼梯和地台）</span>
+            <select id="map-ai-structure-library" ${this.state.busy || !structureLibraries.length ? 'disabled' : ''}>
+              <option value="">不附加</option>
+              ${structureLibraryId && !structureLibraries.some(l => l.id === structureLibraryId)
+                ? '<option selected disabled>原建筑库已不可用</option>' : ''}
+              ${structureLibraries.map(library => `
+                <option value="${escapeHtml(library.id)}" ${library.id === structureLibraryId ? 'selected' : ''}>${escapeHtml(library.name)}</option>
+              `).join('')}
+            </select>
+          </label>` : ''}
           <label class="field compact">
             <span>本次最少生成新资产类别（变体不计）</span>
             <input id="map-ai-min-new-assets" type="number" min="0" max="${this.mapAiMaxNewAssets}" step="1" value="${this.mapAiMinNewAssets}" ${this.state.busy ? 'disabled' : ''} />
@@ -2194,6 +2226,10 @@ class MapEditor {
     }
     host.querySelector<HTMLInputElement>('#map-ai-reuse-assets')?.addEventListener('change', (event) => {
       this.mapAiReuseExistingAssets = (event.target as HTMLInputElement).checked;
+      this.renderMapAiPanel();
+    });
+    host.querySelector<HTMLSelectElement>('#map-ai-structure-library')?.addEventListener('change', (event) => {
+      this.mapAiStructureLibraryId = (event.target as HTMLSelectElement).value;
     });
     host.querySelector<HTMLInputElement>('#map-ai-scene-agent')?.addEventListener('change', (event) => {
       this.mapAiUseSceneAgent = (event.target as HTMLInputElement).checked;
@@ -2898,6 +2934,7 @@ class MapEditor {
           maxNewAssets: this.mapAiMaxNewAssets,
           reuseExistingAssets: pending.reuseExistingAssets,
           assetLibraryId: pending.assetLibraryId,
+          structureLibraryId: pending.structureLibraryId,
           paletteId: this.mapAiPaletteId,
           codePromptMode: this.mapAiCodePromptMode,
           gameplayProfile: this.gameplayProfile(map),
@@ -3147,8 +3184,7 @@ class MapEditor {
     this.clearCodePlanPreview();
     this.startMapAgentProgressTimer();
     const stageName = map.sceneMode === 'indoor' ? '室内功能规划' : '室外灰盒构图';
-    const assetLibraryId = this.activeAssetLibraryId;
-    const reuseExistingAssets = this.mapAiReuseExistingAssets;
+    const libraries = planAssetLibraries(this.mapAiLibraries, this.gameplayProfile(map));
     this.setBusy(true, `AI 正在生成${stageName}与资产清单...`);
     this.renderMapAiPanel();
     try {
@@ -3160,8 +3196,8 @@ class MapEditor {
             prompt,
             provider: this.mapAiProvider,
             assetProvider: this.mapAiAssetProvider || undefined,
-            reuseExistingAssets,
-            assetLibraryId: reuseExistingAssets ? assetLibraryId : undefined,
+            ...libraries,
+            assetLibraryId: libraries.reuseExistingAssets ? libraries.assetLibraryId : undefined,
             minNewAssets: this.mapAiMinNewAssets,
             maxNewAssets: this.mapAiMaxNewAssets,
             paletteId: this.mapAiPaletteId || undefined,
@@ -3184,8 +3220,25 @@ class MapEditor {
         undefined,
         (plan) => this.showCodePlanPreview(plan)
       );
+      if (suggestion.draftFallback?.kind==='template') {
+        this.clearCodePlanPreview(false);
+        this.pendingCode = null;
+        this.pendingCompositionPlan = null;
+        this.codePlanSaved = false;
+        this.mapAiLastFailure = null;
+        this.mapAiReplayToken = null;
+        this.mapPreviewKind = 'ai';
+        this.mapAiSuggestion = suggestion;
+        this.mapAiComparisonMap = map;
+        this.mapAiPreviewMap = applyMapOperations(this.mapWithEditorAssets(map),suggestion.operations);
+        this.mapAiPreviewVisible = true;
+        this.state.selectedObjectId = null;
+        this.state.message = suggestion.summary + ' 尚未应用。';
+        await this.refreshScene();
+        return;
+      }
       if (!suggestion.codePlan?.code) throw new Error('灰盒规划未返回可确认的场景 Code');
-      this.pendingCode = { suggestion, prompt, assetLibraryId, reuseExistingAssets };
+      this.pendingCode = { suggestion, prompt, ...libraries };
       this.codePlanSaved = false;
       updateAgentProgress(this.mapAgentProgress, { phase: 'complete', label: `${stageName}与资产清单已生成，等待确认` });
       this.state.message = `${stageName}已生成；确认前不会生成任何 3D 资产`;
@@ -3238,6 +3291,7 @@ class MapEditor {
     this.mapAgentProgress = [];
     this.clearCodePlanPreview();
     this.startMapAgentProgressTimer();
+    const libraries = planAssetLibraries(approved ?? this.mapAiLibraries, mode === 'generate' ? this.gameplayProfile(map) : undefined);
     const previousSuggestion = mode === 'refine' ? this.mapAiSuggestion : null;
     const comparisonMap = mode === 'refine' && this.mapAiPreviewMap ? this.mapAiPreviewMap : map;
     let livePreviewWork = Promise.resolve();
@@ -3262,9 +3316,8 @@ class MapEditor {
             provider: this.mapAiProvider,
             ...(quick ? { quickEdit: true, expectedVersion: map.version } : {}),
             assetProvider: this.mapAiAssetProvider || undefined,
-            reuseExistingAssets: approved?.reuseExistingAssets ?? this.mapAiReuseExistingAssets,
-            assetLibraryId: (approved?.reuseExistingAssets ?? this.mapAiReuseExistingAssets)
-              ? (approved?.assetLibraryId ?? this.activeAssetLibraryId) : undefined,
+            ...libraries,
+            assetLibraryId: libraries.reuseExistingAssets ? libraries.assetLibraryId : undefined,
             minNewAssets: visualRepair ? 0 : this.mapAiMinNewAssets,
             maxNewAssets: visualRepair ? 0 : this.mapAiMaxNewAssets,
             targetVisualZoneId: mode === 'refine' ? this.mapAiTargetVisualZoneId || undefined : undefined,
@@ -3371,12 +3424,13 @@ class MapEditor {
       this.mapAiComparisonMap = baseWasSaved ? previewBase : comparisonMap;
       this.mapAiPreviewVisible = true;
       this.state.selectedObjectId = null;
-      this.state.message = automatic ? '第二轮规划提升已完成，尚未应用' : 'AI 地图预览已生成，尚未应用';
+      this.state.message = suggestion.draftFallback ? suggestion.summary + ' 尚未应用。'
+        : automatic ? '第二轮规划提升已完成，尚未应用' : 'AI 地图预览已生成，尚未应用';
       this.clearCodePlanPreview(false);
       await this.refreshScene();
       if (quick) {
         updateAgentProgress(this.mapAgentProgress, { phase: 'complete', label: '轻量魔法预览完成，等待应用' });
-      } else if (!visualRepair) {
+      } else if (!visualRepair && !suggestion.draftFallback) {
         window.setTimeout(() => void this.runMapVisualFinalReview(), 0);
       }
     } catch (error) {
@@ -4710,6 +4764,34 @@ class MapEditor {
     this.renderPanels();
   }
 
+  private appearanceCache?: { libraryId: string; updatedAt: number; assets: MapAsset[] };
+
+  /** The active prop library need not own the selected structure. Recover the source
+   * from the saved map too, without changing the user's active library. */
+  private foundationLibrary(kit?: string, current?: MapAsset): MapAsset[] {
+    if (!kit) return this.state.libraryAssets;
+    const source = current && assetKit(current) === kit ? current
+      : this.state.assets.find(asset=>asset.libraryId && assetKit(asset)===kit);
+    const libraryId = source?.libraryId || this.mapAiStructureLibraryId;
+    const library = this.state.assetLibraries.find(item=>item.id===libraryId);
+    if (!libraryId || !library || libraryId===this.activeAssetLibraryId) return this.state.libraryAssets;
+    if (this.appearanceCache?.libraryId!==libraryId || this.appearanceCache.updatedAt!==library.updatedAt) {
+      const entry = this.appearanceCache = {libraryId,updatedAt:library.updatedAt,assets:[] as MapAsset[]};
+      void editorFetch<{assets:MapAsset[]}>('/api/editor/asset-libraries/'+encodeURIComponent(libraryId))
+        .then(({assets}) => {
+          if (this.appearanceCache!==entry) return;
+          entry.assets=assets;
+          if (this.selectedObject()?.foundation?.kit) this.renderObjectInspector();
+        })
+        .catch(() => {
+          if (this.appearanceCache!==entry) return;
+          this.appearanceCache=undefined;
+          this.state.message='未能加载建筑套装，已保留当前外观。';
+        });
+    }
+    return this.appearanceCache.assets;
+  }
+
   private renderObjectInspector(): void {
     const host = this.app.querySelector<HTMLElement>('#object-inspector');
     if (!host) return;
@@ -4798,6 +4880,7 @@ class MapEditor {
       return;
     }
     const selectedAsset = object.assetId ? this.state.assets.find((asset) => asset.id === object.assetId) : undefined;
+    const appearanceAssets = this.foundationLibrary(object.foundation?.kit, selectedAsset);
     const availableAssets = selectedAsset && !this.state.assetSummaries.some((asset) => asset.id === selectedAsset.id)
       ? [mapAssetSummary(selectedAsset), ...this.state.assetSummaries]
       : this.state.assetSummaries;
@@ -4809,7 +4892,7 @@ class MapEditor {
         <summary><span><b>物体</b><small>${escapeHtml(object.name)}</small></span></summary>
         <section class="editor-section inspector-body">
         <label class="field compact"><span>名称</span><input data-object-name value="${escapeHtml(object.name)}" /></label>
-        ${object.foundation ? renderFoundationAppearance(object.foundation, selectedAsset, this.state.assetSummaries, this.state.libraryAssets) : ''}
+        ${object.foundation ? renderFoundationAppearance(object.foundation, selectedAsset, this.state.assetSummaries, appearanceAssets) : ''}
         <label class="field compact">
           <span>父级</span>
           <select data-parent>
@@ -4863,7 +4946,7 @@ class MapEditor {
     const changeAsset = async (assetId: string | null) => {
       if (object.assetId === assetId) return;
       try {
-        const fromLibrary = this.state.libraryAssets.find((item) => item.id === assetId);
+        const fromLibrary = appearanceAssets.find((item) => item.id === assetId);
         if (fromLibrary) this.rememberHydratedAsset(fromLibrary);
         else if (assetId) await this.loadEditorAsset(assetId);
         if (this.state.map !== map || this.selectedObject() !== object) return;
@@ -4880,6 +4963,24 @@ class MapEditor {
       void changeAsset((event.target as HTMLSelectElement).value || null);
     });
     host.querySelector('[data-reset-foundation-appearance]')?.addEventListener('click', () => void changeAsset(null));
+    host.querySelectorAll<HTMLButtonElement>('[data-structure-kit]').forEach(button => {
+      button.addEventListener('click', () => {
+        const source = object.foundation?.kit;
+        const target = structureKits(appearanceAssets).find(k => k.id === button.dataset.structureKit);
+        if (!source || !target || source === target.id || this.state.map !== map || object !== this.selectedObject()) return;
+        try {
+          const count = changeStructureKit(map, this.state.assets, source, target);
+          for (const asset of Object.values(target.parts)) this.rememberHydratedAsset(asset);
+          this.markDirty();
+          this.state.message = '已更换同套建筑构件 ' + count + ' 件，地台按新模型碰撞，请检查梯口。';
+          this.renderPanels();
+          void this.refreshScene();
+        } catch (error) {
+          this.state.message = error instanceof Error ? error.message : '无法更换建筑套装';
+          this.renderPanels();
+        }
+      });
+    });
     host.querySelector<HTMLSelectElement>('[data-object-height-mode]')?.addEventListener('change', (event) => {
       object.heightMode = (event.target as HTMLSelectElement).value === 'fixed' ? 'fixed' : 'terrain';
       if (object.heightMode === 'terrain' && !object.parentId) {
@@ -5323,6 +5424,8 @@ class MapEditor {
 
   private async selectAssetLibrary(id: string): Promise<void> {
     this.activeAssetLibraryId = id;
+    if (this.mapAiStructureLibraryId === id || !this.state.assetLibraries.some(l => l.id === this.mapAiStructureLibraryId))
+      this.mapAiStructureLibraryId = '';
     localStorage.setItem('worldforge.activeAssetLibraryId', id);
     this.state.libraryAssets = id
       ? (await editorFetch<{ assets: MapAsset[] }>(`/api/editor/asset-libraries/${encodeURIComponent(id)}`)).assets
@@ -8642,7 +8745,13 @@ export function renderFoundationAppearance(
     `<option value="${escapeHtml(asset.id)}" ${current?.id === asset.id ? 'selected' : ''}>${escapeHtml(asset.name)}</option>`;
   const unlisted = current && ![...library, ...local].some((item) => item.id === current.id);
   const fixed = foundation.top !== 'level' && foundation.walkSurface === 'continuous';
+  const kits = foundation.kit ? structureKits(libraryAssets) : [];
+  const controls = kits.map(k => '<button type="button" class="secondary small" data-structure-kit="' +
+    escapeHtml(k.id) + '"' + (k.id === foundation.kit ? ' disabled' : '') + '>' +
+    escapeHtml(k.parts.deck!.name) + '</button>').join('');
   return `
+    ${controls ? '<div class="field compact"><span>同套换装</span><div>' + controls +
+      '</div><small>整图同套梯、台、栏、柱一起换。梯面固定，地台随模型碰撞。</small></div>' : ''}
     <label class="field compact"><span>${label}外观</span>
       <select data-object-asset>
         <option value="">程序化外观</option>

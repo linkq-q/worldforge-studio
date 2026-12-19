@@ -1,11 +1,17 @@
 import type { ModelColliderPlan } from './modelBounds';
 
 export type MapAssetSizeClass = 'small' | 'medium' | 'large';
-export type AssetSlot = 'stairs' | 'ramp' | 'deck' | 'platform';
+export type AssetSlot = 'stairs' | 'ramp' | 'deck' | 'platform' | 'rail' | 'post';
 
 // Older library saves removed colons from tags.
-const SLOT_TAG = /^slot:?(stairs|ramp|deck|platform)$/;
+const SLOT_TAG = /^slot:?(stairs|ramp|deck|platform|rail|post)$/;
 type SlotSource = { name?: string; tags?: string[]; libraryMetadata?: { tags?: string[]; landmark?: boolean } };
+
+const KIT_TAG = /^kit-[a-z0-9][a-z0-9_-]{0,43}$/;
+export function assetKit(asset: SlotSource): string | undefined {
+  return asset.libraryMetadata?.tags?.find(tag => KIT_TAG.test(tag))
+    ?? asset.tags?.find(tag => KIT_TAG.test(tag));
+}
 
 export function assetSlots(asset: SlotSource, inferName = true): AssetSlot[] {
   for (const tags of [asset.libraryMetadata?.tags, asset.tags]) {
@@ -50,8 +56,9 @@ export function assetSpatialRole(asset: SlotSource): SpatialRole {
 export function withAssetSlots(asset: SlotSource, tags: unknown = asset.tags): string[] {
   const plain = normalizeAssetTags(Array.isArray(tags) ? tags : asset.tags) ?? [];
   const role = artistRole(asset);
-  const other = plain.filter(tag => !SLOT_TAG.test(tag) && (!role || !tag.startsWith('role-')));
-  return [...(role ? ['role-'+role] : []), ...assetSlots(asset, false).map((slot) => 'slot:' + slot), ...other].slice(0, 16);
+  const kit = assetKit(asset);
+  const other = plain.filter(tag => !SLOT_TAG.test(tag) && (!kit || !KIT_TAG.test(tag)) && (!role || !tag.startsWith('role-')));
+  return [...(role ? ['role-'+role] : []), ...assetSlots(asset, false).map((slot) => 'slot:' + slot), ...(kit ? [kit] : []), ...other].slice(0, 16);
 }
 
 export interface MapAssetLight {

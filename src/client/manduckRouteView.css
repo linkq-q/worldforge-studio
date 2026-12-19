@@ -46,3 +46,18 @@
   .mr-plot svg { height:min(80vw,46dvh); }
   .mr-panel { max-height:none; overflow:visible; }
 }
+
+.manduck-routes header .mr-tools { margin:0; flex-wrap:wrap; justify-content:flex-end; }
+.manduck-routes [data-walk-map] { cursor:crosshair; }
+.manduck-routes [data-walk-map]:focus-visible { outline:2px solid #bbde69; }
+.mr-pin { display:flex; gap:8px; align-items:center; margin-bottom:6px; }
+.mr-pin select { width:96px; margin:0; }
+.mr-pin button { flex:1; text-align:left; font-size:13px; font-variant-numeric:tabular-nums; }
+.mr-pin b { margin-right:6px; }
+.manduck-routes .mr-pin button[aria-pressed=true] { color:#ddf698; border-color:#bbde69; background:#26382a; }
+.mr-panel [role=status] { display:block; margin-top:16px; }
+.manduck-routes .mr-note summary { cursor:pointer; }
+
+.manduck-routes .mr-guide { display:block; width:100%; text-align:left; margin-top:3px; overflow-wrap:anywhere; font-size:13px; }
+.manduck-routes .mr-guide[aria-pressed=true] { border-color:#ffe080; color:#ffe080; }
+.mr-plot [data-overlay] { fill:none; stroke:#ffe080; stroke-width:5; stroke-dasharray:7 5; filter:drop-shadow(0 0 2px #060f11); }

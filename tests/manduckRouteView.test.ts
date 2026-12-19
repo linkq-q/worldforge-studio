@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { renderMapCodePlanSummary, renderMapCodePlanApproval } from '../src/client/mapCompositionPanel';
-import { manduckDraftMap, renderManduckRoutes } from '../src/client/manduckRouteView';
+import { manduckDraftMap, renderManduckRoutes, walkRouteNotices } from '../src/client/manduckRouteView';
 import { createEmptyMap } from '../src/shared/map';
 import type { ManduckPlanReport } from '../src/shared/manduckPlan';
 import type { MapAiSuggestion } from '../src/shared/mapOperations';
@@ -104,4 +104,31 @@ it('draws provisional object footprints from the complete draft without editing 
   expect(renderManduckRoutes(fixture(), draft)).not.toContain('占位尺寸');
   expect(renderMapCodePlanApproval(suggestion)).toContain('放弃并修改提示词');
   expect(renderMapCodePlanApproval(suggestion)).toContain('重新规划');
+});
+
+it('keeps interception separate and identifies authored guides excluded from the route comparison', () => {
+  const m = createEmptyMap('地图','test',[24,10,18]);
+  m.guides.push({id:'side',name:'桥下<侧线>',points:[[0,0],[3,0]],width:1,closed:false,curve:'polyline',tags:['route']});
+  const r = fixture();
+  r.routes[2].from='a'; r.routes[2].to='b';
+  const html = renderManduckRoutes(r,m);
+  expect(html).toContain('自由选点');
+  expect(html.match(/data-route-index=/g)).toHaveLength(2);
+  expect(html).toContain('拦截');
+  expect(html).toContain('未评');
+  expect(html).toContain('side');
+  expect(html).not.toContain('<侧线>');
+});
+
+it('marks candidate-only shared climbs on the map alongside independently measured gaps',()=>{
+  const routes=Array.from({length:4},()=>({path:[],length:10}));
+  const signs=walkRouteNotices({state:'candidate',routes,sharedFlight:{kind:'ramp',at:[3,1,4]},
+    bottleneck:{at:[1,0,1],centreSpan:1.2}},p=>p[0]+','+p[2]);
+  expect(signs.markers).toContain('translate(3,4)');
+  expect(signs.markers).toContain('translate(1,1)');
+  expect(signs.legend).toContain('↕ 共用坡道');
+  expect(signs.notes).toContain('这 4 条候选都经过同一段坡道');
+  expect(signs.notes).toContain('可能还有其他跨层通道');
+  expect(signs.notes).toContain('采样截面');
+  expect(walkRouteNotices(undefined,()=> '').markers).toBe('');
 });

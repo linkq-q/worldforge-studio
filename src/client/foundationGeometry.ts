@@ -1,10 +1,13 @@
 import * as THREE from 'three';
-import { modelSideRailBoxes } from '../shared/modelBounds';
+import { trimDeckPanel } from './deckPanelGeometry';
+import { appendGeometryTriangles, geometryFromVertices, getModelCollisionGeometry } from './modelCollisionGeometry';
+import { calculateModelVisualBounds, modelSideRailBoxes } from '../shared/modelBounds';
 import {
   DECK_POST_SIZE,
   deckPostCenters,
   fitBoundsToBox,
   foundationBoundary,
+  foundationDeckPanels,
   foundationStepRange,
   foundationTopHeight,
   foundationVisualSkinBox,
@@ -16,6 +19,27 @@ import { sampleTerrainHeight, type EditableMap, type MapObject } from '../shared
 /** Local-space foundation mesh. walkSurface replaces stair treads with their ramp so capsules can climb them. */
 export function buildFoundationGeometry(map: EditableMap, object: MapObject, walkSurface = false): THREE.BufferGeometry | null {
   const source = object.foundation!;
+  // One collision instance per object also works for game clients that only support
+  // a single skin box. Use the renderer’s exact panel cuts, including voids in the asset.
+  if (walkSurface && source.kit && source.top === 'level' && object.assetId) {
+    const model = map.assets?.find(asset => asset.id === object.assetId)?.modelJson;
+    if (model) {
+      const bounds = calculateModelVisualBounds(model);
+      const panels = foundationDeckPanels(source, bounds);
+      if (panels) {
+        const template = getModelCollisionGeometry(model);
+        const triangles: number[] = [];
+        for (const panel of panels) {
+          const fit = fitBoundsToBox(bounds, panel.box);
+          const local = new THREE.Matrix4().compose(new THREE.Vector3(...fit.offset), new THREE.Quaternion(), new THREE.Vector3(...fit.scale));
+          const geometry = trimDeckPanel(template, panel, local);
+          appendGeometryTriangles(triangles, geometry, local);
+          if (geometry !== template) geometry.dispose();
+        }
+        return geometryFromVertices(triangles);
+      }
+    }
+  }
   const foundation: MapFoundation = walkSurface && source.top === 'steps' ? { ...source, top: 'slope' } : source;
   const topAt = (x: number, z: number) => walkSurface ? foundationWalkHeight(source, x, z) : foundationTopHeight(source, x, z);
   if (foundation.shape === 'path') return buildPathFoundationGeometry(map, object, foundation, topAt);

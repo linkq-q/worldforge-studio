@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyMap } from '../src/shared/map';
-import { createBrowserMapDraft, isBrowserMapPlanCurrent, recoverBrowserMapDraft, type BrowserMapPlan } from '../src/client/mapDraftStore';
+import { planAssetLibraries, createBrowserMapDraft, isBrowserMapPlanCurrent, recoverBrowserMapDraft, type BrowserMapPlan } from '../src/client/mapDraftStore';
 
 describe('browser map draft', () => {
   it('stores map edits without duplicating hydrated asset payloads', () => {
@@ -53,5 +53,28 @@ describe('browser map draft', () => {
     expect(isBrowserMapPlanCurrent(map, plan)).toBe(true);
     expect(isBrowserMapPlanCurrent({ ...map, updatedAt: map.updatedAt + 1 }, plan)).toBe(false);
     expect(isBrowserMapPlanCurrent({ ...map, id: 'other' }, plan)).toBe(false);
+  });
+});
+
+describe('plan asset library selection', () => {
+  const options = { assetLibraryId: 'props', structureLibraryId: 'kits', reuseExistingAssets: true };
+
+  it('keeps the approved choice separate from the live editor and restores historical single-library plans', () => {
+    const pending = planAssetLibraries(options, 'manduck');
+    const saved = structuredClone(pending);
+    expect(saved.structureLibraryId).toBe('kits');
+    const live = { ...options, structureLibraryId: 'other' };
+    expect(planAssetLibraries(live, 'manduck').structureLibraryId).toBe('other');
+    expect(planAssetLibraries(saved, 'manduck')).toEqual(options);
+    const historical = { assetLibraryId: 'props', reuseExistingAssets: true };
+    expect(planAssetLibraries(historical, 'manduck').structureLibraryId).toBeUndefined();
+  });
+
+  it('omits the secondary selection for refine, generic plans, disabled reuse and duplicate choices', () => {
+    expect(planAssetLibraries(options, undefined).structureLibraryId).toBeUndefined();
+    expect(planAssetLibraries(options, 'generic').structureLibraryId).toBeUndefined();
+    expect(planAssetLibraries({ ...options, reuseExistingAssets: false }, 'manduck').structureLibraryId).toBeUndefined();
+    expect(planAssetLibraries({ ...options, assetLibraryId: '' }, 'manduck').structureLibraryId).toBeUndefined();
+    expect(planAssetLibraries({ ...options, structureLibraryId: 'props' }, 'manduck').structureLibraryId).toBeUndefined();
   });
 });

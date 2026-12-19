@@ -39,6 +39,16 @@ describe('map AI controls', () => {
     expect(mapAiSource).toContain('spatialPolicy: options.codeSpatialPolicy');
   });
 
+  it('limits the optional second library to initial Manduck requests and freezes the pair on approval', () => {
+    expect(source).toContain("compositionAvailable && this.gameplayProfile(map) === 'manduck' && planReuse && planLibrary");
+    expect(source).toContain('id="map-ai-structure-library"');
+    expect(source).toContain('library.id !== planLibrary');
+    expect(source).toContain('planAssetLibraries(plan.options, plan.options.gameplayProfile)');
+    expect(source).toContain('structureLibraryId: pending.structureLibraryId');
+    expect(source).toContain('this.pendingCode = { suggestion, prompt, ...libraries }');
+    expect(source).toContain("planAssetLibraries(approved ?? this.mapAiLibraries, mode === 'generate' ? this.gameplayProfile(map) : undefined)");
+  });
+
   it('separates planning and asset-generation providers', () => {
     expect(source).toContain("private mapAiProvider: ChatProvider = 'gpt';");
     expect(source).toContain("private mapAiAssetProvider: ModelProvider | '' = '';");

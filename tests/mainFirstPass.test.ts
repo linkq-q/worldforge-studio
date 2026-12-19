@@ -34,8 +34,9 @@ it('keeps spatial guidance and measures sizes without reintroducing a numeric fl
   expect(brief).toMatchObject({minimumInstances:200,maximumInstances:240,player:{height:1.8,radius:0.45,eyeHeight:1.55}});
   expect(brief).not.toHaveProperty('outdoorDensityPer100UsableM2');
   expect(brief.terrain).toContain('terrace');
-  expect(brief.terrain).toContain('0.5, 1.5, 2.5');
-  expect(calls[1][0]).toContain('0.5, 1.5, 2.5');
+  expect(brief.terrain).not.toContain('0.5, 1.5, 2.5');
+  expect(brief.terrain).toContain('n + 0.5 m');
+  expect(calls[1][0]).toContain('n + 0.5 m');
   expect(calls[1][0]).toContain('api.environmentSample([x,z]).height');
   expect(calls[1][0]).not.toContain('snap to whole');
   expect(brief.furnishing).toContainEqual(['货棚',7,3,4]);

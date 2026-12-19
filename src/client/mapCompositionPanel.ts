@@ -190,6 +190,7 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '�
         <div class="inspector-body">
           ${codePlan.levelDesign ? `<p>${escapeHtml(brief?.idea ?? codePlan.levelDesign).replace(/\n/g, '<br>')}</p>` : ''}
           ${report ? `<p><b>${stage} · 中件实占与分区</b><br>按宽 × 深计中件（4 至不足 25 ㎡）。${report.zones.some(z=>z.floorY!==undefined)?'按规划楼层的站姿高度统计覆盖和眼高遮挡，未验证楼面完整性。':'覆盖合并各层投影，眼高遮挡按地表采样，不能单独判断夹层。'}伪装同款按邻近模型估算。</p>
+          ${report.variety ? `<p><b>场景模型 ${report.variety.instances} 件 · ${report.variety.kinds} 种</b>（同尺寸参考 ${report.variety.min}–${report.variety.max} 种）<br>前五款占 ${percent(report.variety.topShare)} · 去掉名称尾号估计 ${report.variety.families} 类，其中 ${report.variety.exclusive} 类只在一个区出现。<br>${report.zones.map(z=>escapeHtml(z.name)+' 独有 '+(report.variety.zones.find(v=>v.id===z.id)?.exclusive??0)).join(' · ')}</p>` : ''}
           ${report.zones.map(z=>`<p><b>${escapeHtml(z.name)}${z.floorY!==undefined?` · ${z.floorY} 米`:''}</b>　中件 ${z.actual[1]} / ${z.mediumMin}–${z.mediumMax}<br>
             覆盖 ${percent(z.coverage)}（计划 ${percent(z.coverTarget)}） · 眼高遮挡 ${percent(z.eyeCoverage)} · 同款邻居 ${z.nearTwins} 件</p>`).join('')}
           <p><b>追逃路线 · 几何估算</b><br>${MANDUCK_ROUTE_CRITERIA}${report.circulation ? '以下为原始中心线估算，绕开障碍后的候选路径见「查看动线」。' : ''}</p>

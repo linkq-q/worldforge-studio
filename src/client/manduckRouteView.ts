@@ -1,3 +1,5 @@
+import { mapGuidePolyline } from '../shared/mapGuide';
+import { createManduckNavigation, type WalkResult } from '../shared/manduckNavigation';
 import { getMapObjectAabbs, type EditableMap } from '../shared/map';
 import { applyMapOperations, codePlanPlaceholderAssetId, type CodePlanPreviewPayload, type MapAiSuggestion } from '../shared/mapOperations';
 import { manduckPreviewMap } from '../shared/manduckGameplay';
@@ -18,11 +20,11 @@ const text = (v: string) => v.replaceAll('&','&amp;').replaceAll('<','&lt;').rep
 function pairs(lines: Line[]) {
   const groups = new Map<string, Line[]>();
   for (const line of lines) {
-    const key = line.from + '/' + line.to;
+    const key = line.from + '/' + line.to + (line.kind==='cut'?'/cut':'');
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(line);
   }
-  return [...groups.values()].sort((a,b) => b.length-a.length);
+  return [...groups.values()].sort((a,b) => Number(a[0].kind==='cut')-Number(b[0].kind==='cut') || b.length-a.length);
 }
 
 // The viewport's environment preview excludes ordinary props. Rebuild the report's
@@ -38,7 +40,7 @@ export function manduckDraftMap(base: EditableMap, draft: MapAiSuggestion, previ
 }
 
 // Footprints are a projection of physical boxes, not a walkability mask.
-function overview(s: Survey, map?: EditableMap) {
+function overview(s: Pick<Survey,'size'>, map?: EditableMap) {
   const [width,depth] = s.size;
   const scale = 560/Math.max(width, depth);
   const x = (v: number) => +(300 + v * scale).toFixed(2);
@@ -73,7 +75,7 @@ function overview(s: Survey, map?: EditableMap) {
   }
   const footprints = boxes.map(({min,max,objectId}) =>
     `<rect ${rect(min[0],min[2],max[0]-min[0],max[2]-min[2])} fill="${structures.has(objectId)?'#507572':'#6e8586'}"/>`).join('');
-  return { x, point, rect, bottom: ground+water+`<g opacity=".56">${footprints}</g>` };
+  return { x, point, rect, scale, bottom: ground+water+`<g opacity=".56">${footprints}</g>` };
 }
 
 function routeMap(s: Survey, base: ReturnType<typeof overview>, lines: Line[], selected: number, showEyes: boolean) {
@@ -164,8 +166,15 @@ export function renderManduckRoutes(report: ManduckPlanReport, map?: EditableMap
     return c.inverted ? '绕行线更容易被看到，请检查转角和掩体。' : '';
   });
   const notes = [...new Set(comparisons.filter(Boolean))];
+  const ids = new Set(report.routes.map(t=>t.id));
+  const ignored = new Set(s.ignoredRoutes ?? []);
+  const extra = (map?.guides??[]).filter(g=>!ids.has(g.id) && (g.tags.includes('route') || ignored.has(g.id)));
+  const missing = [...ignored].filter(id=>!extra.some(g=>g.id===id));
+  const pending = [...extra.map(g=>text(g.id)+(ignored.has(g.id)?' · 策划类型未识别':' · 额外引导线')),
+    ...missing.map(id=>text(id)+' · 规划类型未识别，未找到同名引导线')];
   return `<header><div><small>${text(stage)}　·　${map?.room?'室内':map?'室外':'俯视'}　·　${text(s.size.join(' × '))} 米</small><h2>动线对照</h2></div>
-    <button type="button" class="small secondary" data-close>关闭</button></header>
+    <div class="mr-tools">${map?'<button type="button" data-free>自由选点</button>':''}
+    <button type="button" class="small secondary" data-close>关闭</button></div></header>
     <div class="mr-columns">
       <div class="mr-plot">
         ${routeMap(s,base ?? overview(s,map),lines,selected,showEyes)}
@@ -175,10 +184,11 @@ export function renderManduckRoutes(report: ManduckPlanReport, map?: EditableMap
       </div>
       <div class="mr-panel">
         <label>从哪里到哪里<select data-route-group>${groups.map(([l,...rest],i)=>
-          `<option value="${i}" ${group===i?'selected':''}>${name(l.from)} → ${name(l.to)}（${rest.length+1} 条）</option>`).join('')}</select></label>
+          `<option value="${i}" ${group===i?'selected':''}>${l.kind==='cut'?'拦截 · ':''}${name(l.from)} → ${name(l.to)}（${rest.length+1} 条）</option>`).join('')}</select></label>
         <div class="mr-tools"><button type="button" class="small secondary" data-all aria-pressed="${selected<0}">对照全部</button>
           <button type="button" class="small secondary" data-eyes aria-pressed="${showEyes && s.watch.valid}" ${s.watch.valid?'':'disabled'}>可见采样</button></div>
-        <small>选择一条路线单看，再点一次恢复对照。</small>
+        <small>仅核查策划指定走法，拦截单列。${map?'自由选点可另查全图。':''}</small>
+        ${pending.length?`<details class="mr-note"><summary>未评线路 · ${pending.length} 条${extra.length?'，点选看虚线':''}</summary>${pending.map((label,i)=>i<extra.length?`<button type="button" class="mr-guide" data-extra="${text(extra[i].id)}" aria-pressed="false">${label}</button>`:`<div>${label}</div>`).join('')}</details>`:''}
         ${lines.map((line,i)=>routeDetail(s,line,i,selected)).join('')}
         ${notes.map(n=>`<p class="mr-note">${n}</p>`).join('')}
         <p class="mr-eye">观察位脚底　${position(s.watch.at)}<br>${s.watch.valid?'站姿初筛通过，未验证能否到达。可见比例按此处眼高估算，不限朝向。':'观察位无效，未比较暴露。'+text(s.watch.reason??'')}</p>
@@ -187,31 +197,190 @@ export function renderManduckRoutes(report: ManduckPlanReport, map?: EditableMap
     </div>`;
 }
 
+interface End { point: Vec3; levels: number[] }
+type BaseMap = ReturnType<typeof overview>;
+
+export function walkRouteNotices(result: WalkResult | undefined, point:(at:Vec3)=>string) {
+  const gap=result?.bottleneck, flight=result?.sharedFlight;
+  const count=result?.routes.length??0;
+  const markers: string[]=[], legend: string[]=[], notes: string[]=[];
+  function add(at:Vec3, symbol:string, label:string, detail:string) {
+    markers.push(`<g transform="translate(${point(at)})"><title>${label}</title><circle r="11" stroke="#ffe67d" fill="#433315" stroke-width="2"/>
+      <text y="5" fill="#ffe67d" text-anchor="middle" font-weight="900">${symbol}</text></g>`);
+    legend.push(`<span>${symbol} ${label}</span>`);
+    notes.push(`<p class="mr-note">${symbol} ${label}　${position(at)}<br>${detail}</p>`);
+  }
+  if (gap) add(gap.at,'!','共用窄口',`采样截面可站中心带约 ${metres(gap.centreSpan)}，请实走确认。`);
+  if (flight && count>1) {
+    const name=flight.kind==='stairs'?'楼梯':'坡道';
+    add(flight.at,'↕','共用'+name,`这 ${count} 条候选都经过同一段${name}，地图上可能还有其他跨层通道。`);
+  }
+  return {markers:markers.join(''),legend:legend.join(''),notes:notes.join('')};
+}
+
+function walkPanel(base: BaseMap, ends: (End | undefined)[], active: number, selected: number,
+  result: WalkResult | undefined, stage: string, survey: Survey | undefined, busy: boolean) {
+  const point = (p:Vec3)=>base.point(p[0],p[2]);
+  const points=ends.map((end,i)=>end ?
+    `<g transform="translate(${point(end.point)})"><circle r="12" stroke="#112127" stroke-width="2"
+      fill="${!end.levels.length?'#ff8379':'#f4fff6'}"/><text y="5" text-anchor="middle" fill="#10251c" font-size="15" font-weight="900">${i?'B':'A'}</text></g>`:'').join('');
+  const pins=ends.map((end,i)=>`<div class="mr-pin"><button type="button" data-pick="${i}" aria-pressed="${i===active}">
+    <b>${i?'B':'A'}</b> ${end ? 'X '+end.point[0].toFixed(1)+' · Z '+end.point[2].toFixed(1) : i?'选择终点':'选择起点'}</button>
+    ${!end?'':end.levels.length>1?`<select data-floor="${i}" aria-label="${i?'B':'A'} 点所在层">
+      ${end.levels.map((y,j)=>`<option value="${j}" ${end.point[1]===y?'selected':''}>${metres(y)} 层</option>`).join('')}</select>`:
+      `<small>${end.levels.length?'标高 '+metres(end.point[1]):'无站位'}</small>`}</div>`).join('');
+  const routes=result?.routes??[];
+  const lines=routes.map((r,i)=>selected>=0&&i!==selected?'':`
+    <polyline points="${r.path.map(point).join(' ')}" stroke="#0b171a" stroke-width="10"/>
+    <polyline points="${r.path.map(point).join(' ')}" stroke="${color(i)}" stroke-width="6"/>`).join('');
+  const notices=walkRouteNotices(result,point);
+  const title=busy?'正在检查全图…':result?.state==='blocked'?'端点不可站立':
+    result?.state==='unknown'?'连通性待核实':result?`找到 ${routes.length} 条代表走法`:'点击图面放置 '+(active?'B':'A');
+  return `<header><div><small>${text(stage)}　·　站姿步行</small><h2>自由选点</h2></div>
+    <div class="mr-tools">${survey?'<button type="button" data-plan>策划对照</button>':''}
+    <button type="button" class="small secondary" data-close>关闭</button></div></header>
+    <div class="mr-columns"><div class="mr-plot">
+      <svg data-walk-map viewBox="0 0 600 600" tabindex="0" role="button" aria-label="点选 ${active?'B':'A'}，方向键微调，回车切换端点">
+      ${base.bottom}<g fill="none" stroke-linecap="round" stroke-linejoin="round">${lines}</g>
+      ${notices.markers}${points}</svg>
+      <div class="mr-legend"><span>灰色 · 各层碰撞投影</span><span>彩线 · 站姿候选</span>${notices.legend}</div>
+      <small>点击图面设点，方向键微调。重叠楼面可选择标高。</small>
+      ${stage==='灰盒规划'?'<p class="mr-note">灰盒仅按占位尺寸检查，请在模型落位后重查。</p>':''}
+    </div><div class="mr-panel">
+      ${pins}<div class="mr-tools"><button type="button" data-reverse ${ends.every(Boolean)?'':'disabled'}>交换 A / B</button>
+        <button type="button" data-reset>重新选点</button>${selected>=0?'<button type="button" data-all>对照全部</button>':''}</div>
+      <strong role="status">${title}</strong>${result?.reason?`<p class="mr-note">${text(result.reason)}</p>`:''}
+      ${notices.notes}
+      ${routes.map((r,i)=>{
+        const ys=r.path.map(p=>p[1]);
+        const mid=r.path[Math.floor(r.path.length/2)];
+        const through: string[] = [];
+        for (const [x,y,z] of r.path) {
+          const zone = survey?.zones.find(t=> Math.abs(t.y-y)<.5 && Math.abs(t.x-x)<t.width/2 && Math.abs(t.z-z)<t.depth/2);
+          if (zone && through.at(-1)!==zone.name) through.push(zone.name);
+        }
+        return `<button type="button" class="mr-line" data-route-index="${i}" aria-pressed="${selected===i}" style="--ink:${color(i)}">
+          <span class="mr-title"><b>${i+1} · ${i?'备选走法':'最短候选'}</b><em>${metres(r.length)}</em></span>
+          <small>标高 ${metres(Math.min(...ys))} 至 ${metres(Math.max(...ys))}<br>${through.length ? through.map(text).join(" → ") : "途经　"+position(mid)}</small></button>`;
+      }).join('')}
+      <small>全图按 0.4 米网格搜索，角色高 1.8 米，半径 0.45 米，行进时离障碍多留 3 厘米。按障碍间的通道去重，合并间距不足 1.8 米的近似走法，最多显示 4 条。未模拟跳落、技能和动态碰撞。候选需实走，只有一条也不代表全图唯一。</small>
+    </div></div>`;
+}
+
+export function openManduckNavigation(map: EditableMap) {
+  openDialog(map,'当前地图');
+}
+
 export function openManduckRoutes(report: ManduckPlanReport, map?: EditableMap, stage='实际落位') {
   if (!report.circulation || !report.routes.length) return;
+  openDialog(map,stage,report);
+}
+
+function openDialog(map: EditableMap | undefined, stage: string, report?: ManduckPlanReport) {
   const dialog = document.createElement('dialog');
-  const base = overview(report.circulation,map);
+  const base = overview(report?.circulation ?? {size:[map!.box.size[0],map!.box.size[2]]},map);
   dialog.className='manduck-routes';
   dialog.setAttribute('aria-label','动线对照');
   let group=0, selected=-1, showEyes=true;
+  let free=!report, active=0, pending=0;
+  let nav: ReturnType<typeof createManduckNavigation> | undefined;
+  const ends: (End|undefined)[] = [undefined,undefined];
+  let result: WalkResult | undefined;
   function draw(focus?:string) {
     const scroll=dialog.querySelector('.mr-panel')?.scrollTop ?? 0;
-    dialog.innerHTML=renderManduckRoutes(report,map,group,selected,showEyes,stage,base);
+    dialog.innerHTML=free ? walkPanel(base,ends,active,selected,result,stage,report?.circulation,!!pending)
+      : renderManduckRoutes(report!,map,group,selected,showEyes,stage,base);
     if (focus) {
       dialog.querySelector<HTMLElement>(focus)?.focus({preventScroll:true});
       dialog.querySelector('.mr-panel')!.scrollTop=scroll;
     }
   }
+  function calculate() {
+    clearTimeout(pending);
+    pending=0;
+    selected=-1;
+    result=undefined;
+    if (ends.every(Boolean)) {
+      pending=window.setTimeout(()=>{
+        pending=0;
+        result=nav!.search(ends[0]!.point,ends[1]!.point);
+        draw('[data-walk-map]');
+      },32);
+    }
+    draw('[data-walk-map]');
+  }
+  function choose(x:number,z:number,advance:boolean) {
+    if (!nav) return;
+    const levels=nav.layers(x,z);
+    const y=advance ? levels[0] : levels.reduce<number | undefined>((best,y)=>{
+      const old=ends[active]?.point[1] ?? 0;
+      return best===undefined || Math.abs(old-y)<Math.abs(old-best) ? y : best;
+    },undefined);
+    ends[active]={point:[x,y??0,z],levels};
+    if (levels.length && advance) active=1-active;
+    calculate();
+  }
   dialog.addEventListener('change',event=>{
     if (!(event.target instanceof HTMLSelectElement)) return;
+    const floor=event.target.dataset.floor;
+    if (floor!==undefined) {
+      const end=ends[+floor]!;
+      end.point[1]=end.levels[+event.target.value];
+      return calculate();
+    }
     group=+event.target.value;
     selected=-1;
     draw('[data-route-group]');
   });
   dialog.addEventListener('click',event=>{
-    const target=event.target instanceof Element?event.target.closest('button'):null;
+    if (!(event.target instanceof Element)) return;
+    const svg=event.target.closest<SVGSVGElement>('[data-walk-map]');
+    if (svg) {
+      const matrix=svg.getScreenCTM();
+      if (!matrix) return;
+      const pt=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+      return choose((pt.x-300)/base.scale,(pt.y-300)/base.scale,true);
+    }
+    const target=event.target.closest('button');
     if (!target) return;
     if (target.hasAttribute('data-close')) return dialog.close();
+    if (target.dataset.extra && map) {
+      const guide = map.guides.find(g=>g.id===target.dataset.extra);
+      const svg=dialog.querySelector('.mr-plot svg');
+      if (!guide || !svg) return;
+      const show=target.getAttribute('aria-pressed')!=='true';
+      dialog.querySelectorAll('[data-extra]').forEach(btn=>btn.setAttribute('aria-pressed','false'));
+      svg.querySelector('[data-overlay]')?.remove();
+      if (show) {
+        target.setAttribute('aria-pressed','true');
+        const path=document.createElementNS('http://www.w3.org/2000/svg','polyline');
+        path.setAttribute('data-overlay','');
+        path.setAttribute('points',mapGuidePolyline(guide,1025).map(([x,z])=>base.point(x,z)).join(' '));
+        svg.append(path);
+      }
+      return;
+    }
+    if (target.hasAttribute('data-plan') || target.hasAttribute('data-free')) {
+      free=target.hasAttribute('data-free');
+      if (free && map) nav ??= createManduckNavigation(map);
+      if (free && ends.every(Boolean) && !result) return calculate();
+      if (!free && pending) { clearTimeout(pending); pending=0; }
+      selected=-1;
+      return draw();
+    }
+    if (target.dataset.pick!==undefined) {
+      active=+target.dataset.pick;
+      return draw('[data-walk-map]');
+    }
+    if (target.hasAttribute('data-reverse')) {
+      ends.reverse();
+      return calculate();
+    }
+    if (target.hasAttribute('data-reset')) {
+      ends.fill(undefined);
+      active=0;
+      return calculate();
+    }
     if (target.hasAttribute('data-eyes')) { showEyes=!showEyes; draw('[data-eyes]'); }
     if (target.hasAttribute('data-all')) { selected=-1; draw('[data-all]'); }
     if (target.dataset.routeIndex!==undefined) {
@@ -220,8 +389,22 @@ export function openManduckRoutes(report: ManduckPlanReport, map?: EditableMap, 
       draw(`[data-route-index="${index}"]`);
     }
   });
-  dialog.addEventListener('keydown', e=>e.stopPropagation());
-  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.addEventListener('keydown', e=>{
+    e.stopPropagation();
+    if (!(e.target instanceof Element) || !e.target.hasAttribute('data-walk-map')) return;
+    if (e.key==='Enter') {
+      active=1-active;
+      draw('[data-walk-map]');
+    }
+    const delta: Record<string,number[]>={ArrowLeft:[-.4,0],ArrowRight:[.4,0],ArrowUp:[0,-.4],ArrowDown:[0,.4]};
+    if (delta[e.key]) {
+      e.preventDefault();
+      const [dx,dz]=delta[e.key], [x,,z]=ends[active]?.point ?? [0,0,0];
+      choose(x+dx,z+dz,false);
+    }
+  });
+  dialog.addEventListener('close',()=>{clearTimeout(pending);dialog.remove()},{once:true});
+  if (free && map) nav=createManduckNavigation(map);
   draw();
   document.body.append(dialog);
   dialog.showModal();

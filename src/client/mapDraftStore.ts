@@ -28,6 +28,7 @@ export interface BrowserMapPlan {
     maxNewAssets: number;
     reuseExistingAssets: boolean;
     assetLibraryId: string;
+    structureLibraryId?: string;
     paletteId: string;
     codePromptMode?: MapCodePromptMode;
     gameplayProfile?: 'manduck' | 'generic';
@@ -35,6 +36,21 @@ export interface BrowserMapPlan {
     codeSpatialPolicy?: MapCodeSpatialPolicy;
     provider?: ChatProvider;
     assetProvider?: ModelProvider | '';
+  };
+}
+
+export type PlanLibraries = Pick<BrowserMapPlan['options'], 'assetLibraryId' | 'reuseExistingAssets' | 'structureLibraryId'>;
+
+/** A plan retains the selected pair. Never inherit a new secondary library when loading an older plan. */
+export function planAssetLibraries(
+  { assetLibraryId, reuseExistingAssets, structureLibraryId }: PlanLibraries,
+  profile: BrowserMapPlan['options']['gameplayProfile']
+): PlanLibraries {
+  return {
+    assetLibraryId,
+    reuseExistingAssets,
+    structureLibraryId: profile === 'manduck' && reuseExistingAssets && assetLibraryId &&
+      structureLibraryId && structureLibraryId !== assetLibraryId ? structureLibraryId : undefined
   };
 }
 

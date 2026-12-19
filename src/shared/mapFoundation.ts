@@ -1,4 +1,4 @@
-import { inspectModelSpace, type Aabb } from './modelBounds';
+import { inspectModelSpace, modelRampFace, type Aabb } from './modelBounds';
 
 export const MAP_FOUNDATION_SHAPES = ['capsule', 'rounded-rectangle', 'polygon', 'path'] as const;
 export const MAP_FOUNDATION_TOPS = ['level', 'slope', 'steps'] as const;
@@ -14,6 +14,9 @@ export interface MapFoundation {
   top: MapFoundationTop;
   /** New generated flights opt in. Historical skinned foundations keep their fitted mesh collision. */
   walkSurface?: 'continuous';
+  /** New modular structures only. Older maps have no family and are never auto-swapped. */
+  kit?: string;
+  kitFinish?: 'pigment';
   support?: MapFoundationSupport;
   /** Missing on historical decks, which always had terrain posts. */
   posts?: 'none' | 'corners' | 'terrain';
@@ -50,6 +53,8 @@ export function normalizeMapFoundation(value: unknown): MapFoundation | undefine
   return {
     shape,
     top: MAP_FOUNDATION_TOPS.includes(input.top as MapFoundationTop) ? input.top as MapFoundationTop : 'level',
+    ...(input.kitFinish === 'pigment' && input.kit ? { kitFinish:'pigment' as const } : {}),
+    ...(typeof input.kit === 'string' && /^kit-[a-z0-9][a-z0-9_-]{0,43}$/.test(input.kit) ? { kit: input.kit } : {}),
     ...(input.walkSurface === 'continuous' && (input.top === 'steps' || input.top === 'slope')
       ? { walkSurface: 'continuous' as const } : {}),
     support: input.support === 'deck' ? 'deck' : 'solid',
@@ -97,10 +102,61 @@ export function foundationTopHeight(foundation: MapFoundation, x: number, z: num
   return 0;
 }
 
-/** Shared collision entrypoint for the editor and game. Undefined selects procedural walk geometry. */
+export interface DeckPanel {
+  box: Aabb;
+  /** Front and rear edge Z at the left and right ends. Only present along slanted edges. */
+  trim?: [number, number, number, number];
+  /** Crop narrow infill instead of compressing all the board's detailing into it. */
+  crop?: [number, number];
+}
+
+/** A sweep between consecutive vertex X positions gives exact trapezoids, including
+ * separated runs on either side of a stairwell. Split bays at the model's own scale.
+ * No stored child objects or overlapping floor collider are needed. */
+export function foundationDeckPanels(f: MapFoundation, model: Aabb): DeckPanel[] | undefined {
+  if (!isPanelDeck(f)) return;
+  const ring = foundationBoundary(f);
+  const xs = ring.map(p => p[0]).sort((a,b) => a-b).filter((x,i,a) => !i || x-a[i-1] > 1e-5);
+  const width = Math.max(.5, model.max[0] - model.min[0]);
+  const depth = Math.max(.5, model.max[2] - model.min[2]);
+  const result: DeckPanel[] = [];
+  for (let i = 1; i < xs.length; i++) {
+    const start = xs[i-1], end = xs[i], mid = (start + end) / 2;
+    const crossings = ring.flatMap(([x,z], j) => {
+      const [u,v] = ring[(j+1)%ring.length];
+      return (x < mid) === (u < mid) ? [] : [(at: number) => z + (at-x)*(v-z)/(u-x)];
+    }).sort((a,b) => a(mid)-b(mid));
+    const columns = clamp(Math.round((end-start)/width), 1, 24);
+    for (let k = 1; k < crossings.length; k += 2) {
+      const front = crossings[k-1], back = crossings[k];
+      const rows = clamp(Math.round((back(mid)-front(mid))/depth), 1, 24);
+      for (let c = 0; c < columns; c++) {
+        const x0 = start+(end-start)*c/columns, x1 = start+(end-start)*(c+1)/columns;
+        const z = (x: number, row: number) => front(x)+(back(x)-front(x))*row/rows;
+        for (let row = 0; row < rows; row++) {
+          const a = z(x0,row), b = z(x1,row), c0 = z(x0,row+1), d = z(x1,row+1);
+          if (Math.max(c0-a,d-b) < 1e-5) continue;
+          const panel: DeckPanel = {box:{min:[x0,-f.thickness,Math.min(a,b)],max:[x1,0,Math.max(c0,d)]}};
+          if (Math.abs(a-b) + Math.abs(c0-d) > 1e-5) panel.trim = [a,b,c0,d];
+          const sx = width/(x1-x0), sz = depth/Math.max(c0-a,d-b);
+          if (sx > 1.35 || sz > 1.35) panel.crop = [sx > 1.35 ? sx : 1, sz > 1.35 ? sz : 1];
+          result.push(panel);
+        }
+      }
+    }
+  }
+  return result.length ? result : undefined;
+}
+
+function isPanelDeck(f: MapFoundation): boolean {
+  return !!f.kit && f.top === 'level' && f.support === 'deck' && f.shape !== 'path';
+}
+
+/** A single fitted model cannot express panel cutouts or continuous stairs.
+ * Undefined sends both the editor and the game to buildFoundationGeometry(..., true). */
 export function foundationSkinBox(foundation: MapFoundation): Aabb | undefined {
-  return foundation.walkSurface === 'continuous' && foundation.top !== 'level'
-    ? undefined : foundationVisualSkinBox(foundation);
+  if (isPanelDeck(foundation) || (foundation.walkSurface === 'continuous' && foundation.top !== 'level')) return undefined;
+  return foundationVisualSkinBox(foundation);
 }
 
 /** Visual slot fit, independent of collision. A flight skin is authored rising toward local +Z. */
@@ -118,6 +174,14 @@ export function foundationVisualSkinBox(foundation: MapFoundation, modelJson?: u
     max: [Math.max(...points.map((point) => point[0])), Math.max(...tops), Math.max(...points.map((point) => point[1]))]
   };
   if (modelJson && foundation.walkSurface === 'continuous' && foundation.top === 'steps') fitTreadHeights(slot, modelJson);
+  if (modelJson && foundation.kit && foundation.walkSurface === 'continuous' && foundation.top === 'slope') {
+    const face=modelRampFace(modelJson);
+    if (face) for (const axis of [1,2]) {
+      const scale=(slot.max[axis]-slot.min[axis])/(face.high[axis]-face.low[axis]);
+      slot.min[axis]+=(face.bounds.min[axis]-face.low[axis])*scale;
+      slot.max[axis]+=(face.bounds.max[axis]-face.high[axis])*scale;
+    }
+  }
   return slot;
 }
 

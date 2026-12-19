@@ -30,6 +30,7 @@ export interface SurfaceFinishRecipe {
 }
 
 export interface ProceduralRug {
+  layer?: number;
   materialId?: string;
   id: string;
   shape: 'rectangle' | 'round' | 'runner';
@@ -148,6 +149,7 @@ export function normalizeInteriorArtDirection(
             ? raw.pattern
             : 'border';
           return [{
+            ...(Number.isInteger(raw.layer) ? {layer: Math.min(3,Math.max(0,raw.layer!))} : {}),
             id: cleanText(raw.id, `rug-${index + 1}`, 80),
             ...(getMandalaMaterial(raw.materialId) ? {materialId: raw.materialId} : {}),
             shape,

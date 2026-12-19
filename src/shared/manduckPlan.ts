@@ -1,3 +1,4 @@
+import { varietyBudget, varietyStats } from './manduckVariety';
 import {
   getMapAssetLocalBounds,
   getMapObjectAabbs,
@@ -43,6 +44,7 @@ export interface ManduckPlan {
   watch: Vec3;
   ignoredRoutes: string[];
   clear?: string[];
+  links?: {a:string; b:string; edge:'open'|'screen'|'door'}[];
 }
 export type ManduckPlanReport = Omit<ReturnType<typeof measureManduckPlan>, 'circulation'> & {
   circulation?: ManduckCirculation;
@@ -105,6 +107,17 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
   const zoneIds = (list: unknown): list is string[] => Array.isArray(list) && list.length <= zones.length
     && list.every(item => zones.some(z => z.id === item)) && new Set(list).size === list.length;
   if (data.clear !== undefined && !zoneIds(data.clear)) return;
+  const links: NonNullable<ManduckPlan['links']> = [];
+  if (data.links !== undefined) {
+    if (!Array.isArray(data.links) || data.links.length > zones.length) return;
+    for (const link of data.links) {
+      if (!Array.isArray(link) || link.length !== 3) return;
+      const [a,b,edge] = link;
+      if (!zoneIds([a,b]) || !['open','screen','door'].includes(edge) ||
+        links.some(l=>l.a===a && l.b===b || l.a===b && l.b===a)) return;
+      links.push({a,b,edge});
+    }
+  }
   for (const row of data.routes) {
     if (!Array.isArray(row) || (row.length !== 4 && row.length !== 5)) return;
     const [key, kind, from, to, via] = row;
@@ -119,7 +132,7 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
     routes.push({ id: routeId, kind, from, to, ...(via ? {via} : {}) });
   }
   if (routes.length < 2) return;
-  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes, ...(data.clear ? {clear:data.clear} : {}) };
+  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes, ...(links.length ? {links} : {}), ...(data.clear ? {clear:data.clear} : {}) };
 }
 
 export function zoneContains(zone: ManduckZone, x: number, z: number) {
@@ -407,5 +420,15 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
   }
   if (!circulation.comparisons.length) findings.push('缺少同起终点的快慢两条路线。');
   if (!routes.some((r) => r.kind === 'cut')) findings.push('未指定猎人拦截路线。');
-  return { zones, routes, findings, circulation, unassigned: members.filter((m) => !m.zone).length };
+  const names = new Map(map.assets?.map(a=>[a.id,a.name]));
+  const stats = varietyStats(members.map(m=>({id:m.asset!,name:names.get(m.asset!)??m.asset!,zone:m.zone?.id})));
+  const indoor = map.sceneMode === 'indoor';
+  const area = indoor && map.room ? map.room.size[0]*map.room.size[2] : w*d;
+  const {min,max} = varietyBudget(indoor?'indoor':'outdoor',area,stats.kinds,0);
+  const variety = {...stats,min,max};
+  if(stats.kinds<min) findings.push('实际用款低于同尺寸参考下限 '+(min-stats.kinds)+' 种。优先为缺少独有设施的区补足不同主体，勿加密散件。');
+  const shared=plan.zones.filter(z=>!plan.clear?.includes(z.id) && z.target.some(Boolean)
+    && !stats.zones.find(item=>item.id===z.id)?.exclusive);
+  if(shared.length) findings.push('缺少独有款的分区（按名称估计）：'+shared.map(z=>z.name).join('、'));
+  return { zones, routes, findings, circulation, variety, unassigned: members.filter((m) => !m.zone).length };
 }

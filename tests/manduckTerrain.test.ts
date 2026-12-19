@@ -1,0 +1,129 @@
+import { expect, it } from 'vitest';
+import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+import { createManduckNavigation } from '../src/shared/manduckNavigation';
+import { manduckGroundBase, manduckRelief, manduckTerrainBrief } from '../src/server/manduckTerrain';
+import { createEmptyMap, sampleTerrainHeight } from '../src/shared/map';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import { MAX_VISUAL_ZONES, visualZoneWeight } from '../src/shared/visualDirection';
+
+const plain=()=>{
+  const map=createEmptyMap('试验场','test',[60,16,52]);
+  map.terrain.style='terrace';
+  return map;
+};
+const upland={kind:'polygon',points:[[-30,-26],[30,-26],[30,-4],[4,1],[-30,-6]]};
+
+it('creates lasting high and low playable ground from absolute shelf levels, without touching the source',()=>{
+  const m=plain(), old=JSON.stringify(m);
+  const op=manduckRelief(m,{baseY:.5,shelves:[
+    {y:3.5,region:upland},{y:6.5,region:{kind:'circle',x:-12,z:-15,radius:8}}
+  ]});
+  const next=applyMapOperations(m,[op]);
+  expect(sampleTerrainHeight(next,-12,-15)).toBe(6.5);
+  expect(sampleTerrainHeight(next,12,-12)).toBe(3.5);
+  expect(sampleTerrainHeight(next,10,13)).toBe(.5);
+  expect(JSON.stringify(m)).toBe(old);
+});
+
+it('preserves unselected ground, rejects invalid levels and does not grade indoor maps',()=>{
+  const m=plain();
+  m.terrain.heights.fill(2);
+  const op=manduckRelief(m,{shelves:[{y:4.5,region:upland}]});
+  expect(sampleTerrainHeight(applyMapOperations(m,[op]),0,20)).toBe(2.5);
+  for (const y of [20,2.3,NaN]) {
+    expect(()=>manduckRelief(m,{shelves:[{y,region:upland}]})).toThrow();
+  }
+  m.sceneMode='indoor';
+  expect(manduckGroundBase(m,'雪谷')).toEqual([]);
+  expect(manduckTerrainBrief(m,'雪谷')).toBe('');
+  expect(()=>manduckRelief(m,{shelves:[{y:3.5,region:upland}]})).toThrow();
+});
+
+it('inserts a theme underlay below existing finishes, even without relief, and keeps walk geometry',()=>{
+  const m=applyMapOperations(plain(),[{type:'terrain.surface',surface:'soil',materialId:'mandala-farm-earth',
+    zoneId:'yard', region:{kind:'circle',x:1,z:1,radius:5}}]);
+  const old=structuredClone(m.visualSemantics.zones);
+  const next=applyMapOperations(m,manduckGroundBase(m,'丰收农庄'));
+  const [ground,...rest]=next.visualSemantics.zones;
+  expect(ground.tags).toContain('grass');
+  expect(ground.materialId).toBeTruthy();
+  expect(rest).toEqual(old);
+  for(const [x,z] of [[-29,25],[29,-25],[0,0]])expect(visualZoneWeight(ground,x,z)).toBeGreaterThan(.5);
+  expect(next.box.colors.floor).not.toBe(m.box.colors.floor);
+  expect(next.terrain).toEqual(m.terrain);
+  expect(manduckGroundBase(next,'丰收农庄')).toEqual([]);
+});
+
+it('respects authored floor color and never drops a zone at the cap',()=>{
+  const m=plain();
+  m.box.colors.floor='#112244';
+  expect(manduckGroundBase(m,'茶园')).toEqual([]);
+  const n=plain();
+  n.visualSemantics.zones=Array.from({length:MAX_VISUAL_ZONES},(_,i)=>({
+    id:'use'+i,tags:['soil'],center:[0,0],radius:3,intensity:1
+  }));
+  const next=applyMapOperations(n,manduckGroundBase(n,'小镇'));
+  expect(next.visualSemantics.zones.map(z=>z.id)).toEqual(n.visualSemantics.zones.map(z=>z.id));
+});
+
+it('varies the ground profile by terrain intent and keeps a low-relief request low',()=>{
+  const m=plain();
+  expect(manduckTerrainBrief(m,'高山滑雪场')).not.toEqual(manduckTerrainBrief(m,'街头滑板公园'));
+  expect(manduckTerrainBrief(m,'平地滑板公园')).toContain('平地');
+  const next=applyMapOperations(m,manduckGroundBase(m,'高山滑雪场'));
+  expect(next.visualSemantics.zones[0].tags).toContain('snow');
+  expect(next.box.colors.floor).not.toEqual('#3b4741');
+});
+
+it('keeps layout tool syntax separate from the plan and avoids green hardware on sports courts',()=>{
+  const m=plain();
+  expect(manduckTerrainBrief(m,'滑雪站','plan')).not.toContain('api.');
+  expect(manduckTerrainBrief(m,'滑雪站')).toContain('api.relief');
+  const next=applyMapOperations(m,manduckGroundBase(m,'街头滑板公园'));
+  expect(next.visualSemantics.zones[0].materialId).not.toBe('mandala-alchemy-stone');
+});
+
+it('does not spread a small local patch of snow across a whole garden',()=>{
+  const m=applyMapOperations(plain(),[{type:'terrain.surface',surface:'snow',region:{kind:'circle',x:10,z:8,radius:2}}]);
+  const next=applyMapOperations(m,manduckGroundBase(m,'梯田茶园'));
+  expect(next.visualSemantics.zones.map(z=>z.tags[0])).toEqual(['grass','snow']);
+});
+
+it('compiles six metres of climb and two walkable sides through the actual main API',()=>{
+  const m=createEmptyMap('梯田茶园','test',[60,18,60]);
+  m.terrain.style='terrace';
+  m.playerHeight=1.8;
+  m.playerRadius=.45;
+  const levelDesign=JSON.stringify({
+    idea:'南侧低谷经东西坡登上北侧高地',
+    zones:[
+      ['base','低谷',[0,21,56,14],.5,[0,0,0],0], ['summit','高地',[0,-21,56,14],6.5,[0,0,0],0],
+      ['west','西坡',[-12,6,8,4],2.5,[0,0,0],0], ['east','东坡',[12,6,8,4],2.5,[0,0,0],0]
+    ],
+    routes:[['rush','fast','base','summit',['west']],['back','hide','base','summit',['east']]],
+    watch:[0,6.5,-21],clear:[]
+  });
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.terrain("plain");
+    api.relief({baseY:.5,shelves:[12,0,-12].map((z,i)=>({
+      y:2.5+i*2,region:{kind:"polygon",points:[
+        [-30,-30],[30,-30],[30,z+2],[18,z],[6,z],[-1,z-4],[-8,z],[-19,z],[-30,z+4]
+      ]}
+    }))});
+    for(const x of [-12,12]) for(const z of [12.75,.75,-11.25])
+      api.ramp({from:[x,z+3],to:[x,z-3],width:3.8});
+  }`,m,[],{scope:'scene',promptMode:'main',legacyApis:false,levelDesign,executionTimeoutMs:10000});
+  const next=applyMapOperations(m,operations);
+  expect(next.visualSemantics.zones[0].id).toBe('manduck:ground-base');
+  expect(next.objects.filter(o=>o.foundation?.walkSurface==='continuous')).toHaveLength(6);
+  const result=createManduckNavigation(next).search([0,.5,21],[0,6.5,-21]);
+  expect(result.routes.some(r=>r.path.some(p=>p[0]<-10))).toBe(true);
+  expect(result.routes.some(r=>r.path.some(p=>p[0]>10))).toBe(true);
+},20000);
+
+it('accepts submerged shelves under pond water down to the normal terrain floor',()=>{
+  const m=plain();
+  const op=manduckRelief(m,{baseY:.5,shelves:[{y:-1.5,region:upland}]});
+  expect(sampleTerrainHeight(applyMapOperations(m,[op]),12,-12)).toBe(-1.5);
+  expect(()=>manduckRelief(m,{shelves:[{y:-16.5,region:upland}]})).toThrow();
+});

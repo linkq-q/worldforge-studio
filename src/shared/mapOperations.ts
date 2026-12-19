@@ -191,7 +191,7 @@ export type MapWaterBodyPatch = Omit<Partial<MapWaterBody>, 'id'>;
 export type MapOperation =
   | { type: 'perimeter.set'; style: PerimeterStyle }
   | { type: 'world.set'; world: WorldMapState }
-  | { type: 'map.update'; name?: string; size?: Vec3; colors?: Partial<MapBoxColors>; lighting?: Pick<MapLighting, 'pointLightBudget'>; playerHeight?: number; playerRadius?: number; worldScaleProfile?: WorldScaleProfile; renderPromptSuggestions?: string[]; visualSemantics?: MapVisualSemantics; designSemantics?: MapDesignSemantics; layout?: MapLayout }
+  | { type: 'map.update'; name?: string; size?: Vec3; colors?: Partial<MapBoxColors>; lighting?: Pick<MapLighting, 'pointLightBudget'|'indoorPreset'>; playerHeight?: number; playerRadius?: number; worldScaleProfile?: WorldScaleProfile; renderPromptSuggestions?: string[]; visualSemantics?: MapVisualSemantics; designSemantics?: MapDesignSemantics; layout?: MapLayout }
   | { type: 'room.set'; room: Partial<MapRoom> }
   | { type: 'interior.art-direction.set'; artDirection: InteriorArtDirectionInput }
   | { type: 'terrain.set'; terrain: MapTerrain }
@@ -238,6 +238,8 @@ export interface MapTransactionSummary {
 
 export interface MapAiSuggestion {
   summary: string;
+  /** A locally authored preview, not a successful theme or a code approval. */
+  draftFallback?: {kind:'template';reason:string};
   generationTraceId?: string;
   operations: MapOperation[];
   renderPromptSuggestions: string[];
@@ -306,7 +308,8 @@ export function applyMapOperations(map: EditableMap, operations: readonly MapOpe
         if (next.world && operation.size && (operation.size[0] !== next.world.bundle.plan.recipe.size
           || operation.size[2] !== next.world.bundle.plan.recipe.size)) throw new Error('world_size_is_recipe_owned');
         if (operation.name !== undefined) next.name = operation.name;
-        if (operation.lighting !== undefined) {
+        if (operation.lighting?.indoorPreset==='workshop') next.lighting.indoorPreset='workshop';
+        if (operation.lighting !== undefined && (operation.lighting?.indoorPreset!=='workshop' || operation.lighting.pointLightBudget!==undefined)) {
           const budget = operation.lighting?.pointLightBudget;
           if (typeof budget !== 'number' || !Number.isFinite(budget)) throw new Error('invalid_point_light_budget');
           next.lighting.pointLightBudget = budget;

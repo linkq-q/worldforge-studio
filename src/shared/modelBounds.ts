@@ -110,6 +110,31 @@ export function calculateModelVisualBounds(modelJson: unknown): Aabb {
   return calculateModelVisualFrame(modelJson).bounds;
 }
 
+/** A kit ramp is one wide board pitched about X, optionally trimmed along its sides.
+ * Use the upper contact edge at each end, excluding the thickness below the walking line. */
+export function modelRampFace(modelJson: unknown) {
+  const nodes = (modelJson as ModelJson)?.nodes;
+  if (!Array.isArray(nodes)) return;
+  const byId = new Map<string, ModelNode>();
+  for (const node of nodes) if (node.id) byId.set(node.id, node);
+  const cache = new Map<ModelNode, NodeTransform>();
+  const {bounds, rootOffset} = calculateModelVisualFrame(modelJson);
+  const [width, height, depth] = boundsSize(bounds);
+  let best: {bounds: Aabb; low: Vec3; high: Vec3} | undefined;
+  for (const node of nodes) {
+    if (node.mesh?.type !== 'box') continue;
+    const box = localMeshBounds('box',node.mesh.params ?? {});
+    const world = worldTransformFor(node,byId,cache,new Set());
+    const right = rotateByQuat([1,0,0],world.quat);
+    if (right[0] < .999 || (box.max[0]-box.min[0])*world.scale[0] < width*.6) continue;
+    const top = (z:number) => addVec3(transformPoint([0,box.max[1],z],world),rootOffset);
+    const low = top(box.min[2]), high = top(box.max[2]);
+    if (Math.abs(low[0]) > width*.18 || high[2]-low[2] < depth*.9 || high[1]-low[1] < height*.55) continue;
+    if (!best || high[1]>best.high[1]) best={bounds,low,high};
+  }
+  return best;
+}
+
 /** Individual side-rail parts in the visual model frame, preserving angled rails and gaps.
  * Reuse the primitive bounds rather than surrounding a whole railing with one solid wall. */
 export function modelSideRailBoxes(modelJson: unknown): { bounds: Aabb; parts: Vec3[][] } | undefined {

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { buildModelColliderPlan } from '../src/shared/modelBounds';
 import { createEmptyMap } from '../src/shared/map';
 import { discoverMapCodeAssets, executeMapCodePlan } from '../src/server/mapCodePlanner';
 import { parseManduckPlan } from '../src/shared/manduckPlan';
@@ -54,10 +55,67 @@ it('keeps explicit negative furnishing lists in indoor prompts without excusing 
   const run = (prompt: string, name = '隔音舱', tags: string[] = []) => discoverMapCodeAssets(
     'function plan(api){ const a = api.requireAsset(' + JSON.stringify({key:'booth',name,prompt,tags}) +
     '); api.place({assetId:api.asset(a),position:[0,0,0]}); }', map, [], 2);
+  const cabin='双层船铺，能并排拼接，不含房间外壳。';
+  const kit='鼓组，底部不带地毯，鼓皮无品牌。';
+  expect(run(kit)[0].prompt).toContain(kit);
+  for (const list of ['鼓标，不含地毯、隔墙或人物。','木腿。没有茶几、地毯、墙或其他家具。','Red barrier. No floor slab, no exhibit, no signs.']) {
+    expect(run(list)[0].prompt).toContain(list);
+  }
+  for (const positive of ['No floor slab, but add a rug.', '木腿。没有茶几、地毯，但需要墙纸。','No floor slab with a rug.']) {
+    expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
+  }
+  expect(() => run('底部不带地毯，上面是地毯。')).toThrow(/indoor_map_code_forbidden_content/);
+  expect(run(cabin)[0].prompt).toContain(cabin);
+  expect(() => run('不含房间外壳，但另加房间外壳。')).toThrow(/indoor_map_code_forbidden_content/);
   expect(run(negative)[0].prompt).toContain(negative);
   for (const prompt of ['一块红地毯','不生成地毯，但添加墙纸。',negative+'铺上地毯。','不生成门槛、添加地毯。']) {
     expect(() => run(prompt)).toThrow(/indoor_map_code_forbidden_content/);
   }
   expect(() => run(negative,'地毯')).toThrow(/indoor_map_code_forbidden_content/);
   expect(() => run(negative,'隔音舱',['rug'])).toThrow(/indoor_map_code_forbidden_content/);
+});
+
+it('normalizes two-point oceans only, retaining the polygon requirement for lakes',()=>{
+  const map=createEmptyMap('港口','test',[56,16,48]);
+  const code=(type:string)=>"function plan(api){api.water('bay',{type:'"+type+"',points:[[-28,-24],[-28,24]],level:0.1,depth:3})}";
+  const result=executeMapCodePlan(code('ocean'),map,[],{promptMode:'main',scope:'scene',levelDesign:JSON.stringify(design)});
+  const op=result.operations.find(o=>o.type==='water.add');
+  expect(op?.type==='water.add' && op.water.points).toHaveLength(4);
+  expect(()=>executeMapCodePlan(code('lake'),map,[],{promptMode:'main',scope:'scene',levelDesign:JSON.stringify(design)})).toThrow(/invalid_map_code_water_points/);
+});
+
+it('keeps the host if a later furnishing pass requests an unbound decoration',()=>{
+  const map=createEmptyMap('后台','test',[26,9,22],'voxel','indoor',[26,9,22]);
+  const modelJson={nodes:[{id:'top',transform:{pos:[0,.5,0]},mesh:{type:'box',params:{width:3,height:1,depth:2}}}]};
+  const host={id:'table',name:'工作台',prompt:'木台',modelJson,mode:'voxel' as const,createdAt:1,updatedAt:1,colliderPlan:buildModelColliderPlan(modelJson)};
+  const result=executeMapCodePlan(`function plan(api){
+    api.requireAsset({key:"thread",name:"彩线座",prompt:"彩线座",dimensions:[.48,.4,.32]});
+    const table=api.place({assetId:"table",position:[4,0]});
+    api.dress({hostId:table,items:[{assetId:api.asset("thread")}]});
+  }`,map,[host],{promptMode:'main',scope:'scene',levelDesign:JSON.stringify(design),mode:'final',maxNewAssets:1,assetBindings:new Map()});
+  expect(result.diagnostics?.some(i=>i.message.includes('台面配件'))).toBe(true);
+  expect(result.operations.some(op=>op.type==='object.add')).toBe(true);
+});
+
+it('only repositions an unreserved medium obstacle within its zone when it blocks a new flight',()=>{
+  const m=createEmptyMap('山坡','hill',[32,12,32]);
+  m.terrain.style='terrace';
+  const modelJson={nodes:[{id:'crate',transform:{pos:[0,.5,0]},mesh:{type:'box',params:{width:3,height:1,depth:2}}}]};
+  const crate={id:'crate',name:'物资箱',prompt:'木箱',modelJson,mode:'voxel' as const,createdAt:1,updatedAt:1,colliderPlan:buildModelColliderPlan(modelJson)};
+  const script=`function plan(api){
+    api.terrain('plain');
+    api.ramp({from:[0,.5,11],to:[0,2.5,5],width:2,stairs:true});
+    api.place({assetId:'crate',position:[0,.5,8],groupId:'start',terrain:false});
+  }`;
+  const run=(landmark:boolean,width=16)=>executeMapCodePlan(script,m,[{...crate,libraryMetadata:{landmark} as never}],
+    {scope:'scene',promptMode:'main',legacyApis:false,levelDesign:levelDesign.replace('16,4',width+',4')});
+  const free=run(false);
+  const box=(s:typeof free)=>s.operations.find(o=>o.type==='object.add' && o.object.assetId==='crate');
+  const x=(s:typeof free)=>{const op=box(s);return op?.type==='object.add'?op.object.transform?.position?.[0]:undefined};
+  expect(Math.abs(x(free)!)).toBeGreaterThan(2.5);
+  expect(Math.abs(x(free)!)).toBeLessThanOrEqual(6);
+  expect(x(run(true))).toBe(0);
+  const narrow=run(false,5);
+  expect(x(narrow)).toBe(0);
+  expect(narrow.diagnostics?.some(d=>!d.repaired && d.message.includes('梯口'))).toBe(true);
 });

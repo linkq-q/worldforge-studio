@@ -39,7 +39,10 @@ import {
 } from './terrainAppearance';
 import { buildMapGrassField, deriveContactAwareGrassMap, grassSurfaceCoverage } from './mapGrassRenderer';
 import { combinedGrassDensity } from '../shared/mapGrass';
-import { fitBoundsToBox, foundationVisualSkinBox } from '../shared/mapFoundation';
+import { assetKit } from '../shared/mapAssetMetadata';
+import { applyStructurePigments, structurePigments } from './structureFinish';
+import { trimDeckPanel } from './deckPanelGeometry';
+import { fitBoundsToBox, foundationDeckPanels, foundationVisualSkinBox, type MapFoundation } from '../shared/mapFoundation';
 import { calculateModelVisualBounds, type Aabb } from '../shared/modelBounds';
 import { buildFoundationGeometry } from './foundationGeometry';
 import {
@@ -2371,6 +2374,13 @@ async function populateObjectVisuals(
   handledObjectIds: Set<string>
 ): Promise<void> {
   const templates = new Map<string, { group: THREE.Group; used: boolean }>();
+  const kitBoards = new Map<string, unknown>();
+  for (const {foundation,assetId} of map.objects) {
+    if (foundation?.kit && foundation.kitFinish && foundation.support==='deck' && assetId) {
+      const panel=assets.get(assetId);
+      if (panel && assetKit(panel)===foundation.kit) kitBoards.set(foundation.kit,panel.modelJson);
+    }
+  }
   const surfaces = new Map<string, THREE.MeshStandardMaterial>();
   for (const object of map.objects) {
     if (!object.visible || handledObjectIds.has(object.id)) continue;
@@ -2380,7 +2390,7 @@ async function populateObjectVisuals(
     if (asset) group.userData.assetTags = deriveAssetTags(asset);
     const skin = object.foundation && asset?.modelJson ? foundationVisualSkinBox(object.foundation, asset.modelJson) : undefined;
     const visual = skin && asset
-      ? await buildFoundationSkin(asset, skin, templates)
+      ? await buildFoundationSkin(asset, skin, templates, object.foundation!, kitBoards.get(object.foundation!.kit ?? ''), map.interiorArtDirection?.surfaces.floor?.materialId)
       : object.foundation
       ? buildFoundationObject(map, object, surfaces)
       : asset?.modelJson
@@ -2433,16 +2443,33 @@ async function takeAssetVisual(
 async function buildFoundationSkin(
   asset: MapAsset,
   skin: Aabb,
-  templates: Map<string, { group: THREE.Group; used: boolean }>
+  templates: Map<string, { group: THREE.Group; used: boolean }>,
+  foundation: MapFoundation,
+  board?: unknown,
+  floorId?: string
 ): Promise<THREE.Group> {
-  const fit = fitBoundsToBox(calculateModelVisualBounds(asset.modelJson), skin);
-  const fitted = new THREE.Group();
-  fitted.position.set(...fit.offset);
-  fitted.scale.set(...fit.scale);
-  fitted.add(await takeAssetVisual(asset, templates));
+  const bounds = calculateModelVisualBounds(asset.modelJson);
+  const panels = foundationDeckPanels(foundation, bounds);
+  const coordinated = foundation.kit && foundation.kitFinish === 'pigment' && assetKit(asset) === foundation.kit;
+  const template = await takeAssetVisual(coordinated ? {...asset,id:'kit:'+asset.id} : asset, templates);
+  if (coordinated) applyStructurePigments(template, structurePigments(asset.modelJson, foundation.top, board, floorId));
   const group = new THREE.Group();
   group.name = 'foundation-skin';
-  group.add(fitted);
+  for (const panel of panels ?? [{box:skin}]) {
+    const fit = fitBoundsToBox(bounds, panel.box);
+    const fitted = new THREE.Group();
+    fitted.position.set(...fit.offset);
+    fitted.scale.set(...fit.scale);
+    fitted.add(panels ? template.clone(true) : template);
+    if (panel.trim || panel.crop) {
+      fitted.updateMatrixWorld(true);
+      fitted.traverse(child => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.isMesh) mesh.geometry = trimDeckPanel(mesh.geometry, panel, mesh.matrixWorld);
+      });
+    }
+    group.add(fitted);
+  }
   return group;
 }
 
@@ -3182,7 +3209,7 @@ function buildProceduralRugs(map: EditableMap): THREE.Group | null {
     mesh.rotation.z = THREE.MathUtils.degToRad(rug.rotation);
     mesh.position.set(
       room.position[0] + rug.center[0] * room.size[0] * 0.5,
-      room.position[1] + 0.012,
+      room.position[1] + 0.012 + (rug.layer ?? 0) * .003,
       room.position[2] + rug.center[1] * room.size[2] * 0.5
     );
     mesh.receiveShadow = true;

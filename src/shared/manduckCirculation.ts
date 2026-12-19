@@ -6,7 +6,8 @@ import {
   type MapObjectAabb
 } from './map';
 import { assetSlots } from './mapAssetMetadata';
-import { foundationSurfaceHeightAt } from './mapFoundationAccess';
+import { foundationBoundary, foundationWalkHeight } from './mapFoundation';
+import { foundationSurfaceHeightAt, foundationWorldBoundary } from './mapFoundationAccess';
 import { mapGuidePolyline, sampleMapGuide, type MapGuideSample } from './mapGuide';
 import { isPointInsidePlayableArea } from './mapLayout';
 import { terrainSlopeDegrees } from './mapTerrainAnalysis';
@@ -37,6 +38,7 @@ export interface ManduckCirculation {
   zones: Pick<ManduckZone, 'id' | 'name' | 'x' | 'z' | 'width' | 'depth' | 'y'>[];
   watch: { at: Vec3; valid: boolean; reason?: string };
   routes: Trace[];
+  ignoredRoutes?: string[];
   comparisons: { fast: string; hide: string; sameEnds: boolean; inverted?: boolean }[];
 }
 
@@ -59,19 +61,42 @@ interface Node {
   previous?: Node;
 }
 
-function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z: number) => boolean) {
+export type WalkObstacle = MapObjectAabb & { wall?: [Vec3, Vec3] };
+
+function touchedEdge(x:number,z:number,a:Vec3,end:Vec3,clearance:number) {
+  const vx=end[0]-a[0], vz=end[2]-a[2];
+  const t=Math.max(0,Math.min(1,((x-a[0])*vx+(z-a[2])*vz)/(vx*vx+vz*vz || 1)));
+  const d2=(a[0]+vx*t-x)**2+(a[2]+vz*t-z)**2;
+  if (d2>=clearance**2) return;
+  return { y:a[1]+(end[1]-a[1])*t, d2 };
+}
+
+export function buildManduckProbe(map: EditableMap, boxes: WalkObstacle[], wet: (x: number, z: number) => boolean, padding = 0) {
+  const clearance = radius + padding;
   const room = map.sceneMode === 'indoor' ? map.room : undefined;
   const [width, , depth] = map.box.size;
   const structures = new Map(map.objects.filter((o) => o.visible && o.foundation).map((o) => [o.id, o]));
+  // Sample the actual perimeter, not the whole bounding rectangle. The low
+  // approach stays open while the side of a rotated flight blocks a capsule.
+  const edges = new Map<string, Vec3[]>();
+  for (const o of structures.values()) {
+    const f = o.foundation!;
+    if (f.top==='level') continue;
+    const world = foundationWorldBoundary(o);
+    const {position,scale,size} = o.transform;
+    edges.set(o.id,foundationBoundary(f).map(([x,z],i):Vec3=>[
+      world[i][0], position[1]+foundationWalkHeight(f,x,z)*scale[1]*size[1], world[i][1]
+    ]));
+  }
   const byAsset = new Map(map.assets?.map((a) => [a.id, assetSlots(a)]));
   const surfaces = new Map(
     map.objects
       .filter((o) => o.visible && !o.foundation)
       .map((o) => [o.id, o.bridgePart === 'span' ? ['deck'] : byAsset.get(o.assetId ?? '')])
   );
-  const blockers = room ? [...boxes, ...getRoomShellAabbs(map)] : boxes;
+  const blockers: WalkObstacle[] = room ? [...boxes, ...getRoomShellAabbs(map)] : boxes;
   // Lazily cull distant boxes once per tile. Retain original IDs instead of merging them.
-  const tiles = new Map<string, MapObjectAabb[]>();
+  const tiles = new Map<string, WalkObstacle[]>();
   const outside = (x: number, z: number) =>
     Math.abs(x) > width / 2 - radius ||
     Math.abs(z) > depth / 2 - radius ||
@@ -90,11 +115,11 @@ function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z
     if (!tile) {
       tile = blockers.filter(
         (b) =>
-          b.min[0] < tx + 4 + radius && b.max[0] > tx - radius && b.min[2] < tz + 4 + radius && b.max[2] > tz - radius
+          b.min[0] < tx + 4 + clearance && b.max[0] > tx - clearance && b.min[2] < tz + 4 + clearance && b.max[2] > tz - clearance
       );
       tiles.set(k, tile);
     }
-    const occupied: Array<{ min: number; max: number; id: string }> = [];
+    const occupied: Array<{ min: number; max: number; id: string; foot?: number }> = [];
     const tops: Layer[] = [];
     const used = new Set<string>();
     if (!wet(x, z)) tops.push({ y: ground, stair: false, flight: false });
@@ -102,7 +127,16 @@ function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z
     for (const b of tile) {
       const dx = Math.max(0, b.min[0] - x, x - b.max[0]),
         dz = Math.max(0, b.min[2] - z, z - b.max[2]);
-      if (dx * dx + dz * dz >= radius ** 2) continue;
+      if (dx * dx + dz * dz >= clearance ** 2) continue;
+      if (b.wall) {
+        const hit=touchedEdge(x,z,b.wall[0],b.wall[1],clearance);
+        if (!hit) continue;
+        // The capsule rounds away from a terrace edge near the foot. A flat
+        // cylinder would block the final approach on an otherwise clear ramp.
+        const foot=clearance-Math.sqrt(clearance**2-hit.d2);
+        occupied.push({min:b.min[1],max:hit.y,id:b.objectId,foot});
+        continue;
+      }
       const id = b.objectId,
         structure = structures.get(id);
       if (structure) {
@@ -114,6 +148,14 @@ function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z
         if (top === null) {
           // At a landing edge the capsule may already touch the next slab.
           if (f.top === 'level') occupied.push({ min: b.min[1], max: b.max[1] - 0.05, id });
+          const points = edges.get(id);
+          if (points) {
+            for (const [i,a] of points.entries()) {
+              const y=touchedEdge(x,z,a,points[(i+1)%points.length],clearance)?.y;
+              if (y===undefined) continue;
+              occupied.push({min:f.support==='deck'? y-f.thickness*scale[1]*size[1]:b.min[1],max:y,id});
+            }
+          }
           continue;
         }
         const flight = f.top !== 'level';
@@ -126,7 +168,7 @@ function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z
         // Existing tagged model floors, including the original alchemy mezzanines.
         // Use actual top faces, not visual height (which includes rails).
         if (
-          slots?.length &&
+          (stair || slots?.includes('deck') || slots?.includes('platform')) &&
           !dx &&
           !dz &&
           Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]) >= radius * 2 &&
@@ -140,7 +182,7 @@ function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z
       const hit = occupied.find(
         (b) =>
           b.min < layer.y + height - 0.001 &&
-          b.max > layer.y + (layer.flight ? radius * maxSlope + 0.055 : layer.stair && b.id === layer.id ? 0.45 : 0.05)
+          b.max > layer.y + Math.max((b.foot??0)+0.05, layer.flight ? radius * maxSlope + 0.055 : layer.stair && b.id === layer.id ? 0.45 : 0.05)
       );
       if (hit) {
         objectId = hit.id;
@@ -152,7 +194,7 @@ function buildProbe(map: EditableMap, boxes: MapObjectAabb[], wet: (x: number, z
   return { probe, outside };
 }
 
-type Probe = ReturnType<typeof buildProbe>['probe'];
+type Probe = ReturnType<typeof buildManduckProbe>['probe'];
 
 // A bounded forward search within the guide's own corridor. Do not seek a
 // distant alternate street and present it as fulfilment of this route.
@@ -218,7 +260,7 @@ export function measureManduckCirculation(
   wet: (x: number, z: number) => boolean,
   seen: (p: Vec3) => boolean
 ): ManduckCirculation {
-  const { probe, outside } = buildProbe(map, boxes, wet);
+  const { probe, outside } = buildManduckProbe(map, boxes, wet);
   const at = plan.watch,
     observation = probe(at[0], at[2]);
   const support = observation.layers.find((l) => Math.abs(l.y - at[1]) <= 0.1);
@@ -319,5 +361,5 @@ export function measureManduckCirculation(
         });
       }
     }
-  return { size: [map.box.size[0], map.box.size[2]], zones, watch, routes, comparisons };
+  return { size: [map.box.size[0], map.box.size[2]], zones, watch, routes, comparisons, ignoredRoutes: plan.ignoredRoutes };
 }

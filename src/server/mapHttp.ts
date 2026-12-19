@@ -1,3 +1,6 @@
+import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
+import { structureKits } from '../shared/structureKit';
+import { architecturePrompt } from '../shared/architecturePrompt';
 import {generateTerrainOnlyWorld} from './worldTerrainProgramGeneration';
 import { DRAFT_DENSITY_PRESETS } from '../shared/mapPlanning';
 import { readFile } from 'node:fs/promises';
@@ -747,6 +750,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
       expectedVersion?: number;
       reuseExistingAssets?: boolean;
       assetLibraryId?: string;
+      structureLibraryId?: string;
       minNewAssets?: number;
       maxNewAssets?: number;
       targetVisualZoneId?: string;
@@ -822,14 +826,23 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
     req.once('aborted', abort);
     res.once('close', abortIfOpen);
     try {
-      const [map, assets, libraryAssets, colorPalette] = await Promise.all([
+      const extra = !quick && parts[4] === 'generate' && body.gameplayProfile === 'manduck'
+        && body.codePromptMode === 'main' && body.reuseExistingAssets === true
+        && body.structureLibraryId && body.structureLibraryId !== body.assetLibraryId
+        ? body.structureLibraryId : undefined;
+      const [map, assets, primaryAssets, colorPalette, extraAssets] = await Promise.all([
         store.loadMap(mapId),
         quick ? Promise.resolve([]) : store.listAssets(),
         body.reuseExistingAssets === true && body.assetLibraryId
           ? store.listAssetLibraryAssets(body.assetLibraryId)
           : Promise.resolve([]),
-        !quick && body.paletteId ? store.loadColorPalette(body.paletteId) : Promise.resolve(null)
+        !quick && body.paletteId ? store.loadColorPalette(body.paletteId) : Promise.resolve(null),
+        extra ? store.listAssetLibraryAssets(extra) : Promise.resolve([])
       ]);
+      const building = extraAssets.filter(a=>a.libraryMetadata?.analysisStatus!=='pending' && a.libraryMetadata?.enabled!==false);
+      const kits = structureKits(building);
+      const libraryAssets = dedupeAssets([...primaryAssets, ...kits.flatMap(kit=>Object.values(kit.parts)),
+        ...building.filter(a=>assetSpatialRole(a)==='screen' && kits.some(k=>k.id===assetKit(a)))]);
       if (quick || (service && (body.expectedVersion !== undefined || body.baseOperations?.length))) {
         if (map.version !== requireExpectedVersion(body.expectedVersion)) throw new HttpError(409, 'map_transaction_stale');
       }
@@ -1099,7 +1112,9 @@ async function handleEditorAssets(req: Req, res: Res, store: MapStore, parts: st
     const generationPrompt = colorPalette
       ? `${prompt}\nChoose matching finishes for ${colorPalette.name}. ${paletteGenerationBrief(colorPalette, prompt)}` : prompt;
     if (body.provider !== undefined && !isModelProvider(body.provider)) throw new HttpError(400, 'asset_provider_unavailable');
-    const generatedModelJson = await generateModel(generationPrompt, { mode, providers: body.provider ? [body.provider] : undefined });
+    const generatedModelJson = await generateModel(mode === 'voxel-pro' ?
+      architecturePrompt(generationPrompt, Array.isArray(body.tags) ? body.tags.filter(t=>typeof t==='string') : []) : generationPrompt,
+      { mode, providers: body.provider ? [body.provider] : undefined });
     const modelJson = colorPalette
       ? applyPaletteToModelJson(generatedModelJson, colorPalette)
       : generatedModelJson;

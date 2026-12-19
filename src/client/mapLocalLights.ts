@@ -1,3 +1,4 @@
+import { workshopLighting } from './manduckWorkshopLighting';
 import * as THREE from 'three';
 import type { EditableMap, MapAsset, MapLightRole, MapObject, MapObjectLight } from '../shared/map';
 import { MAX_MAP_POINT_LIGHT_BUDGET } from '../shared/map';
@@ -108,6 +109,8 @@ export function buildMapLocalLights(
     group.add(light);
     return light;
   });
+  const workshop=workshopLighting(map,mapPointLightBudget(map)-pointLights.length,MAX_VISIBLE_MAP_SPOT_LIGHTS-spotLights.length);
+  if(workshop) group.add(workshop);
   const windowLights = buildWindowLights(map);
   group.add(windowLights.group);
   const indirectProbe = buildInteriorIndirectProbe(map, candidates);
@@ -212,11 +215,13 @@ export function buildMapLocalLights(
         && quality <= AGGREGATE_LIGHTING_QUALITY_THRESHOLD;
       pointLights.forEach((light) => { light.visible = !aggregateLighting; });
       spotLights.forEach((light) => { light.visible = !aggregateLighting; });
+      if(workshop) workshop.visible=!aggregateLighting && !soloObjectId;
       windowLights.setAggregateLighting(aggregateLighting);
       indirectProbe?.update(timeOfDay, aggregateLighting);
     },
     setSoloObjectId: (objectId) => {
       soloObjectId = objectId;
+      if(workshop) workshop.visible=!objectId && !aggregateLighting;
       windowLights.setSolo(Boolean(objectId));
       if (indirectProbe) indirectProbe.light.visible = !objectId;
     }
@@ -242,6 +247,10 @@ function buildInteriorIndirectProbe(
     const bounce = roomBounce.clone();
     if (aggregateLighting && candidates.length > 0) {
       bounce.lerp(practicalBounce, timeOfDay === 'night' ? 0.65 : timeOfDay === 'evening' ? 0.55 : 0.4);
+    }
+    if(map.lighting.indoorPreset==='workshop') {
+      bounce.lerp(new THREE.Color('#fff1de'),.74);
+      probe.intensity+=timeOfDay==='night' ? .32 : .45;
     }
     probe.sh.coefficients[0].set(bounce.r, bounce.g, bounce.b).multiplyScalar(2 * Math.sqrt(Math.PI));
   };

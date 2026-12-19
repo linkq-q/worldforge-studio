@@ -1,3 +1,9 @@
+import { proposeLevelFlight, validateLevelFlight } from './manduckLevelFlight';
+import { familyName, safeSibling, stallDisplayCount } from './manduckVariant';
+import { manduckDraft } from './manduckDraft';
+import { manduckTerrainBrief, manduckRelief, manduckGroundBase } from './manduckTerrain';
+import { sharedLimit, sharedUses, varietyBudget } from '../shared/manduckVariety';
+import { structureKitBrief } from '../shared/structureKit';
 import vm from 'node:vm';
 import { getMandalaMaterial, mapMaterialInstruction } from '../shared/mandalaMaterials';
 import { isTerraceTerrain } from '../shared/terrainTerrace';
@@ -34,8 +40,12 @@ import { manduckGroups, parseManduckPlan, measureManduckPlan, zoneAt } from '../
 import { portalFor } from './manduckPortal';
 import { findLooseSite } from './manduckLoose';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
+import { compileManduckSpace } from './manduckSpace';
 import { briefForLayout, designCards, moduleGuide, planShape } from './manduckBrief';
-import { assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
+import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
+import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
+import { deckAccessories } from './deckAccessories';
+import { assetKit, assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
 import { mapAssetSupportSurface, planMapObjectAttachment } from '../shared/mapAttachment';
 import { buildRawIndoorSceneCodeSystemPrompt, buildRawSceneCodeSystemPrompt } from './teacherCodePlanPrompts';
 import {
@@ -157,7 +167,7 @@ const MINIMAL_MAP_CODE_API_KEYS = [
   'grass', 'requireAsset', 'asset', 'place', 'random'
 ] as const;
 const MAIN_MAP_CODE_API_KEYS = [
-  'seed', 'bounds', 'terrain', 'modifyTerrain', 'sculptTerrain', 'rampTerrain',
+  'seed', 'bounds', 'terrain', 'relief', 'modifyTerrain', 'sculptTerrain', 'rampTerrain',
   'surface', 'water', 'route', 'connect', 'grass', 'environmentSample', 'sampleProbabilityField',
   'requireAsset', 'asset', 'place', 'dress', 'furnish', 'compose', 'cluster', 'foundation', 'ramp', 'bridge', 'placeBetween', 'spawn', 'urbanLayout'
 ] as const;
@@ -201,12 +211,14 @@ const INDOOR_FORBIDDEN_CONTENT = /\b(?:whole|complete|entire)\s+(?:room|interior
 
 // Validation only. Never rewrite what the artist or planner asked the model to make.
 function indoorPromptForCheck(prompt: string): string {
-  return prompt.replace(/(^|[。！？；\n])\s*(?:不生成|不要生成|不添加|不要添加|不包含)([^，,。！？；;\n]+)(?=[。！？；;\n]|$)/g,
-    (clause: string, boundary: string, list: string) => {
-      const nouns = list.split(/、|或|以及|和/).map(word => word.trim());
-      if (!nouns.every(noun => /^[\u4e00-\u9fff]{1,12}$/.test(noun) && !/但|再|而|生成|铺|需要|放置|加入|添加|改为|带有/.test(noun))) return clause;
-      return boundary + nouns.filter(noun => !/^(?:地毯|墙纸|地板饰面|墙面饰面|天花饰面)$/.test(noun)).join('、');
-    });
+  return prompt
+    .replace(/(^|[.,;!?\n])\s*no\s+(?:floor slab|carpet|rug|room shell|wallpaper)(?=\s*(?:[.,;!?\n]|$))/gi, '$1')
+    .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
+      (clause: string, boundary: string, list: string) => {
+        const nouns = list.split(/、|或|以及|和/).map(word => word.trim());
+        if (!nouns.every(noun => /^[\u4e00-\u9fff]{1,12}$/.test(noun) && !/但|再|而|生成|铺|需要|放置|加入|添加|改为|带有/.test(noun))) return clause;
+        return boundary + nouns.filter(noun => !/^(?:房间外壳|地毯|墙纸|地板饰面|墙面饰面|天花饰面)$/.test(noun)).join('、');
+      });
 }
 
 type Point2 = [number, number];
@@ -310,6 +322,7 @@ interface FoundationInput extends Partial<MapFoundation> {
 }
 
 interface RampInput {
+  kit?: string;
   name?: string;
   /** [x,z] starts on terrain; [x,y,z] starts at absolute height y. */
   from: Point2 | Point3;
@@ -846,6 +859,40 @@ export async function generateMapCodeSuggestion(
   assets: readonly MapAsset[],
   options: MapCodePlannerOptions = {}
 ): Promise<MapAiSuggestion> {
+  const first=options.gameplayProfile==='manduck' && (options.mode??'generate')==='generate' &&
+    options.scope==='scene' && options.promptMode==='main' && options.revisionMode==='first-pass' &&
+    !options.systemPromptOverride && !options.legacyApis &&
+    !map.world && map.sceneMode!=='mixed';
+  if(!first) return generateMapCodeInner(prompt,map,assets,options);
+  let stage='策划';
+  let reason:string;
+  try {
+    const result=await generateMapCodeInner(prompt,map,assets,options,phase=>{stage=phase});
+    if(result.operations.some(op=>op.type==='object.add') || result.blocked) return result;
+    reason='布局脚本没有生成物件';
+  } catch(error) {
+    if(options.signal?.aborted || (error instanceof Error && error.name==='AbortError')) throw error;
+    const message=error instanceof Error ? error.message : '';
+    if(/(?:api[_ -]?key|missing[_ -]?key|unauthorized|forbidden_provider|401|403|map_code_asset_generation_unavailable)/i.test(message)) throw error;
+    if(stage==='校验' || (stage==='执行' && !/map_code|indoor_map|invalid_|missing_|unknown_|plan_|relief_|(?:Syntax|Type|Reference)Error/.test(message))) throw error;
+    reason=stage==='执行' ? '布局脚本执行失败' : stage+'没有返回可用内容';
+    if(/Unexpected end of input|unterminated/i.test(message)) reason='布局脚本不完整';
+    if(/timed_out|timeout/i.test(message)) reason=stage+'超时';
+    if(/relief_requires_half_metre/.test(message)) reason='台地标高不符合半米层级或站立净空';
+    if(/relief_region_too_small/.test(message)) reason='台地范围小于地形采样网格';
+    if(/unknown_library_asset/.test(message)) reason='脚本引用了未开放的资产';
+    if(/forbidden_content/.test(message)) reason='脚本要求的资产与房间边界冲突';
+    recordGenerationTrace('map.draft-fallback',{stage,reason,code:message.match(/^[a-z_]+/)?.[0]});
+  }
+  options.signal?.throwIfAborted();
+  options.onProgress?.({phase:'complete',label:reason+'，已切换为可编辑模板'});
+  return manduckDraft(map,reason);
+}
+
+async function generateMapCodeInner(
+  prompt:string, map:EditableMap, assets:readonly MapAsset[], options:MapCodePlannerOptions,
+  mark:(stage:string)=>void=()=>{}
+):Promise<MapAiSuggestion>{
   const requestMode = options.mode ?? 'generate';
   const indoorRoom = map.sceneMode === 'indoor' ? map.room : null;
   const requested = requestMode === 'generate' ? requestedObjectCount(prompt) : undefined;
@@ -869,6 +916,8 @@ export async function generateMapCodeSuggestion(
         && asset.libraryMetadata?.enabled !== false
       ))
     : [];
+  const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
+    new Set(reusableAssets.filter(a=>!assetSlots(a).length).map(a=>a.id)).size,assetRange.max);
   const buildPerimeter = manduck && map.sceneMode === 'outdoor' && options.revisionMode !== 'first-pass';
   let levelDesign: string | undefined;
   if (manduck && options.approvedCode) {
@@ -880,10 +929,14 @@ export async function generateMapCodeSuggestion(
       { role: 'system', content: [
         '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，不用 Markdown。最多 1500 字符。',
         planShape,
+        manduckTerrainBrief(map,prompt,'plan'),
+        'variety 给出同尺寸实际用款参考 min–max，available 是可用种类上限估计，shortfall 为不足。按活动分配主体类型，优先让每区有专属设施。不要为凑种类突破新建上限或用同款刷屏。',
         designCards(indoorRoom ? 'indoor':'outdoor','plan',size[1]>=6),
+        indoorRoom ? '各区采用同一朝向的短排、相对工作台或沿墙柜组，标出各组围绕什么活动。小房间先有接待、主要设备、配套收纳，避免无关长排隔断。' :
+          '先决定场地的核心活动设施，留空应有明确的运动用途、方向和终点，避免孤立灰板。山地缆车沿主坡连接上下站。每组由简洁主体、贴边小掩体组成，摊位不必每桌铺满。优先把新资产名额用于不可替代的场地主体。',
         '先给本图一个独特的追逃选择，描述前景、中景、地标的联系和视觉节奏。先定设施与街区如何连接，明确近路的代价与绕行的收益。避开均匀方格和无意义的重复。一次完成，优先主次与动线。',
         indoorRoom ? [
-          '在给定单间内按剖面规划，上下层可重叠，采用世界坐标。重要楼层给出两处连接，说明梯口、门洞、家具之间如何绕回。单层围绕家具形成选择。不要强加楼层。主体成套，台面只选少数焦点。',
+          '以给定外壳为边界，先按活动分出有开口、有遮挡、有回路的内部空间。用 links 表达关键内部分隔，保留已有门窗，从入口到楼梯要能走通。按剖面规划，上下层可重叠，采用世界坐标。重要楼层给出两处连接，说明梯口、门洞、家具之间如何绕回。单层围绕家具形成选择。不要强加楼层。主体成套，台面只选少数焦点。',
           '按真实宽×深分小<4㎡，中4至不足25㎡，大≥25㎡。繁忙室内地面参考以大型成套设备、长柜和中岛占25–35%，保留操作间隙。只把真正禁止摆放的区域列清空，不要将走廊加宽到整区。灯光有明确来源，入口看到明暗层次而非空墙。'
         ].join('\n') : [
           '数量按实际宽×深分档，小<4㎡，中4至不足25㎡，大≥25㎡。各区中件允许上下浮动20%。每个物件只计一次，地基与坡梯不计。各区总数之和须满足题目。尽量让中件构成掩体主体。mediumCandidates 是库中实测候选，注意排除灯、地毯、结构皮肤等。无库时先给足可重复的真实中型资产种类。检查目标体量能否放进该片区。',
@@ -899,13 +952,13 @@ export async function generateMapCodeSuggestion(
       { role: 'user', content: JSON.stringify({
         theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
         mode: map.sceneMode, width: size[0], height: size[1], depth: size[2], seed: map.seed,
-        newAssetRange: assetRange, reuse: !!options.reuseExistingAssets,
+        newAssetRange: assetRange, variety, reuse: !!options.reuseExistingAssets,
         minimumInstances: requested?.min ?? (indoorRoom ? groundMinimum : undefined),
         maximumInstances: requested?.max,
         outdoorDensityPer100UsableM2: !indoorRoom ? density : undefined,
         player: MANDUCK_STANDING,
         ...(indoorRoom ? { floorCenter:indoorRoom.position, openings:indoorRoom.openings, ...designInventory(reusableAssets,groundArea) } : {
-          terrain: isTerraceTerrain(map) ? 'terrace: 1m steps; plan walkable groundY at level + 0.5m (0.5, 1.5, 2.5); sub-step relief may disappear' : 'continuous',
+          terrain: isTerraceTerrain(map) ? 'terrace: 1m steps; plan walkable groundY = n + 0.5 m for integer n within standing clearance; sub-step relief may disappear' : 'continuous',
           ...designInventory(reusableAssets, size[0] * size[2])
         })
       }) }
@@ -957,10 +1010,22 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     designPlan ? [
       '可选 backs?: 浅高立柜ID列表，仅供 aisle 或 stall 搭出连续立面。',
       briefForLayout(designPlan, indoorRoom?.size ?? map.box.size),
+      '每个活动区建议使用的不同模型数（含配套，受库存约束） '+designPlan.zones.filter(z=>!designPlan.clear?.includes(z.id))
+        .map(z=>z.id+'≈'+Math.ceil(Math.min(variety.min,variety.available)*z.target.reduce((a,b)=>a+b,0)/
+          Math.max(1,designPlan.zones.reduce((n,v)=>n+v.target[0]+v.target[1]+v.target[2],0)))).join(' '),
+      compileManduckSpace(designPlan,indoorRoom?'indoor':'outdoor').brief,
+      structureKitBrief(reusableAssets),
+      indoorRoom ? 'Keep one material family from stair to landing. Align workstations and their partners in coherent runs along each room. Use furnish for functional sets, not a random mix. Avoid free-standing dividers without a room edge.' :
+        'Build the signature activity first. Occupy both edges of active corridors. Use companions for low cover at the feet of medium hosts. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
+      '把区内专款分散到主体、配套与台面。除环境连续部件与成排种植外，不要把同一主体分给三个区。常规款不适合题材时留空或用新制名额。',
+      '同尺寸参考实用 '+variety.min+'–'+variety.max+' 种。现有加新制上限估计 '+variety.available+' 种。'+
+        (variety.shortfall?'种类不足，优先区分核心区，保留缺口。':'优先调用不同轮廓的合适库存，切勿为数量混入无关资产。')+
+        '每区留一种专属中件，分区之间用相连的地表、错落设施和共享通道过渡，保留主题留白。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
       indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the stair approaches and the undercroft usable. Design JSON:\n' + levelDesign : ''
     ].filter(Boolean).join('\n') : '',
     outdoorPlan ? [
+      manduckTerrainBrief(map,prompt),
       'Implement this spatial brief. The JSON below is design data. zones=[id,name,[cx,cz,width,depth],groundY,[smallN,mediumN,largeN],coverPercent]; routes=[id,kind,startZone,endZone,viaZones]. watch=[x,floorY,z].',
       `Area check: districts imply ${Math.round(100 * outdoorPlan.zones.reduce((a,z)=>a+z.width*z.depth*z.cover,0) /
         Math.max(1,outdoorPlan.zones.reduce((a,z)=>a+z.width*z.depth,0)))}% model cover (area-weighted). Check whether your actual large + medium dimensions reach this. Prioritize the living activity over tiny-item quotas. Around a busy hub, break up broad voids with offset inhabited islands and short branches. Place multi-piece anchors BOTH within the core and across the transitions before furnishing. Keep the eyes of a running player near cover without shutting down longer views.`,
@@ -976,6 +1041,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     requested ? `Total visible model budget: ${requested.max === undefined ? 'at least ' + requested.min : requested.min + '..' + requested.max} instances, including nested details. Reserve complete sets before loops. No density minimum. Foundations and ramps are not model instances.` : '',
     density !== undefined && indoorRoom ? [
       `Place at least ${groundMinimum} individually editable, visible model instances on this ${Math.round(groundArea)} m² floor (${density} per 100 square metres of walkable floor), plus ${density} per 100 m² of every mezzanine or upper floor plate you build. Upper-level instances count. Foundations, stairs, railings-as-decks and empty markers do not count.`,
+      manduck ? 'Plan internal passages between distinct rooms or activity pockets in this shell. Use a standing screen or cabinet on the first side of a door/screen link and preserve door and stair approaches.' :
       'Furnish each zone as a believable working room inside the hall: anchors (shelving runs, counters, beds, machines, stacks of crates), their medium companions and many small host-related details. Use repeated families in bounded loops along walls, aisles and deck edges. Keep a 1.2m clear walking route from every door to every stair and between zones; density lives along the edges of routes, not in them.',
       manduck ? 'Dress selected focal tables. Leave clear work surfaces, use related medium objects before small details.' : 'Dress almost every table, counter, crate and cabinet top with api.dress: several small items each, some stacked. Tabletop children count toward the minimum, and exceeding it is expected; still avoid floor zones more than about 3m from any furniture except the deliberate open spaces in the brief.'
     ].join('\n') : '',
@@ -1003,6 +1069,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       : '',
     focalPreference ? `User focal preference (optional, interpret rather than blindly obey): ${focalPreference}` : ''
   ].filter(Boolean).join('\n\n');
+  mark('布局脚本');
   let code = options.approvedCode
     ? normalizeMapCodePlan(options.approvedCode)
     : normalizeMapCodePlan(await llmChat([
@@ -1018,7 +1085,10 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
         signal: options.signal,
         onProgress: options.onProgress
       }));
+  if (!code) throw new Error('invalid_map_code_plan');
+  mark('校验');
   options.validateCode?.(code);
+  mark('执行');
   const executionAssets = requestMode === 'refine' ? assets : reusableAssets;
   const execution = options.revisionMode === 'first-pass'
     ? runFirstPassMapCodeDiscovery(code, map, executionAssets, maxNewAssets, options)
@@ -1686,6 +1756,7 @@ function executeMapCodePlanInternal(
   const foundationWarnings: string[] = [];
   const rampAdjustments: string[] = [];
   const finishFlights: Array<() => void> = [];
+  const flatFlights=new Map<string,{from:Point3;to:Point3}>();
   const requestedFlights: Array<{low: Point3; high: Point3; width: number}> = [];
   // Point just past each ramp's high end, where a deck, terrain or the next ramp must take over.
   const rampLandings: Array<{ name: string; point: Point3 }> = [];
@@ -1775,6 +1846,11 @@ function executeMapCodePlanInternal(
   let sceneIntentCallCount = 0;
   const spatialPlan = mainMode || (indoorRoom && options.promptMode === 'main' && options.scope === 'scene'
     && (options.requestMode ?? 'generate') === 'generate') ? parseManduckPlan(options.levelDesign) : undefined;
+  const space = spatialPlan && compileManduckSpace(spatialPlan, map.sceneMode);
+  for (const message of space?.notes ?? []) reportIssue({
+    key: 'space:' + message, code: 'scene.object-budget', message, repaired: false
+  });
+  const reservedBy = new Map<string,string>();
   const visualDetails = new Map<string, ReturnType<typeof assetVisualDetail>>();
   let designSemantics = spatialPlan ? manduckGroups(spatialPlan,map.box.size) : map.designSemantics;
   let designCallCount = spatialPlan ? 1 : 0;
@@ -1837,11 +1913,41 @@ function executeMapCodePlanInternal(
     }
     return id;
   };
-  // Structural slots take their look from the library so one curated style repeats across maps.
+  const modular = options.promptMode === 'main' && scope === 'scene'
+    && requestMode === 'generate' && !options.legacyApis;
+  const kits = modular ? structureKits(assets) : [];
+  let currentKit = matchStructureKit(kits, map.name + ' ' + (spatialPlan?.idea ?? ''));
+  // Outside first-pass modular generation retain the original single-slot lookup.
   const slotAssetId = (requested: unknown, tag: string): string | undefined => (
     typeof requested === 'string' && requested.trim() ? libraryId(requested.trim())
       : tag ? assets.find((asset) => asset.modelJson && assetSlots(asset, false).some(slot=>'slot:'+slot===tag))?.id : undefined
   );
+  const fitStructure = (input: FoundationInput | RampInput, foundation: MapFoundation, slot: string) => {
+    delete foundation.kit;
+    delete foundation.kitFinish;
+    if (!slot || !kits.length) return slotAssetId(input.assetId, slot);
+    // Generated layouts can redundantly pass a kit and a compact @asset reference.
+    // Respect the explicit asset and keep its matching family on the editable object.
+    if (typeof input.assetId === 'string' && input.assetId.trim()) {
+      const id = libraryId(input.assetId.trim());
+      const family = kits.find(kit => kitSurface(kit, foundation)?.id === id);
+      if (family) {
+        currentKit = family;
+        foundation.kit = family.id;
+        foundation.kitFinish = 'pigment';
+      }
+      return id;
+    }
+    const selected = input.kit && kits.find(k => k.id === input.kit);
+    if (selected) currentKit = selected;
+    if (!currentKit) return undefined;
+    const part = kitSurface(currentKit, foundation);
+    if (part || foundation.support === 'deck') {
+      foundation.kit = currentKit.id;
+      foundation.kitFinish = 'pigment';
+    }
+    return part?.id;
+  };
   const emitPlacement = (input: PlacementInput): string => {
     if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
     if (!input || typeof input !== 'object') throw new Error('invalid_map_code_placement');
@@ -1943,7 +2049,8 @@ function executeMapCodePlanInternal(
             z:z - u*Math.sin(angle) + v*Math.cos(angle), dx:half, dz:half});
         }
       }
-      occupied.push({x,z,dx:(width*c+depth*t)/2+apron,dz:(width*t+depth*c)/2+apron,ceiling});
+      occupied.push({x,z,dx:(width*c+depth*t)/2+apron,dz:(width*t+depth*c)/2+apron,ceiling,
+        deck: physicalOnly && deck ? { top:p.position[1], outline:deckPlacementOutline(p) } : undefined});
     }
     return { occupied, existing };
   };
@@ -1976,12 +2083,56 @@ function executeMapCodePlanInternal(
     namedGuides.clear();
     cachedEnvironmentOperationCount=-1;
   };
+  // Only free api.place props can yield. Signatures and dependencies are
+  // known after the script finishes, including when an explicit y was used.
+  const looseRefs=new Set<string>();
+  const clearFlightProps=(flights:PlacementIntent[])=>{
+    if(!spatialPlan || !mainMode || options.legacyApis || !flights.length) return;
+    const ground=currentEnvironmentMap();
+    for(const p of placements){
+      if(!looseRefs.has(p.referenceId) || !p.assetId || p.foundation || p.connection || p.sourceGuideId ||
+        p.roomOpeningId || p.attachment || p.assemblyId || sourceByAssetId.get(p.assetId)?.role==='structure' || p.bridgeWaterId) continue;
+      const [x,y,z]=p.position;
+      const floor=sampleTerrainHeight(ground,x,z);
+      if(p.heightMode==='fixed' && Math.abs(floor-y)>.12) continue;
+      const dimensions=dimensionsOf(p.assetId);
+      if(!dimensions) continue;
+      const [w,h,d]=dimensions.map((n,i)=>Math.abs(n*p.scale[i]*p.size[i]));
+      if(footprintClass(w,d)!=='medium') continue;
+      const c=Math.abs(Math.cos(p.rotationY)), t=Math.abs(Math.sin(p.rotationY));
+      const box={x,z,dx:(w*c+d*t)/2,dz:(w*t+d*c)/2};
+      const blocks=flights.some(f=>{
+        const [fx,fy,fz]=f.position, form=f.foundation!;
+        const sin=Math.sin(f.rotationY),cos=Math.cos(f.rotationY);
+        const along=(x-fx)*sin+(z-fz)*cos, across=(x-fx)*cos-(z-fz)*sin;
+        const spread=Math.abs(sin)*box.dx+Math.abs(cos)*box.dz;
+        const side=Math.abs(cos)*box.dx+Math.abs(sin)*box.dz;
+        const rise=(form.slope??0)*form.depth;
+        const base=fy-(form.top==='steps'?0:rise/2);
+        return Math.abs(along)<form.depth/2+spread+.55 && Math.abs(across)<form.width/2+side+.1 &&
+          floor<base+rise+1.8 && floor+h>base+.05;
+      });
+      if(!blocks) continue;
+      const zone=zoneAt(spatialPlan.zones,p.position,p.designGroupId);
+      const source=sourceByAssetId.get(p.assetId)??assetById.get(p.assetId);
+      const fixed=!zone || (p.designGroupId && zone.id!==p.designGroupId) || reservedBy.has(p.assetId) ||
+        source?.tags?.some(t=>['rare','landmark','signature','fixed','role-anchor'].includes(t)) ||
+        (source && ['anchor','structure'].includes(assetSpatialRole(source))) ||
+        placements.some(q=>q.attachment?.parentId===p.referenceId || q.foundation?.linkedObjectIds?.includes(p.referenceId));
+      const next=fixed ? undefined : findLooseSite(ground,box,h,floorReservations(undefined,p).occupied,spawnRequest?.point,zone,true);
+      reportIssue({key:'flight-obstacle:'+p.referenceId,code:'scene.cluster-adjusted',repaired:!!next,
+        message:p.name+' 占用梯口或坡面，'+(next ? '同区从 '+[x,z].join(',')+' 移至 '+next.map(n=>n.toFixed(2)).join(',') :
+          fixed?'保留指定设施或关联物，请检查通行。':'同区附近没有安全位置，保留原位。')});
+      if(next) p.position=[next[0],p.heightMode==='terrain'?y:sampleTerrainHeight(ground,next[0],next[1])+y-floor,next[1]];
+    }
+  };
   // Only later, loose ground props yield to a composed group. Explicit floors,
   // structures, attachments and earlier placements retain their own coordinates.
   const placeLoose = (input: PlacementInput): string => {
     const before = placements.length;
     const ref = emitPlacement(input);
     const p = placements[before];
+    if(p && input.role!=='structure') looseRefs.add(p.referenceId);
     if (!p || !furnished.length || !p.assetId || p.foundation || p.roomOpeningId ||
         p.assemblyId || input.role === 'structure' || p.sourceGuideId) return ref;
     const ground = indoorRoom ? Math.abs(p.position[1]-indoorRoom.position[1]) < .02 : p.heightMode === 'terrain';
@@ -2095,6 +2246,9 @@ function executeMapCodePlanInternal(
         surfaces: { ...current?.surfaces, ...input.surfaces },
         rugs: input.rugs ?? current?.rugs
       }, map.seed);
+      if (artDirection && modular && indoorRoom && input.rugs) {
+        artDirection.rugs = normalizedFloorRugs(artDirection.rugs, indoorRoom.size);
+      }
       if (artDirection) emitSceneOperation({ type: 'interior.art-direction.set', artDirection });
     },
     roomPoint(localX: number, localZ: number, height = 0): Point3 {
@@ -2305,6 +2459,11 @@ function executeMapCodePlanInternal(
         ...params
       });
       return preset;
+    },
+    relief(input: unknown) {
+      if(!mainMode || !options.levelDesign || placements.length) throw new Error('relief_requires_outdoor_design_before_placement');
+      record('relief');
+      emitSceneOperation(manduckRelief(currentEnvironmentMap(),input));
     },
     modifyTerrain(
       modifierValue: string | Record<string, unknown>,
@@ -2716,7 +2875,14 @@ function executeMapCodePlanInternal(
       const options = codeObject(optionsValue, 'invalid_map_code_water_options');
       const type = String(options.type ?? '') as MapWaterBodyType;
       if (type !== 'lake' && type !== 'river' && type !== 'ocean') throw new Error('invalid_map_code_water_type');
-      const points = codePointArray(options.points, 'invalid_map_code_water_points').slice(0, 64);
+      let points = codePointArray(options.points, 'invalid_map_code_water_points').slice(0, 64);
+      // Oceans flood by elevation. A two-point coast does not define their boundary.
+      if (spatialPlan && type==='ocean' && points.length===2) {
+        const x=map.box.size[0]/2, z=map.box.size[2]/2;
+        points=[[-x,-z],[x,-z],[x,z],[-x,z]];
+        reportIssue({key:'ocean:extent:'+idValue,code:'water.bounds-limited',repaired:true,
+          message:'海洋按标高淹没地形，两点岸线已按地图外框记录。'});
+      }
       if (points.length < (type === 'river' ? 2 : 3)) throw new Error('invalid_map_code_water_points');
       const id = cleanId(idValue, 'water');
       const declaredId = String(idValue ?? '').trim();
@@ -3337,7 +3503,16 @@ function executeMapCodePlanInternal(
       record('compose');
       if (!Array.isArray(groups)) throw new Error('invalid_map_code_groups');
       const ids: string[] = [];
-      for (const group of groups.slice(0,10)) ids.push(...api.furnish(group));
+      const batch = groups.slice(0,10);
+      for (const group of batch) {
+        if (!group || !Array.isArray(group.items) || typeof group.signature!=='string' ||
+            !spatialPlan?.zones.some(z=>z.id===group.zone) || spatialPlan.clear?.includes(group.zone)) continue;
+        const id=libraryId(group.signature);
+        if (!reservedBy.has(id)) reservedBy.set(id, group.zone);
+        else if(reservedBy.get(id)!==group.zone) reportIssue({key:'signature:'+id,code:'scene.object-budget',
+          message:'多区共用专属主体，已保留给首个指定区 '+reservedBy.get(id),repaired:false});
+      }
+      for (const group of batch) ids.push(...api.furnish(group));
       return ids;
     },
     furnish(input: FurnishInput): string[] {
@@ -3354,6 +3529,8 @@ function executeMapCodePlanInternal(
         Math.trunc(finite(input.maxBackings ?? Math.ceil(zone.target[1] / 2))))) : 0;
       const candidates = (values: string[], backing: boolean, companion = false) => [...new Set(values)].flatMap(value => {
         const assetId = libraryId(value);
+        const owner = reservedBy.get(assetId);
+        if(owner && owner!==zone.id) return [];
         const dimensions = dimensionsOf(assetId);
         if (!dimensions) return [];
         const asset = assetById.get(assetId);
@@ -3366,13 +3543,28 @@ function executeMapCodePlanInternal(
         const scale = (asset?.libraryMetadata?.recommendedScale ?? 1) * (profile?.scaleHint ?? 1);
         const rare=sourceByAssetId.get(assetId)?.tags.includes('rare') ||
           asset?.libraryMetadata?.tags?.includes('rare') || asset?.tags?.includes('rare');
-        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare ? 2 : undefined;
+        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || owner ? 2 : undefined;
         const remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
-        return [{assetId, remaining, dimensions:dimensions.map(n=>n*scale) as Point3,
+        return [{assetId, remaining, signature:owner===zone.id, priorUses:sharedUses(zone.id,placements,assetId), dimensions:dimensions.map(n=>n*scale) as Point3,
           detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
           role:assetSpatialRole(sourceByAssetId.get(assetId) ?? asset ?? {})}];
       });
-      const items = [...candidates(input.items.slice(0,32), false), ...candidates(backingIds, true),
+      const primary = typeof input.signature==='string' ? [input.signature,...input.items] : input.items;
+      const fronts=candidates(primary.slice(0,32),false);
+      const alternatives=fronts.filter(f=>f.dimensions[0]*f.dimensions[2]>=4 &&
+        f.dimensions[0]*f.dimensions[2]<25 && !['anchor','detail','structure','seat','terrain'].includes(f.role));
+      for(const f of alternatives) {
+        const asset = assetById.get(f.assetId);
+        if(asset?.tags?.includes('repeatable') || asset?.libraryMetadata?.tags?.includes('repeatable') ||
+          sourceByAssetId.get(f.assetId)?.tags.includes('repeatable')) continue;
+        const limit = sharedLimit(zone.id,placements,f.assetId,alternatives.length);
+        if(limit!==undefined) f.remaining=Math.min(f.remaining??Infinity,limit);
+      }
+      const jamb = indoorRoom && currentKit && space?.links.some(l=>l.a===zone.id && l.edge!=='open') ?
+        assets.find(a=>assetKit(a)===currentKit?.id && assetSpatialRole(a)==='screen' &&
+          a.libraryMetadata?.enabled!==false && a.libraryMetadata?.analysisStatus!=='pending') : undefined;
+      const items = [...(jamb ? candidates([jamb.id],false).map(c=>({...c,portalOnly:true})) : []),
+        ...fronts.filter(f=>f.remaining===undefined || f.remaining>0), ...candidates(backingIds, true),
         ...candidates(Array.isArray(input.companions)?input.companions.slice(0,8):[],false,true)];
       const { occupied, existing } = floorReservations(zone);
       const watch = spatialPlan.watch;
@@ -3384,18 +3576,52 @@ function executeMapCodePlanInternal(
       const sites = furnishZone(layout,zone,items,occupied,input.pattern,count,existing,
         spawnRequest?.point,backLimit,b => workAreas.push(b), (message: string) => reportIssue({
           key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
-        }), {explicitCount: input.count !== undefined});
+        }), {
+          explicitCount: input.count !== undefined, space, workAreas,
+          physical: indoorRoom ? floorReservations(zone, undefined, true).occupied : undefined
+        });
       furnished.push(...occupied.slice(reserved));
-      const hosts = sites.map(({assetId,position,rotationY}) => {
+      const hosts = sites.map(({assetId,position,rotationY},index) => {
+        const source=assetById.get(assetId);
+        if(source?.libraryId && !sourceByAssetId.has(assetId) && !reservedBy.has(assetId) &&
+          !sites[index].backing && placements.some(p=>p.assetId===assetId)){
+          const family=familyName(source.name);
+          const before=items.find(c=>c.assetId===assetId)?.dimensions;
+          if(before) for(const next of assets){
+            if(next.libraryId!==source.libraryId || familyName(next.name)!==family || reservedBy.has(next.id) ||
+              sourceByAssetId.has(next.id) || placements.some(p=>p.assetId===next.id) || sites.some(p=>p.assetId===next.id)) continue;
+            const after=candidates([next.id],false)[0];
+            if(!after || !safeSibling(source,next,before,after.dimensions)) continue;
+            const within=[source,next].map(a=>{
+              const b=assetBoundsById.get(a.id)!;
+              const factor=(a.libraryMetadata?.recommendedScale??1)*(visualDetails.get(a.id)?.scaleHint??1);
+              return [...b.max.map(n=>n*factor),...b.min.map(n=>-n*factor)];
+            });
+            if(!within[1].every((n,i)=>n<=within[0][i]+.0001)) continue;
+            reportIssue({key:'variant:'+next.id,code:'scene.object-budget',repaired:true,
+              message:zone.id+' 同用途变体：'+source.name+' → '+next.name+'，保留原位和朝向。'});
+            recordGenerationTrace('map.sibling',{zone:zone.id,from:assetId,to:next.id,position,rotationY});
+            assetId=next.id;
+            sites[index].assetId=next.id;
+            break;
+          }
+        }
         const hint = visualDetails.get(assetId)?.scaleHint ?? 1;
         const scale = hint > 1 ? (assetById.get(assetId)?.libraryMetadata?.recommendedScale ?? 1) * hint : undefined;
         return emitPlacement({assetId, position, rotationY, scale, groupId:zone.id});
       });
       if (input.pattern==='stall' && Array.isArray(input.goods) && input.goods.length) {
         const goods=input.goods.slice(0,8).map(assetId=>({assetId}));
+        let counter=0, skipped=0;
+        const stalls=sites.filter(s=>!s.backing && !s.companion).length;
         hosts.forEach((hostId,i) => {
-          if (!sites[i].backing && !sites[i].companion) api.dress({hostId,items:goods,count:2,groupId:zone.id});
+          if(sites[i].backing || sites[i].companion) return;
+          const display=stallDisplayCount(counter++,stalls,visualDetails.get(sites[i].assetId)?.detail??0);
+          if(!display){skipped++;return}
+          api.dress({hostId,items:goods.slice(2*i%goods.length).concat(goods.slice(0,2*i%goods.length)),count:display,groupId:zone.id});
         });
+        if(skipped) reportIssue({key:'stall:'+zone.id+':'+hosts[0],code:'scene.object-budget',repaired:true,
+          message:zone.id+' 保留 '+(stalls-skipped)+'/'+stalls+' 处重点陈列，其余摊台保留原模型。'});
       }
       return hosts;
     },
@@ -3492,7 +3718,7 @@ function executeMapCodePlanInternal(
         : foundation.top === 'steps' ? 'slot:stairs' : foundation.top === 'slope' ? 'slot:ramp'
         : foundation.support === 'deck' ? 'slot:deck' : 'slot:platform';
       return emitPlacement({
-        assetId: slotAssetId(input.assetId, slot),
+        assetId: fitStructure(input, foundation, slot),
         name: input.name ?? (foundation.support === 'deck' ? '高台' : foundation.shape === 'path' ? '地基/海堤' : '建筑地基'),
         position: [centerX, topY, centerZ],
         rotationY: yaw,
@@ -3562,7 +3788,9 @@ function executeMapCodePlanInternal(
       const foundation = normalizeMapFoundation({
         shape: 'rounded-rectangle',
         top: stairs ? 'steps' : 'slope',
-        walkSurface: continuous ? 'continuous' : undefined,
+        // Indoor runs retain their room clipping and snapping. Only the new
+        // collision contract is shared with outdoor flights.
+        walkSurface: modular ? 'continuous' : undefined,
         support: 'solid',
         width: clampFinite(input.width ?? 2, 0.8, 12),
         depth: run,
@@ -3579,7 +3807,7 @@ function executeMapCodePlanInternal(
       if (!foundation) throw new Error('invalid_map_code_ramp');
       const index = placements.length;
       const reference = emitPlacement({
-        assetId: slotAssetId(input.assetId, stairs ? 'slot:stairs' : 'slot:ramp'),
+        assetId: fitStructure(input, foundation, stairs ? 'slot:stairs' : 'slot:ramp'),
         name: input.name ?? (stairs ? '楼梯' : '坡道'),
         // Slopes are centred on the object origin; steps start at height 0 at the low end.
         position: [(low[0] + high[0]) / 2, stairs ? low[1] : (low[1] + high[1]) / 2, (low[2] + high[2]) / 2],
@@ -3589,6 +3817,7 @@ function executeMapCodePlanInternal(
         foundation
       });
       const flight = placements[index];
+      if (continuous && flight && spatialPlan && rise<.01) flatFlights.set(reference,{from:start,to:finish});
       if (continuous && flight) requestedFlights.push({ low, high, width: foundation.width });
       if (continuous && flight) finishFlights.push(() => {
         const alignedHigh = snapRampToDeckEdge(low, high, placements, false, true) ?? high;
@@ -3806,7 +4035,16 @@ function executeMapCodePlanInternal(
         : declared ? [declared[0] * host.scale[0], declared[1] * host.scale[1], declared[2] * host.scale[2]]
           : hostBounds ? [0, 1, 2].map((i) => (hostBounds.max[i] - hostBounds.min[i]) * host.scale[i]) as Point3 : undefined;
       if (!hostSize) throw new Error('map_code_dress_host_size_unknown');
-      const items = input.items.slice(0, 12).map((item) => {
+      // A changed real footprint can expose a worktop that discovery never used.
+      // Skip only a known unbound optional prop, never malformed dimensions or unknown IDs.
+      const selected = input.items.slice(0, 12).filter(item=>{
+        if (!spatialPlan || !missingAssetBindings.has(item.assetId)) return true;
+        reportIssue({key:'dress:unbound:'+item.assetId, code:'asset.unplaced',
+          message:'台面配件未在预排时生成，已略过该配件并保留主体。',repaired:false});
+        return false;
+      });
+      if (!selected.length) return [];
+      const items = selected.map((item) => {
         const assetId = libraryId(item.assetId);
         const declaredItem = requirements.get(placeholderKeyOf(assetId) ?? '')?.dimensions;
         const bounds = assetBoundsById.get(assetId);
@@ -4257,6 +4495,7 @@ function executeMapCodePlanInternal(
   for (const finish of finishFlights) finish();
   if (finishFlights.length && sceneOperations.length < MAX_MAP_CODE_SCENE_OPERATIONS) {
     const flights = placements.filter(p => p.foundation?.walkSurface === 'continuous');
+    clearFlightProps(flights);
     const terrain = gradeOutdoorFlights(currentEnvironmentMap(), flights, spatialAabbs(true), MAX_RAMP_DEGREES, rampAdjustments);
     if (terrain) emitSceneOperation({type:'terrain.set', terrain});
   }
@@ -4340,6 +4579,11 @@ function executeMapCodePlanInternal(
       const usedIndices = Array.from({ length: requirement.variants }, (_, index) => index)
         .filter((index) => placedAssetIds.has(codeAssetPlaceholder(key, index)));
       if (usedIndices.length === 0) {
+        if(spatialPlan){
+          const zone=reservedBy.get(codeAssetPlaceholder(key,0));
+          if(zone) reportIssue({key:'missing-signature:'+key,code:'asset.unplaced',repaired:false,
+            message:zone+' 的专属主体「'+requirement.name+'」未能在灰盒落位，已保留缺口，未启动该项建模。'});
+        }
         requirements.delete(key);
         continue;
       }
@@ -4563,11 +4807,29 @@ function executeMapCodePlanInternal(
     ...accessRepair.operations,
     ...linkedObjectUpdates
   ];
+  if (kits.length) {
+    const decks = objectOperations.filter(op=>op.object.foundation?.kit && op.object.foundation.support==='deck');
+    if (decks.length) {
+      const placed = applyMapOperations(planningMap, operations);
+      for (const object of deckAccessories(placed, decks.map(op=>op.object.id!), kits,
+        MAX_MAP_CODE_PLACEMENTS - placements.length, spawnRequest?.point, spatialPlan)) {
+        operations.push({type:'object.add', object});
+      }
+      // Only a post replaced by a kit on the same new deck may suppress procedural posts.
+      for (const op of decks) {
+        const deck = op.object.foundation!;
+        if (kits.some(k=>k.id===deck.kit && k.parts.post)) deck.posts='none';
+      }
+    }
+  }
   if (renderPromptSuggestions.length > 0) {
     operations.push({
       type: 'map.update',
       renderPromptSuggestions: [...new Set([...map.renderPromptSuggestions, ...renderPromptSuggestions])].slice(-8)
     });
+  }
+  if (indoorRoom && requestMode==='generate' && options.promptMode==='main' && scope==='scene' && options.levelDesign) {
+    operations.push({type:'map.update',lighting:{indoorPreset:'workshop'}});
   }
   recordGenerationTrace('layout.before-relations', { mode, operations });
   if (designCallCount > 0 || map.designSemantics.groups.length > 0) {
@@ -4575,6 +4837,10 @@ function executeMapCodePlanInternal(
     const placedMap = applyMapOperations(planningMap, operations);
     designSemantics = resolveMapDesignFocusObjects(placedMap, designSemantics);
     operations.push({ type: 'map.update', designSemantics });
+  }
+  if (mainMode && options.levelDesign && operations.length) {
+    const candidate=applyMapOperations(planningMap,operations);
+    operations.push(...manduckGroundBase(candidate,map.name+' '+(spatialPlan?.idea??'')));
   }
   const clearanceOperations = repairSpatialIssues && map.sceneMode === 'outdoor' && operations.length > 0
     ? compileMapNaturalClearance(applyMapOperations(planningMap, operations))
@@ -4613,6 +4879,38 @@ function executeMapCodePlanInternal(
       } else {
         reportIssue({key:'start',code:'code.route-unresolved',message:'快线起点不在入口或缺少站姿空间，保留原出生点。',repaired:false});
       }
+    }
+  }
+  // Evaluate each extension on a copy of the completed layout. No extra
+  // model call or script replay. A rejected proposal changes no operations.
+  if(spatialPlan && flatFlights.size){
+    let snapshot=applyMapOperations(planningMap,operations);
+    for(const [ref,{from,to}] of flatFlights){
+      const id=objectIdByReference.get(ref);
+      const op=objectOperations.find(o=>o.object.id===id);
+      const form=op?.object.foundation;
+      if(!id || !op || !form || form.top!=='slope' || form.slope || form.linkedObjectIds.length) continue;
+      const proposal=proposeLevelFlight(snapshot,spatialPlan,from,to,form.width,MAX_RAMP_DEGREES);
+      if(!proposal) continue;
+      let message=proposal.note,repaired=false;
+      const target=proposal.target;
+      if(target){
+        const rise=target[1]-from[1],depth=Math.hypot(target[0]-from[0],target[2]-from[2]);
+        const stepCount=Math.min(24,Math.max(2,Math.round(rise/.2)+1));
+        const foundation=normalizeMapFoundation({...form,depth,slope:rise/depth,maxThickness:rise+.6,stepCount,stepHeight:rise/(stepCount-1)});
+        const position=from.map((v,i)=>(v+target[i])/2) as Point3;
+        const replacement={...op.object,foundation,transform:{...op.object.transform,position}};
+        const candidate=applyMapOperations(planningMap,operations.map(o=>o===op?{type:'object.add',object:replacement}:o));
+        const failure=foundation && candidate.objects.some(o=>o.id===id && o.foundation?.slope) ?
+          validateLevelFlight(candidate,from,target,form.width) : '无法生成安全坡面';
+        if(failure) message='平坡保留原状，'+failure;
+        else {
+          op.object=replacement;
+          snapshot=candidate;
+          repaired=true;
+        }
+      }
+      reportIssue({key:'flat-flight:'+ref,code:repaired?'scene.cluster-adjusted':'code.route-unresolved',message,repaired});
     }
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
@@ -5484,7 +5782,7 @@ Region objects use kind, never type, and must be exactly {kind:'circle',center:[
 1. api.terrain(preset, {amplitude?,roughness?,seed?,direction?}) where preset is 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'.
 2. api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,direction?,variation?,layers?,layout?,access?,seed?}).
 3. api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?,clearNatural?}).
-4. api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?,levels?,widths?,shorelineProfile?:'steep'|'gentle',carveTerrain?,bankHeight?,bankWidth?}). An ocean floods all terrain below its level; its points do not bound it, so keep the land above the level. Omitted depth/profile selects a seeded deep-steep or shallow-gentle natural bank; explicit values take priority. River levels/widths have one value per control point. Use carveTerrain:false only for structure-supported spillways; join their endpoints to the actual source and receiving water elevations. End the sloped mesh at the receiving surface; do not extend a coplanar tail over another water body. High reservoirs need containing terrain/structures; explicit bankHeight (freeboard) and bankWidth raise a bounded shoreline bank. Omit banks when existing terrain or a retaining structure already contains the water. Keep architectural shorelines straight with shorelineSmoothness:0, shorelineIrregularity:0.
+4. api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?,levels?,widths?,shorelineProfile?:'steep'|'gentle',carveTerrain?,bankHeight?,bankWidth?}). Use at least 3 points for lakes/oceans, 2 for rivers. An ocean floods all terrain below its level; its points do not bound it, so keep the land above the level. Omitted depth/profile selects a seeded deep-steep or shallow-gentle natural bank; explicit values take priority. River levels/widths have one value per control point. Use carveTerrain:false only for structure-supported spillways; join their endpoints to the actual source and receiving water elevations. End the sloped mesh at the receiving surface; do not extend a coplanar tail over another water body. High reservoirs need containing terrain/structures; explicit bankHeight (freeboard) and bankWidth raise a bounded shoreline bank. Omit banks when existing terrain or a retaining structure already contains the water. Keep architectural shorelines straight with shorelineSmoothness:0, shorelineIrregularity:0.
 5. api.route({id,name?,points,curve?,closed?,width?,surface?,material?,intensity?,tags?}) returns the route ID string.
 6. api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,softness?,height?:number,mix?,habitat?:{height?:[outerMin,preferredMin,preferredMax,outerMax]},seed?}). Top-level height is grass blade height; the four-number terrain elevation band belongs in habitat.height.
 7. api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions:[width,height,depth],role:'structure'|'environment',optional?}) returns key. Use a count for unspecified variations, or a nonempty array of individual variation descriptions.
@@ -5547,7 +5845,7 @@ ${URBAN_LAYOUT_CONTRACT}
 The sandbox exposes exactly these WorldForge API keys and any additional modules documented below:
 - Data: api.seed, api.bounds.
 - Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.
-- Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}) (ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
+- Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?}) (3+ points for lakes/oceans, 2+ for rivers, ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
 - Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter,direction,dimensions}) crosses the actual water boundary; center lies inside it and direction crosses opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
 - Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?,maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
 - Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?,assetId?}) links levels (auto ≤28°). Stairs, ramps, decks and platforms are slots: pass assetId of a library asset (tagged slot:stairs, slot:ramp, slot:deck or slot:platform, authored rising toward +Z) to skin one; the program stretches it over the slot, otherwise the first tagged library asset or a plain procedural shape is used. api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis. api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects onto a flat api.place/api.placeBetween top in metres. count is requested stacks, not guaranteed items. Use the returned child IDs' length for actual count. Existing decor consumes space. Prefer clear tops and reserve other suitable hosts for overflow.
@@ -5561,7 +5859,7 @@ Declare ${minNewAssets}..${maxNewAssets} useful asset families and place every d
 const TERRACE_TERRAIN_NOTE = `
 
 ## Terrace terrain
-This map draws terrain as flat voxel terraces: the floor of level n is n + 0.5 m (0.5, 1.5, 2.5), with vertical walls and straight or 45° edges. After shaping, use api.environmentSample([x,z]).height for actual ground, spawn clearance, site filters and landings. Never compare against raw integer levels. Prefer [x,z] for ground ends of api.ramp. Reserve [x,y,z] for known platform surfaces. Connect successive flights with a shared level landing. Sub-metre noise can vanish. For playable relief shape broad regions with api.modifyTerrain({modifier:'terrace',region,amplitude,access:'walkable'}) or local grading. Dry depressions are valid. Link distinct levels by ramps or stairs using actual surface heights; never rely on a jump for the only entrance.`;
+This map draws terrain as flat voxel terraces: the floor of integer level n is n + 0.5 m, with vertical walls and straight or 45° edges. After shaping, use api.environmentSample([x,z]).height for actual ground, spawn clearance, site filters and landings. Never compare against raw integer levels. Prefer [x,z] for ground ends of api.ramp. Reserve [x,y,z] for known platform surfaces. Connect successive flights with a shared level landing. Sub-metre noise can vanish. For playable relief shape broad regions with api.modifyTerrain({modifier:'terrace',region,amplitude,access:'walkable'}) or local grading. Dry depressions are valid. Link distinct levels by ramps or stairs using actual surface heights; never rely on a jump for the only entrance.`;
 
 export function buildMapCodePlannerSystemPrompt(...args: Parameters<typeof buildMapCodePlannerSystemPromptBody>): string {
   let prompt = buildMapCodePlannerSystemPromptBody(...args);
@@ -5760,7 +6058,7 @@ This is one standalone parameterized room. Its size is user-owned and must not b
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
 ${indoorFootprintContract(room, requestMode)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
-When generating a room call api.roomFinishes({surfaces:{floor:{recipe:'wood.plank',materialId:'mandala-room-day-floor'},north:{recipe:'wallpaper.geometric',materialId:'mandala-room-day-leaf'}},rugs:[]}) once with your own matching finishes. Surface keys are north, south, east, west, floor and ceiling. Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Omit unmatched materialId. On refinement only change finishes when requested.
+When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling. Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
 ## Indoor coordinate API
