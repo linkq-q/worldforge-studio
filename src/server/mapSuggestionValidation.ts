@@ -32,7 +32,7 @@ export function validateMapSuggestion(
 ): ValidatedMapSuggestion {
   const candidate = applyMapOperations(map, suggestion.operations);
   const lint = lintMap(candidate, {
-    repairableObjectIds: options.repairableObjectIds, planRoomRelocations:options.repair!==false
+    repairableObjectIds: options.repairableObjectIds, simulateRepairs: options.repair !== false
   });
   const repairOperations = options.repair === false ? [] : lint.repairOperations;
   const operations = [...suggestion.operations, ...repairOperations];

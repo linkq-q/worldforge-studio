@@ -57,25 +57,26 @@ export interface MapLintResult {
 
 export function lintMap(
   map: EditableMap,
-  options: { repairableObjectIds?: ReadonlySet<string>; planRoomRelocations?: boolean } = {}
+  options: { repairableObjectIds?: ReadonlySet<string>; simulateRepairs?: boolean } = {}
 ): MapLintResult {
   const issues: MapLintIssue[] = [];
   const repairOperations: MapOperation[] = [];
   const removedIds = findExactDuplicates(map, issues, repairOperations);
   lintInvalidSupports(map, removedIds, issues, repairOperations);
   lintObjectPlacement(map, removedIds, issues, repairOperations);
-  let workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
+  // Read-only review must always measure the actual first draft, including
+  // spawn, headroom and overlaps, not an accumulation of discarded repairs.
+  const simulate = options.simulateRepairs !== false;
+  const current = () => simulate && repairOperations.length ? applyMapOperations(map, repairOperations) : map;
+  let workingMap = current();
   lintSettlementRelations(workingMap, removedIds, issues, repairOperations, options.repairableObjectIds ?? new Set());
-  workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
+  workingMap = current();
   lintOverlaps(workingMap, removedIds, issues, repairOperations, options.repairableObjectIds ?? new Set());
-  workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
-  // Reviewing a first draft must inspect the authored route, never a route
-  // through a succession of tentative furniture moves that will be discarded.
-  const moveForPaths = options.planRoomRelocations !== false;
-  lintRoomPaths(moveForPaths ? workingMap : map, issues, repairOperations, moveForPaths);
-  workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
+  workingMap = current();
+  lintRoomPaths(workingMap, issues, repairOperations, simulate);
+  workingMap = current();
   lintOperationalClearance(workingMap, issues, repairOperations);
-  workingMap = repairOperations.length > 0 ? applyMapOperations(map, repairOperations) : map;
+  workingMap = current();
   lintSpawn(workingMap, issues, repairOperations);
   lintWaterExposure(map, issues, repairOperations);
   lintRaisedLakeShore(workingMap, issues);

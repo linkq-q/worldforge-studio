@@ -20,6 +20,22 @@ const asset = {
 } satisfies MapAsset;
 
 describe('map lint and deterministic repair', () => {
+  it('只读检查按原始出生点周围的实体判断，未落地的贴地建议不能造成误报', () => {
+    const map=createEmptyMap('悬空遮檐','spawn-readonly');
+    map.spawnPoints=[[0,0,0]];
+    const canopy=createMapObject('吊牌',asset.id);
+    map.assets=[asset];
+    canopy.transform.position=[0,5,0];
+    canopy.transform.size=[2,1,2];
+    canopy.heightMode='terrain';
+    map.objects.push(canopy);
+    const initial=lintMap(map);
+    expect(initial.issues.some(i=>i.code==='spawn.unsafe')).toBe(true);
+    expect(lintMap(map,{simulateRepairs:false}).issues.some(i=>i.code==='spawn.unsafe')).toBe(false);
+    canopy.transform.position[1]=0;
+    expect(lintMap(map,{simulateRepairs:false}).issues.some(i=>i.code==='spawn.unsafe')).toBe(true);
+  });
+
   it('reports overlapping siblings without treating host contact as a collision', () => {
     const map = createEmptyMap('attachment siblings', 'attachment-siblings');
     const host = createMapObject('便利店', null);
@@ -636,7 +652,7 @@ describe('map lint and deterministic repair', () => {
     fridge.id = 'fridge-object';
     fridge.transform.position = [0, 0, 0];
     map.objects = [fridge];
-    const reviewed=lintMap(map,{planRoomRelocations:false});
+    const reviewed=lintMap(map,{simulateRepairs:false});
     expect(reviewed.issues).toEqual(expect.arrayContaining([
       expect.objectContaining({code:'room.path-blocked',repaired:false})
     ]));
