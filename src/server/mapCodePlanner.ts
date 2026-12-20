@@ -800,7 +800,7 @@ interface MapCodeReplayContext {
   assets: MapAsset[];
   bindings: Map<string, MapAsset[]>;
   generatedAssets: MapAsset[];
-  failedTasks: Array<{ key: string; name: string }>;
+  failedTasks: Array<{ key: string; name: string; cause?: string }>;
   requirements: CodeAssetRequirement[];
   repairAttempts: number;
   requestMode: MapCodeRequestMode;
@@ -1368,6 +1368,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         prompt: [
           codeAssetOrientationPrompt(requirement.prompt, requirement.dimensions),
           manduck ? carrierModelHint(requirement.tags) : '',
+          manduck ? 'Use valid numeric literals for all dimensions, positions and colors. No words or whitespace inside numbers.' : '',
           compactProp ? `This small asset family appears ${copies} times in the scene. Aim for 8–16 simple opaque primitives per model. Show fine detail through color and a readable silhouette; combine clusters of seeds, slats or leaves into broad shapes.` : '',
           variantCount > 1 && !seededFamily && !requirement.variantPrompts
             ? `Create variation ${variantIndex + 1} of ${variantCount}; preserve the same reusable asset family while varying silhouette and details.`
@@ -1395,6 +1396,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
     current: 0,
     total: tasks.length
   });
+  const causes = new Map<string,string>();
   const generatedResults = await runAssetGenerationPool(
     tasks,
     async (task, _index, report) => {
@@ -1406,6 +1408,8 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         options.signal?.throwIfAborted();
         const message = error instanceof Error ? error.message : String(error);
         if (!message.startsWith('map_asset_generation_failed:')) throw error;
+        if (manduck && /(?:Unexpected (?:number|identifier|token|end of input)|SyntaxError)/i.test(message))
+          causes.set(task.name,'建模脚本语法错误');
         report({ status: 'failed', detail: message });
         return null;
       }
@@ -1455,7 +1459,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
     assets: [...reusableAssets, ...generatedAssets],
     bindings,
     generatedAssets,
-    failedTasks: failedTasks.map((task) => ({ key: task.key, name: task.name })),
+    failedTasks: failedTasks.map((task) => ({ key: task.key, name: task.name, cause:causes.get(task.name) })),
     requirements: discovery.requirements,
     repairAttempts: execution.repairAttempts,
     requestMode,
@@ -1745,7 +1749,7 @@ function completeGeneratedMapCodeSuggestion(
       ...(context.failedTasks.length > 0 ? [{
         code: 'asset.generation-degraded' as const,
         severity: 'warning' as const,
-        message: `资产“${context.failedTasks.map((task) => task.name).join('、')}”生成失败；其余可执行内容已保留，可稍后单独修复。`,
+        message: `资产“${context.failedTasks.map((t) => t.cause ? t.name+'（'+t.cause+'）' : t.name).join('、')}”生成失败，其余可执行内容已保留，可稍后单独修复。`,
         repaired: false
       }] : []),
       ...(unplacedGeneratedAssets.length > 0 ? [{
@@ -2115,6 +2119,15 @@ function executeMapCodePlanInternal(
     recordGenerationTrace('map.facing',{ref,target:key,point});
     return placementRotation({target:point,offsetY:facing.offsetY},position,input.rotationY);
   };
+  // Never hand out the next real object's handle when a model is missing.
+  // Direction may survive independently, but this point cannot host goods.
+  const absent = new Map<string,Point2 | undefined>();
+  const absentHandle = (input?: PlacementInput) => {
+    const id = 'absent-object-' + absent.size;
+    const p = input?.position && placementPosition(input.position, map, false);
+    absent.set(id, p ? [p[0],p[2]] : undefined);
+    return id;
+  };
   const emitPlacement = (input: PlacementInput): string => {
     if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
     if (!input || typeof input !== 'object') throw new Error('invalid_map_code_placement');
@@ -2122,7 +2135,7 @@ function executeMapCodePlanInternal(
     const referenceId = codePlacementReference(placements.length);
     const requestedAssetId = typeof input.assetId === 'string' && input.assetId.trim() ? libraryId(input.assetId.trim()) : null;
     if (requestedAssetId && skippedHandles.has(requestedAssetId)) { skippedLoose++; return ''; }
-    if (requestedAssetId && isCodeMissingAsset(requestedAssetId)) return referenceId;
+    if (requestedAssetId && isCodeMissingAsset(requestedAssetId)) return isManduckDraft ? absentHandle(input) : referenceId;
     let assetId = requestedAssetId;
     if (assetId && !assetById.has(assetId) && !(mode === 'discovery' && isCodeAssetPlaceholder(assetId))) {
       assetId = resolveMapCodeAssetId(input.name, assets);
@@ -3995,7 +4008,11 @@ function executeMapCodePlanInternal(
         const target=spatialPlan.zones.find(z=>z.id===faceId && z.id!==zone.id);
         const feature=placements.find(p=>p.referenceId===faceId && !p.attachment);
         if (target) face=[target.x,target.z];
-        else if (feature) {
+        else if (absent.has(faceId)) {
+          face=absent.get(faceId);
+          if (face) reportIssue({key:'missing-focus:'+faceId, code:'asset.unplaced',repaired:false,
+            message:zone.name+' 的朝向目标缺失，按原定位置排列，未将配件挂到其他主体上。'});
+        } else if (feature) {
           face=[feature.position[0],feature.position[2]];
           facingLinks.add(feature.referenceId);
         }
@@ -4484,7 +4501,8 @@ function executeMapCodePlanInternal(
       const referenceId = codePlacementReference(placements.length);
       const requestedAssetId = typeof input.assetId === 'string' && input.assetId.trim() ? libraryId(input.assetId.trim()) : null;
       if (requestedAssetId && skippedHandles.has(requestedAssetId)) { skippedLoose++; return ''; }
-      if (requestedAssetId && isCodeMissingAsset(requestedAssetId)) return referenceId;
+      if (absent.has(parentId)) return absentHandle();
+      if (requestedAssetId && isCodeMissingAsset(requestedAssetId)) return isManduckDraft ? absentHandle() : referenceId;
       let assetId = requestedAssetId;
       if (assetId && !assetById.has(assetId) && !(mode === 'discovery' && isCodeAssetPlaceholder(assetId))) {
         assetId = resolveMapCodeAssetId(input.name, assets);
@@ -4534,7 +4552,7 @@ function executeMapCodePlanInternal(
     dress(input: DressInput): string[] {
       record('dress');
       if (!input || typeof input !== 'object' || !Array.isArray(input.items) || !input.items.length) throw new Error('invalid_map_code_dress');
-      if ((skippedLoose || isManduckDraft) && input.hostId === '') return [];
+      if (((skippedLoose || isManduckDraft) && input.hostId === '') || absent.has(input.hostId)) return [];
       const hostId = cleanText(input.hostId, 120);
       const host = placements.find((placement) => placement.referenceId === hostId);
       if (!host) throw new Error('map_code_dress_host_unknown');

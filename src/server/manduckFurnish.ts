@@ -293,7 +293,8 @@ function solveZone(
     (plannedRoom ? c.role==='host' : (c.role==='screen' || c.role==='host') &&
       Math.min(c.dimensions[0],c.dimensions[2])>=3)) &&
     footprintClass(c.dimensions[0],c.dimensions[2])==='large' && (c.remaining ?? 1)>0) : feature ? [feature] : [];
-  const largeLimit=Math.min(large.length,Math.max(0,zone.target[2]-(checks?.large ?? 0)));
+  const largeSupply = large.some(c=>c.series) ? requested : large.length;
+  const largeLimit=Math.min(largeSupply,Math.max(0,zone.target[2]-(checks?.large ?? 0)));
   if (largeLimit) items.unshift(...large);
   const shallowRow = !items.length && (pattern === 'aisle' || pattern === 'stall');
   if (shallowRow) {
@@ -527,10 +528,10 @@ function solveZone(
       preference(item) < preference(best) ? item : best, base);
   };
   const repeatsDetail = (item: Furnishing, x: number, z: number) => {
-    if (!plannedRoom && !broad && feature && (item===feature ? usageOf(item)>0 : output.length-usageOf(feature)>=ordinary)) return true;
+    if (!plannedRoom && !broad && feature && (item===feature ? usageOf(item)>=largeLimit : output.length-usageOf(feature)>=ordinary)) return true;
     if ((plannedRoom || broad) && largeLimit && !item.portalOnly && !item.backing) {
       const used=output.filter(s=>large.some(a=>a.assetId===s.assetId)).length;
-      if (large.includes(item) ? usageOf(item)>0 || used>=largeLimit : output.length-used>=ordinary) return true;
+      if (large.includes(item) ? (!item.series && usageOf(item)>0) || used>=largeLimit : output.length-used>=ordinary) return true;
     }
     if (usageOf(item) >= (item.remaining ?? Infinity)) return true;
     if (compact.includes(item) && compact.reduce((n,f)=>n+usageOf(f),0)>=Math.min(zone.target[0],Math.ceil(limit*.4))) return true;
@@ -857,15 +858,33 @@ function solveZone(
     };
     const lead = pool.find(c=>c.signature);
     const series = lead?.series && !around;
-    if (directed && series && !sides.some(s=>s.role==='seat' && s.hosts?.includes(lead.assetId)) &&
-        !large.includes(lead) && limit>=4) {
-      const yaw = alongX ? (directed.sign>0 ? Math.PI : 0) : -directed.sign*Math.PI/2;
-      const block = (lead.fixed && yaw!==0) ? undefined : seatingBlock(zone,lead.dimensions,
-        Math.min(limit,lead.remaining??limit),directed,
-        (b,h,work)=>clear(b.x,b.z,b.dx,b.dz,h,work?'approach':'singleRow'),admit);
+    if (directed && series && !large.includes(lead) && limit >= 4) {
+      const yaw = alongX ? (directed.sign > 0 ? Math.PI : 0) : -directed.sign * Math.PI / 2;
+      const assigned = sides.filter(s => s.role === 'seat' && s.hosts?.includes(lead.assetId));
+      const chair = assigned.find(s => (!s.fixed || yaw === 0) && s.assetId !== lead.assetId &&
+        (s.remaining ?? Infinity) >= 4 && !fronts.some(f => f.assetId === s.assetId));
+      const [w,h,d] = lead.dimensions;
+      const [cw,ch,cd] = chair?.dimensions ?? [0,0,0];
+      const extra = chair ? cd + .24 : 0;
+      // Project a desk and its rear seat as a single footprint. The free
+      // aisle belongs to the pair. Splitting it afterwards cannot occupy it.
+      const part = (b:FloorBox, offset:number, width:number, depth:number):FloorBox => alongX
+        ? { x:b.x, z:b.z + offset * directed.sign, dx:width/2, dz:depth/2 }
+        : { x:b.x + offset * directed.sign, z:b.z, dx:depth/2, dz:width/2 };
+      const block = (lead.fixed && yaw !== 0 || assigned.length && !chair) ? undefined :
+        seatingBlock(zone, [Math.max(w,cw),Math.max(h,ch),d+extra],
+          Math.min(limit,lead.remaining??limit,chair?.remaining??limit), directed,
+          (b,height,work) => clear(b.x,b.z,b.dx,b.dz,height,work?'approach':'singleRow'),admit);
       if (block) {
-        for (const b of block.seats) add(lead,b,yaw);
+        for (const b of block.seats) {
+          add(lead, part(b,-extra/2,w,d), yaw);
+          if (chair) add(chair, part(b,(d+.24)/2,cw,cd), yaw);
+        }
         for (const w of block.work) { workspaces.push(w); reserveWork?.(w); }
+        if (!chair && sides.length) for (const b of block.seats) {
+          const slot = sideSlots(b,lead.assetId,yaw+Math.PI/2,1,yaw)[0];
+          if (slot && admit([slot.box])) add(slot.item,slot.box,slot.angle);
+        }
         placePortals();
         if (output.length<requested) notes.push('整组朝向目标，保留 '+block.rows+' 排 × '+block.columns+' 列和排间通道');
         return finish();
@@ -1046,7 +1065,7 @@ function solveZone(
     };
     // Search the whole legal row set before spending the only free position
     // on a substitute or a visual partition. Passage reservations already apply.
-    if (broad && largeLimit && limit>1) {
+    if (broad && largeLimit && limit>1 && (!lead || !large.includes(lead))) {
       for (const shell of large.filter(s=>s!==lead)) {
         if (output.length>=Math.min(limit-1,largeLimit)) break;
         placeRows(alongX,true,shell);

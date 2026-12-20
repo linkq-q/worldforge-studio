@@ -28,6 +28,7 @@ const stock = [
   unit('show', '休息区', 3.2, 1, 1.8, ['role-host']),
   unit('car', '厢式卡车', 4.1, 2, 2.2, ['role-host', 'repeatable']),
   unit('big', '开放工棚', 7.6, 3.5, 5.2, ['role-screen']),
+  unit('alt', '宽棚备选', 6, 3, 5, ['role-host']),
   unit('rare', '旧印刷机', 3.1, 1.9, 1.8, ['role-host', 'rare']),
   unit('bank', '举旗看台', 4.3, 3.2, 2.3, ['role-screen'])
 ];
@@ -241,4 +242,40 @@ it('continues an audience on the far side of a cross aisle without losing the eq
   for (const seat of seats.seats)
     for (const box of seats.work)
       expect(Math.abs(seat.x - box.x) >= seat.dx + box.dx || Math.abs(seat.z - box.z) >= seat.dz + box.dz).toBe(true);
+});
+
+it('uses the planned footprint budget for multiple matching wide shelters and protects the first choice', () => {
+  const matched = run({ series: true, signature: 'big', items: ['big'], count: 7 }, true, [12, 0, 3]);
+  expect(matched('big').length).toBe(3);
+  const single = run({ signature: 'big', items: ['big', 'alt', 'bar'], count: 5 }, true, [12, 4, 1]);
+  expect(single('big')).toHaveLength(1);
+  expect(single('alt')).toHaveLength(0);
+});
+
+it('plans a classroom as facing desk-and-chair units split by an aisle', () => {
+  const result = run({
+    series: true,
+    face: 'v',
+    signature: 'bar',
+    sets: [{ host: 'bar', companions: ['chair'] }],
+    count: 12
+  });
+  const desks = result('bar'),
+    seats = result('chair');
+  expect(desks.length).toBeGreaterThanOrEqual(8);
+  expect(seats).toHaveLength(desks.length);
+  const xs = new Set(desks.map((d) => d.transform.position[0]));
+  const zs = new Set(desks.map((d) => d.transform.position[2]));
+  expect(xs.size).toBeGreaterThanOrEqual(2);
+  expect(zs.size).toBeGreaterThanOrEqual(2);
+  expect(xs.size * zs.size).toBe(desks.length);
+  for (const desk of desks) {
+    const [x, , z] = desk.transform.position;
+    const chair = seats.find(
+      (c) =>
+        Math.abs(c.transform.position[2] - z) < 0.01 && x > c.transform.position[0] && x - c.transform.position[0] < 1.7
+    );
+    expect(chair).toBeDefined();
+    expect(Math.sin(chair!.transform.rotation[1])).toBeCloseTo(1);
+  }
 });

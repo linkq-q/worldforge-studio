@@ -13,7 +13,7 @@ import {
 } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { fillSurfaces, shuffleDressing, isAutomaticDetail, type DressingPlan } from '../src/shared/mapDressing';
-import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 
 function asset(id: string, parts: number[][], tags: string[] = []): MapAsset {
   return {
@@ -305,4 +305,63 @@ it('keeps automatic goods off flooded ground inside an open shelter', () => {
     }
   ];
   expect(fillSurfaces(m, [plan(m, 'under')], 5, 2)).toHaveLength(0);
+});
+
+it('builds only the chosen extras, preserving the intended seating axis when its landmark model is missing', async () => {
+  const m = hall('work', 0);
+  const levelDesign = JSON.stringify({
+    idea: '播音室',
+    zones: [
+      ['v', '主持台', [-24, 0, 10, 24], 0, [5, 3, 1], 22],
+      ['h', '观演区', [1, 0, 36, 22], 0, [32, 13, 0], 24]
+    ],
+    watch: [-27, 0, -4],
+    routes: [
+      ['in', 'fast', 'h', 'v'],
+      ['side', 'hide', 'h', 'v']
+    ]
+  });
+  const approvedCode = `function plan(api) {
+    api.requireAsset({key:'show',name:'主持台',prompt:'a large open host desk',dimensions:[4,2,2],tags:['role-host','carry-top']});
+    api.requireAsset({key:'extra',name:'插画卡',prompt:'a small illustrated card box',dimensions:[.24,.14,.27],tags:['role-prop']});
+    api.requireAsset({key:'skip',name:'无关配件',prompt:'a small vase',dimensions:[.24,.2,.27],tags:['role-prop']});
+    const feature=api.place({assetId:api.asset('show'),position:[-24,0,0]});
+    api.place({assetId:'work',position:[2,0,10]});
+    api.compose([{zone:'h',pattern:'aisle',series:true,signature:'bench',items:['bench'],face:feature,count:10}]);
+    api.nest([{host:'bench',at:'seat',items:[api.asset('extra')]},{host:feature,at:'top',items:['a']},{host:'block',at:'top',items:[api.asset('skip')]}]);
+  }`;
+  const requested: string[] = [];
+  const prop = asset('card', [[0, 0, 0, 0.24, 0.14, 0.27]]);
+  const result = await generateMapCodeSuggestion('播音室', m, assets, {
+    levelDesign,
+    approvedCode,
+    reuseExistingAssets: true,
+    gameplayProfile: 'manduck',
+    mode: 'generate',
+    promptMode: 'main',
+    scope: 'scene',
+    revisionMode: 'first-pass',
+    legacyApis: false,
+    spatialPolicy: 'diagnose',
+    fetchImpl: async () => {
+      throw Error('unexpected AI loop');
+    },
+    createAsset: async (req) => {
+      requested.push(req.name);
+      if (req.name === '主持台')
+        throw new Error('map_asset_generation_failed:主持台:gpt: Code execution produced no model: Unexpected number');
+      return prop;
+    }
+  });
+  expect(requested.sort()).toEqual(['主持台', '插画卡'].sort());
+  expect(result.draftFallback).toBeUndefined();
+  const out = applyMapOperations({ ...m, assets: [...assets, prop] }, result.operations);
+  const seats = out.objects.filter((o) => o.assetId === 'bench');
+  expect(seats.length).toBeGreaterThanOrEqual(4);
+  for (const o of seats) expect(Math.sin(o.transform.rotation[1])).toBeCloseTo(-1);
+  expect(out.objects.some((o) => o.assetId === 'card' && isAutomaticDetail(o))).toBe(true);
+  expect(out.objects.some((o) => o.assetId === 'a')).toBe(false);
+  expect(result.diagnostics?.some((d) => d.code === 'asset.generation-degraded' && /语法|解析/.test(d.message))).toBe(
+    true
+  );
 });
