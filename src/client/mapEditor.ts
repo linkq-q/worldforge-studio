@@ -1,4 +1,5 @@
 import { normalizeFinishChoice, type RoomFinishChoice } from '../shared/roomFinishLibrary';
+import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { normalizeUniqueObjects } from '../shared/manduckUnique';
 import type { MapCatalog } from '../shared/experiments';
 import { isPerimeterId, perimeterRequest, perimeterStyle, syncPerimeter } from '../shared/manduckPerimeter';
@@ -540,7 +541,15 @@ class MapEditor {
   private mapAiDraftDensity: number = DRAFT_DENSITY_PRESETS[0];
   private mapAiReuseExistingAssets = false;
   private mapAiStructureLibraryId = '';
-  private get mapAiLibraries(): PlanLibraries {
+  private mapAiUseSceneLibrary = true;
+  private mapAiAllowSceneLibrary = true;
+  private sceneLibraryAvailable(map: EditableMap) {
+    return isCompositionEmptyMap(map) && this.gameplayProfile(map) === 'manduck';
+  }
+  private mapAiLibraries(map: EditableMap): PlanLibraries {
+    if (this.mapAiUseSceneLibrary && this.sceneLibraryAvailable(map)) {
+      return {assetLibraryId:MANDUCK_SCENE_LIBRARY,reuseExistingAssets:this.mapAiAllowSceneLibrary};
+    }
     return {
       assetLibraryId: this.activeAssetLibraryId,
       reuseExistingAssets: this.mapAiReuseExistingAssets,
@@ -1476,8 +1485,13 @@ class MapEditor {
           this.mapAiMinNewAssets = plan.options.minNewAssets;
           this.mapAiMaxNewAssets = plan.options.maxNewAssets;
           this.mapAiDraftDensity = plan.suggestion.codePlan?.density?.per100m2 ?? DRAFT_DENSITY_PRESETS[0];
-          this.mapAiReuseExistingAssets = plan.options.reuseExistingAssets;
-          this.activeAssetLibraryId = plan.options.assetLibraryId;
+          this.mapAiUseSceneLibrary = plan.options.assetLibraryId === MANDUCK_SCENE_LIBRARY;
+          if (this.mapAiUseSceneLibrary) {
+            this.mapAiAllowSceneLibrary=plan.options.reuseExistingAssets;
+          } else {
+            this.mapAiReuseExistingAssets = plan.options.reuseExistingAssets;
+            this.activeAssetLibraryId = plan.options.assetLibraryId;
+          }
           const savedLibraries = planAssetLibraries(plan.options, plan.options.gameplayProfile);
           this.mapAiStructureLibraryId = savedLibraries.structureLibraryId ?? '';
           this.mapAiPaletteId = plan.options.paletteId;
@@ -1955,7 +1969,8 @@ class MapEditor {
     const mapAiOpen = host.querySelector<HTMLDetailsElement>('[data-inspector-section="map-ai"]')?.open ?? true;
     const advancedOpen = host.querySelector('#map-ai-code-prompt-mode')?.closest('details')?.open ?? false;
     const { assetLibraryId: planLibrary, reuseExistingAssets: planReuse, structureLibraryId } =
-      planAssetLibraries(this.pendingCode ?? this.mapAiLibraries, this.gameplayProfile(map));
+      planAssetLibraries(this.pendingCode ?? this.mapAiLibraries(map), this.gameplayProfile(map));
+    const sceneLibrary = this.sceneLibraryAvailable(map);
     const structureLibraries = this.state.assetLibraries.filter(library => library.id !== planLibrary);
     const layoutHtml = map.sceneMode === 'indoor' ? '' : this.renderMapLayoutHtml(map);
     if (layoutHost) layoutHost.innerHTML = layoutHtml;
@@ -2076,13 +2091,14 @@ class MapEditor {
           </label>
           <label class="field compact">
             <span>本次使用的资产库</span>
-            <select id="map-ai-asset-library" ${this.state.busy || this.state.assetLibraries.length === 0 ? 'disabled' : ''}>
-              ${this.state.assetLibraries.length === 0 ? '<option value="">尚未创建资产库</option>' : this.state.assetLibraries.map((library) => `
+            <select id="map-ai-asset-library" ${this.state.busy || (!sceneLibrary && !this.state.assetLibraries.length) ? 'disabled' : ''}>
+              ${sceneLibrary ? `<option value="${MANDUCK_SCENE_LIBRARY}" ${planLibrary===MANDUCK_SCENE_LIBRARY?'selected':''}>曼德鸭 · 实装场景与建筑</option>` : ''}
+              ${!sceneLibrary && !this.state.assetLibraries.length ? '<option value="">尚未创建资产库</option>' : this.state.assetLibraries.map((library) => `
                 <option value="${library.id}" ${library.id === planLibrary ? 'selected' : ''}>${escapeHtml(library.name)} · ${library.assetIds.length} 个</option>
               `).join('')}
             </select>
           </label>
-          ${compositionAvailable && this.gameplayProfile(map) === 'manduck' && planReuse && planLibrary ? `
+          ${compositionAvailable && this.gameplayProfile(map) === 'manduck' && planReuse && planLibrary && planLibrary!==MANDUCK_SCENE_LIBRARY ? `
           <label class="field compact">
             <span>附加建筑库（仅成套楼梯和地台）</span>
             <select id="map-ai-structure-library" ${this.state.busy || !structureLibraries.length ? 'disabled' : ''}>
@@ -2270,7 +2286,9 @@ class MapEditor {
       });
     }
     host.querySelector<HTMLInputElement>('#map-ai-reuse-assets')?.addEventListener('change', (event) => {
-      this.mapAiReuseExistingAssets = (event.target as HTMLInputElement).checked;
+      const checked=(event.target as HTMLInputElement).checked;
+      if (planLibrary===MANDUCK_SCENE_LIBRARY) this.mapAiAllowSceneLibrary=checked;
+      else this.mapAiReuseExistingAssets=checked;
       this.renderMapAiPanel();
     });
     host.querySelector<HTMLSelectElement>('#map-ai-structure-library')?.addEventListener('change', (event) => {
@@ -2305,7 +2323,12 @@ class MapEditor {
       this.renderMapAiPanel();
     });
     host.querySelector<HTMLSelectElement>('#map-ai-asset-library')?.addEventListener('change', async (event) => {
-      await this.selectAssetLibrary((event.target as HTMLSelectElement).value);
+      const selected=(event.target as HTMLSelectElement).value;
+      if (sceneLibrary) this.mapAiUseSceneLibrary=selected===MANDUCK_SCENE_LIBRARY;
+      if (selected!==MANDUCK_SCENE_LIBRARY) {
+        await this.selectAssetLibrary(selected);
+        if (sceneLibrary) this.mapAiReuseExistingAssets=planReuse;
+      }
       this.renderPanels();
     });
     const updateAssetRange = (changed: 'min' | 'max') => {
@@ -3236,7 +3259,7 @@ class MapEditor {
     this.clearCodePlanPreview();
     this.startMapAgentProgressTimer();
     const stageName = map.sceneMode === 'indoor' ? '室内功能规划' : '室外灰盒构图';
-    const libraries = planAssetLibraries(this.mapAiLibraries, this.gameplayProfile(map));
+    const libraries = planAssetLibraries(this.mapAiLibraries(map), this.gameplayProfile(map));
     this.setBusy(true, `AI 正在生成${stageName}与资产清单...`);
     this.renderMapAiPanel();
     try {
@@ -3345,7 +3368,7 @@ class MapEditor {
     this.mapAgentProgress = [];
     this.clearCodePlanPreview();
     this.startMapAgentProgressTimer();
-    const libraries = planAssetLibraries(approved ?? this.mapAiLibraries, mode === 'generate' ? this.gameplayProfile(map) : undefined);
+    const libraries = planAssetLibraries(approved ?? this.mapAiLibraries(map), mode === 'generate' ? this.gameplayProfile(map) : undefined);
     const previousSuggestion = mode === 'refine' ? this.mapAiSuggestion : null;
     const comparisonMap = mode === 'refine' && this.mapAiPreviewMap ? this.mapAiPreviewMap : map;
     let livePreviewWork = Promise.resolve();

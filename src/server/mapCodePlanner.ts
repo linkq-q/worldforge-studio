@@ -56,6 +56,7 @@ import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
+import { libraryIndex, sceneEntry, selectSceneAssets } from './manduckSelection';
 import { galleryGuide, galleryPlate, type GalleryRequest } from './manduckGallery';
 import { compileManduckSpace } from './manduckSpace';
 import { normalizeUniqueObjects, uniqueObjectsPrompt } from '../shared/manduckUnique';
@@ -971,7 +972,7 @@ async function generateMapCodeInner(
   if (manduck) map = { ...map, playerHeight: MANDUCK_STANDING.height, playerRadius: MANDUCK_STANDING.radius };
   const assetRange = normalizeMapAiNewAssetRange(options.minNewAssets, options.maxNewAssets);
   const reusableIds = options.reusableAssetIds ? new Set(options.reusableAssetIds) : null;
-  const reusableAssets = requestMode === 'refine'
+  const availableAssets = requestMode === 'refine'
     ? selectRefinePromptAssets(map, assets, prompt, options)
     : options.reuseExistingAssets === true
     ? assets.filter((asset) => (
@@ -980,8 +981,10 @@ async function generateMapCodeInner(
         && asset.libraryMetadata?.enabled !== false
       ))
     : [];
+  const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets) : [];
+  const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
-    new Set(reusableAssets.filter(a=>!isBuildingModule(a)).map(a=>a.id)).size,assetRange.max);
+    new Set(availableAssets.filter(a=>!isBuildingModule(a)).map(a=>a.id)).size,assetRange.max);
   const roomFinishes = manduck && indoorRoom ? normalizeFinishChoice(options.roomFinishes) : undefined;
   const buildPerimeter = manduck && map.sceneMode === 'outdoor' && options.revisionMode !== 'first-pass';
   let levelDesign: string | undefined;
@@ -994,6 +997,7 @@ async function generateMapCodeInner(
       { role: 'system', content: [
         '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，不用 Markdown。最多 1500 字符。',
         planShape,
+        shelf.length ? '库存目录stockIndex每行是用途键、款数和名称举例。可在策划 JSON 顶层加 stock 数组，选最多5个相关用途键，优先承载家具和配套小件。别为用库存改变主题，独特主角可新建。' : '',
         indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : '',
         flightBrief,
         manduckTerrainBrief(map,prompt,'plan'),
@@ -1006,16 +1010,17 @@ async function generateMapCodeInner(
         theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
         mode: map.sceneMode, width: size[0], height: size[1], depth: size[2], seed: map.seed,
         newAssetRange: assetRange, variety, reuse: !!options.reuseExistingAssets,
+        ...(shelf.length?{stockIndex:shelf}:{}),
         minimumInstances: requested?.min,
         referenceInstancesPer100m2: indoorRoom ? density : undefined,
         maximumInstances: requested?.max,
         outdoorDensityPer100UsableM2: !indoorRoom ? density : undefined,
         player: MANDUCK_STANDING,
-        ...(indoorRoom ? { floorCenter:indoorRoom.position, openings:indoorRoom.openings, ...designInventory(reusableAssets,groundArea) } : {
+        ...(indoorRoom ? { floorCenter:indoorRoom.position, openings:indoorRoom.openings, ...designInventory(designAssets,groundArea) } : {
           terrain: canShapeManduckGround(map,prompt)
             ? 'Choose broad continuous slopes for natural hills, ski runs and skate bowls. Plan representative elevations per activity, allow flat building pads. Otherwise use terrace ground at n + 0.5 m. Never divide the whole map into straight parallel stripes.'
             : isTerraceTerrain(map) ? 'terrace: 1m steps; plan walkable groundY = n + 0.5 m for integer n within standing clearance; sub-step relief may disappear' : 'continuous',
-          ...designInventory(reusableAssets, size[0] * size[2])
+          ...designInventory(designAssets, size[0] * size[2])
         })
       }) }
     ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.45,
@@ -1025,6 +1030,8 @@ async function generateMapCodeInner(
     if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
   }
   const intentText = prompt+' '+(options.focusPrompt ?? '');
+  const reusableAssets=shelf.length ? selectSceneAssets(availableAssets,!!indoorRoom,intentText,levelDesign) : availableAssets;
+  if(shelf.length) recordGenerationTrace('map.library',{available:availableAssets.length,shortlist:reusableAssets.map(a=>a.id)});
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
     manduckIntent: intentText,
     dressingSeed: options.layoutPreferences?.dressingSeed ?? Math.floor(Math.random()*0x100000000),
@@ -6396,11 +6403,12 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
   const byId = new Map([...handles].map(([alias,id])=>[id,alias]));
   const grouped=pools && recommended ? manduckStock(assets) : new Map<string,MapAsset[]>();
   const members=new Set([...grouped.values()].flat());
-  const rows=assets.filter(a=>!members.has(a)).map(asset => {
+  const rows=assets.filter(a=>!members.has(a) && !(recommended && sceneEntry(a) && assetKit(a))).map(asset => {
     if (recommended) {
       const {sizeClass,dimensions} = assetPlacementSize(asset);
       const actual = footprintClass(dimensions[0],dimensions[2]);
-      const tags = withAssetSlots(asset, [...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])]);
+      const tags = withAssetSlots(asset, [...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])])
+        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted)/.test(t));
       return JSON.stringify([byId.get(asset.id) ?? asset.id,asset.name,...dimensions.map(contextNumber),
         actual[0].toUpperCase(),sizeClass[0].toUpperCase(),Math.round(assetVisualDetail(asset).detail*3),...[...new Set(['role-'+assetSpatialRole(asset),...tags])]]);
     }
@@ -6414,7 +6422,8 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       rows.push('stock '+key);
       for(const asset of list){
         const {dimensions}=assetPlacementSize(asset);
-        const tags=[...new Set([...asset.tags??[],...asset.libraryMetadata?.tags??[]])].filter(t=>!t.startsWith('use-')&&!t.startsWith('role-'));
+        const tags=[...new Set([...asset.tags??[],...asset.libraryMetadata?.tags??[]])].filter(t=>!t.startsWith('use-')&&!t.startsWith('role-')&&
+          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted)/.test(t)));
         rows.push(JSON.stringify([byId.get(asset.id)??asset.id,asset.name,...dimensions.map(contextNumber),
           Math.round(assetVisualDetail(asset).detail*3),...tags]));
       }

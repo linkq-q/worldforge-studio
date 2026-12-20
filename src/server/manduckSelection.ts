@@ -1,0 +1,118 @@
+import type { MapAsset } from '../shared/map';
+import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
+import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
+
+export function sceneEntry(asset: MapAsset) {
+  return asset.libraryId === MANDUCK_SCENE_LIBRARY;
+}
+const family = (a: MapAsset) => a.tags?.find((t) => t.startsWith('use-'))?.slice(4) ?? 'common';
+
+function title(asset: MapAsset) {
+  return asset.name
+    .split(/[\/｜]/)
+    .at(-1)!
+    .split('·')[0]
+    .trim()
+    .replace(/\s*[A-D\d]$/, '');
+}
+
+// The planning request sees the index. Only the layout request receives concrete
+// handles and dimensions. Keep the shortlist independent of library enumeration
+// order to make discovery, approval and final execution agree.
+export function libraryIndex(assets: readonly MapAsset[]) {
+  const names = new Map<string, Set<string>>();
+  for (const a of assets) {
+    if (!sceneEntry(a) || assetKit(a) || assetSpatialRole(a) === 'structure') continue;
+    const key = family(a);
+    const values = names.get(key) ?? new Set<string>();
+    values.add(title(a));
+    names.set(key, values);
+  }
+  return [...names]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => {
+      const all = [...v].sort();
+      return [
+        k,
+        all.length,
+        ...Array.from({ length: Math.min(4, all.length) }, (_, j) => all[Math.floor((j * all.length) / 4)])
+      ];
+    });
+}
+
+function requested(text?: string): string[] {
+  if (!text) return [];
+  try {
+    const input = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    if (Array.isArray(input?.stock)) return input.stock.filter((v: unknown) => typeof v === 'string').slice(0, 5);
+  } catch {
+    /* older free-form plan */
+  }
+  return [];
+}
+
+function affinity(label: string, brief: string) {
+  if (label.length < 2) return 0;
+  if (brief.includes(label)) return 9;
+  // Exact phrases only. A single character like 车 or 木 is too ambiguous.
+  let best = 0;
+  for (let n = 2; n <= Math.min(label.length, 5); n++) {
+    let found = false;
+    for (let j = 0; j + n <= label.length; j++) {
+      if (brief.includes(label.slice(j, j + n))) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) break;
+    best = n;
+  }
+  return best;
+}
+
+export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, intent: string, design?: string) {
+  const incoming = assets.filter((a) => !sceneEntry(a) || assetKit(a));
+  const choices = requested(design);
+  const brief = intent + ' ' + (design ?? '');
+  const ranked = assets
+    .flatMap((a) => {
+      if (!sceneEntry(a) || assetKit(a)) return [];
+      const role = assetSpatialRole(a),
+        tags = a.tags ?? [],
+        group = family(a);
+      if (
+        role === 'structure' ||
+        role === 'terrain' ||
+        tags.includes('place-ceiling') ||
+        (!indoor && tags.includes('place-wall'))
+      )
+        return [];
+      const label = title(a),
+        match = affinity(label, brief),
+        k = choices.indexOf(group);
+      const portable =
+        role === 'host' ||
+        role === 'seat' ||
+        role === 'screen' ||
+        tags.some((t) => t.startsWith('carry-') || t === 'wall-mounted');
+      if (k < 0 && !match && !portable) return [];
+      if (indoor && tags.some((t) => t === 'place-soil' || t === 'place-water') && match === 0) return [];
+      const score = match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
+      return [{ a, role, label, group, score, match }];
+    })
+    .sort((a, b) => b.score - a.score || a.a.id.localeCompare(b.a.id));
+  const counts = new Map<string, number>(),
+    labels = new Set<string>();
+  const selected: MapAsset[] = [];
+  for (const { a, role, label, group, match } of ranked) {
+    if (labels.has(label)) continue;
+    const key = group + '.' + role;
+    const count = counts.get(key) ?? 0;
+    if (count >= (match >= 3 ? 10 : role === 'detail' ? 8 : role === 'anchor' ? 4 : 6)) continue;
+    counts.set(key, count + 1);
+    labels.add(label);
+    selected.push(a);
+    if (selected.length >= 72) break;
+  }
+  return [...incoming, ...selected];
+}

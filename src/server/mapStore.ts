@@ -2,6 +2,8 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 
 import { constants as fsConstants } from 'node:fs';
 import { bundledProp } from './manduckProps';
 import { bundledWall } from './manduckWalls';
+import { bundledSceneAsset, manduckSceneLibrary } from './manduckLibrary';
+import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { isPerimeterId, perimeterStyle } from '../shared/manduckPerimeter';
 import path from 'node:path';
 import {
@@ -610,7 +612,7 @@ export class MapStore {
   }
 
   async loadAsset(id: string): Promise<MapAsset> {
-    const preset = bundledWall(id) ?? bundledProp(id);
+    const preset = bundledWall(id) ?? bundledProp(id) ?? bundledSceneAsset(id);
     if (preset) return preset;
     const text = await readFile(this.assetPath(id), 'utf8');
     return normalizeAsset(JSON.parse(text) as Partial<MapAsset>);
@@ -823,6 +825,7 @@ export class MapStore {
   }
 
   async listAssetLibraryAssets(id: string): Promise<MapAsset[]> {
+    if (id===MANDUCK_SCENE_LIBRARY) return manduckSceneLibrary();
     const library = await this.loadAssetLibrary(id);
     const assets = await Promise.all(library.assetIds.map((assetId) => this.loadAsset(assetId).catch(() => null)));
     return assets.filter((asset): asset is MapAsset => Boolean(asset));

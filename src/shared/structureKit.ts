@@ -24,6 +24,7 @@ export function structureKits(assets: readonly MapAsset[]): StructureKit[] {
 // Colour descriptions for the bundled architectural families. Unfamiliar
 // kits still keep the author's names and tags, and require no registration.
 const finishes: Record<string,[string,RegExp]> = {
+  'kit-museum':['胡桃木梁、细木栏与黄铜包边，展厅与公共室内',/展厅|博物馆|画廊|演讲厅|讲堂|gallery|museum/],
   'kit-day':['象牙白板、薄荷青边条、浅木压顶，明亮的公共服务设施',/医院|医务|诊所|诊疗|门诊|药局|医疗|实验室|洁净|化验|clinic|hospital|laboratory/],
   'kit-spa':['桧木板、苔竹收边和透纸格，温泉与洗浴休息空间',/温泉|浴场|浴室|浴池|汤泉|汤屋|澡堂|竹庭|onsen|bathhouse|\bspa\b/],
   'kit-stage':['暗酒红绒面、深胡桃木与米金线脚，演出空间',/戏院|戏剧|剧场|剧院|舞台|音乐厅|歌舞厅|theat(?:er|re)|stage|opera/],
@@ -66,7 +67,7 @@ export function matchStructureKit(kits: readonly StructureKit[], theme: string) 
     }
     if (hits > score) { best = kit; score = hits; }
   }
-  return score===0 ? kits.find(k=>k.id==='kit-loft') ?? best : best;
+  return score===0 ? kits.find(k=>k.id==='kit-museum') ?? kits.find(k=>k.id==='kit-loft') ?? best : best;
 }
 
 /** Kit decks use panel fitting, keeping concave outlines and stair openings. */

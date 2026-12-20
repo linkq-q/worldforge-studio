@@ -1,0 +1,56 @@
+import { describe, it, expect } from 'vitest';
+import { MANDUCK_SCENE_LIBRARY } from '../src/shared/manduckLibrary';
+import { assetKit } from '../src/shared/mapAssetMetadata';
+import { matchStructureKit, structureKits } from '../src/shared/structureKit';
+import { MapStore } from '../src/server/mapStore';
+import { libraryIndex, selectSceneAssets } from '../src/server/manduckSelection';
+import { manduckSceneLibrary } from '../src/server/manduckLibrary';
+
+describe('read-only scene library', () => {
+  const assets = manduckSceneLibrary();
+  it('isolates the shipped models from saved maps and from any changes to returned data', async () => {
+    const store = new MapStore();
+    const batch = await store.listAssetLibraryAssets(MANDUCK_SCENE_LIBRARY);
+    expect(batch.length).toBeGreaterThanOrEqual(593);
+    expect(batch.some(a=>a.name.includes('便器')&&a.tags?.includes('role-anchor'))).toBe(true);
+    const seats = selectSceneAssets(batch,true,'观众席','{"stock":["theater","classroom","washroom"]}');
+    expect(seats.some(a=>a.name.includes('三联阶梯')&&a.tags?.includes('carry-seat'))).toBe(true);
+    expect(seats.some(a=>a.name.includes('烘手机')&&a.tags?.includes('wall-mounted'))).toBe(true);
+    expect(new Set(batch.map((a) => a.id.slice(6, 14))).size).toBe(batch.length);
+    expect(batch.every((a) => a.prompt === '' && a.colliderPlan && a.modelJson)).toBe(true);
+    const a = batch.find((a) => a.name === '深木柴棚')!;
+    a.name = '改名';
+    a.tags!.pop();
+    expect(await store.loadAsset(a.id)).toEqual(assets.find((b) => b.id === a.id));
+  });
+  it('selects coherent stock without leaking the whole catalogue to the planner', () => {
+    const index = libraryIndex(assets);
+    expect(index.some((row) => row[0] === 'farm')).toBe(true);
+    expect(JSON.stringify(index).length).toBeLessThan(3600);
+    const other = { ...assets[0], id: 'private', libraryId: 'library-other' };
+    const choose = (entries: typeof assets) =>
+      selectSceneAssets(entries, false, '丰收农庄，深木柴棚和田地', '{"stock":["farm","livestock","food"]}');
+    const selected = choose([...assets, other]);
+    expect(selected.filter((a) => !assetKit(a)).length).toBeLessThanOrEqual(73);
+    expect(selected.some((a) => a.name === '深木柴棚')).toBe(true);
+    expect(selected.some((a) => a.name.includes('猛犸象'))).toBe(false);
+    expect(selected).toContain(other);
+    expect(
+      choose([...assets, other].reverse())
+        .filter((a) => !assetKit(a))
+        .map((a) => a.id)
+    ).toEqual(selected.filter((a) => !assetKit(a)).map((a) => a.id));
+    const furniture = selectSceneAssets(assets, true, '古籍办公室', '早期的文字策划');
+    expect(furniture.some((a) => a.name.includes('书桌'))).toBe(true);
+    expect(furniture.some((a) => a.tags?.includes('place-water'))).toBe(false);
+  });
+  it('supplies real paired gallery parts, even when no custom asset library exists', () => {
+    const kits = structureKits(assets);
+    const publicRoom = matchStructureKit(kits, '讲堂')!;
+    expect(publicRoom.id).toBe('kit-museum');
+    expect(publicRoom.parts.rail?.name).toContain('木栏');
+    expect(publicRoom.parts.deck?.name).toContain('楼板');
+    expect(publicRoom.parts.stairs?.name).toContain('楼梯');
+    expect(kits.length).toBeGreaterThan(6);
+  });
+});
