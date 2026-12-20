@@ -886,7 +886,9 @@ function solveZone(
           if (slot && admit([slot.box])) add(slot.item,slot.box,slot.angle);
         }
         placePortals();
-        if (output.length<requested) notes.push('整组朝向目标，保留 '+block.rows+' 排 × '+block.columns+' 列和排间通道');
+        const tapered = block.rows * block.columns !== block.seats.length;
+        if (output.length<requested || tapered) notes.push('整组朝向目标，保留 '+block.rows+
+          (tapered ? ' 排、最宽 '+block.columns+' 列，边排对称收短，共 '+block.seats.length+' 组' : ' 排 × '+block.columns+' 列')+'和排间通道');
         return finish();
       }
       notes.push('未找到能连通的多排多列整块位置，改试短排');

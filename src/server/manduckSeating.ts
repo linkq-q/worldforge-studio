@@ -75,6 +75,35 @@ export function seatingBlock(
             (gap > 1 && n > 1 ? 0.22 : 0) -
             Math.max(0, spread - (rows.length - 1) * stride) * 0.02;
           proposals.push({ score, columns, rows: rows.length });
+          // A side aisle may clip the tips of a bank. Keep the rectangular
+          // centre and extend it only in complete, centred pairs at its ends.
+          let spare = Math.floor((limit - rows.length * width) / 2);
+          if (n < 2 || !spare || rows.length === 9) continue;
+          const ends = [
+            slots.filter((s) => s.v <= rows[0].v - stride + 1e-6).at(-1),
+            slots.find((s) => s.v >= rows.at(-1)!.v + stride - 1e-6)
+          ]
+            .filter((s) => s && s.pairs.length < n)
+            .sort((a, b) => b!.pairs.length - a!.pairs.length);
+          if (!ends.length) continue;
+          const extended = columns.map((c) => ({ u: c.u, seats: c.seats.slice(), work: c.work.slice() }));
+          let added = 0,
+            count = 0;
+          for (const edge of ends) {
+            if (!spare || !edge || rows.length + added >= 9) break;
+            const gap = Math.min(Math.abs(edge.v - rows[0].v), Math.abs(edge.v - rows.at(-1)!.v));
+            if (gap > stride + 1.8) continue;
+            const pairs = Math.min(edge.pairs.length, spare);
+            for (let i = 0; i < pairs * 2; i++) {
+              extended[i].seats.push(edge.pairs[i >> 1].seats[i % 2]);
+              extended[i].work.push(edge.pairs[i >> 1].front[i % 2]);
+            }
+            spare -= pairs;
+            count += pairs * 2;
+            added++;
+          }
+          if (added)
+            proposals.push({ score: score + count - 0.85 * added, columns: extended, rows: rows.length + added });
         }
       }
     }

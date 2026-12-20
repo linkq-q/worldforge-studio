@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { furnishZone, type FloorBox } from '../src/server/manduckFurnish';
+import { crossesFloorBox, furnishZone, type FloorBox } from '../src/server/manduckFurnish';
 import { compileManduckSpace } from '../src/server/manduckSpace';
 import { seatingBlock } from '../src/server/manduckSeating';
 import type { ManduckZone } from '../src/shared/manduckPlan';
@@ -278,4 +278,37 @@ it('plans a classroom as facing desk-and-chair units split by an aisle', () => {
     expect(chair).toBeDefined();
     expect(Math.sin(chair!.transform.rotation[1])).toBeCloseTo(1);
   }
+});
+
+it('keeps several aligned columns and tapers the ends around a diagonal approach', () => {
+  const zone = { x: 0, z: 1.16, width: 32, depth: 14 } as ManduckZone;
+  const clear = (b: FloorBox) => {
+    const cut: [number, number][] = [
+      [-20, 1],
+      [0, 1.16],
+      [0, -8.625],
+      [23, 0],
+      [0, 11.16],
+      [0, 1.16]
+    ];
+    return cut.slice(1).every((to, i) => !crossesFloorBox(b.x, b.z, b.dx + 0.8, b.dz + 0.8, cut[i], to));
+  };
+  const block = seatingBlock(
+    zone,
+    [3.85, 1.35, 1.55],
+    17,
+    { rowX: true, sign: 1, toward: -11 },
+    (b, _, work) => work || clear(b),
+    () => true
+  )!;
+  expect(block.seats.length).toBeGreaterThanOrEqual(16);
+  expect(block.seats.length).toBeLessThanOrEqual(17);
+  expect(block.rows).toBeGreaterThanOrEqual(3);
+  expect(block.columns).toBeGreaterThanOrEqual(4);
+  expect(block.seats.every(clear)).toBe(true);
+  expect(block.seats.every((b) => block.seats.some((c) => b.z === c.z && b.x === -c.x))).toBe(true);
+  expect(block.seats.every((b) => block.seats.some((c) => b.z !== c.z && b.x === c.x))).toBe(true);
+  for (const b of block.seats)
+    for (const t of block.work)
+      expect(Math.abs(b.x - t.x) >= b.dx + t.dx || Math.abs(b.z - t.z) >= b.dz + t.dz).toBe(true);
 });
