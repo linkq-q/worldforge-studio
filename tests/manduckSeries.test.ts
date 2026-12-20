@@ -21,6 +21,9 @@ function unit(id: string, name: string, w: number, h: number, d: number, tags: s
   };
 }
 const stock = [
+  unit('tool', '带轮工具斗', 1.1, 1.0, 2.15, ['role-prop','no-carry','cart']),
+  unit('bench', '双人长凳', 2.6, .95, .75, ['role-seat','carry-seat']),
+  unit('lead', '大会主台', 5, 3, 4, ['role-anchor']),
   unit('pew', '旁听排椅', 4, 1.3, 1.6, ['role-host']),
   unit('sign', '独立灯牌', 3, 1.6, 1.6, ['role-screen']),
   unit('bar', '工作台', 3, 1, 1.8, ['role-host']),
@@ -363,4 +366,78 @@ it('accepts the final station when the whole row rounds to the requested integer
   const seats=[{assetId:'unit',series:true,dimensions:[3.4,1.48,1.52] as [number,number,number]}];
   expect(stationBudget(map,zone,seats,[],22,0,0)).toBe(18);
   expect(stationBudget(map,{...zone,cover:0},seats,[],22,0,0)).toBe(0);
+});
+
+// The same bench can be the main unit of a waiting area, not just the
+// sidekick of a table. These are the measured dimensions of a shipped bench.
+it('seats visitors at explicitly repeated islands without promoting loose chairs', () => {
+  const benches = run({ pattern: 'island', series: true, signature: 'bench', items: ['bench'], count: 6 });
+  expect(benches('bench').length).toBeGreaterThanOrEqual(4);
+  const loose = ensemble(`
+    api.place({assetId:"bar",position:[3,0,0],role:"functional"});
+    api.compose([{zone:"z",pattern:"island",items:["chair"],count:6}]);
+  `);
+  expect(loose('chair')).toHaveLength(0);
+});
+
+function ensemble(plan: string) {
+  const size: [number,number,number] = [60,13.5,28.32];
+  const map = createEmptyMap('展厅','test',size,'voxel','indoor',size);
+  const result = executeMapCodePlan('function plan(api){'+plan+'}', map, stock, {
+    scope:'scene', promptMode:'main', legacyApis:false, requestMode:'generate', manduckIntent:'展演',
+    levelDesign: JSON.stringify({
+      idea:'分组展示',
+      zones:[['z','合奏区',[0,0,32,12],0,[18,12,1],21],['v','休息区',[0,10,32,6],0,[6,4,0],15]],
+      watch:[-12,0,10],
+      routes:[['rush','fast','z','v'],['back','hide','z','v']]
+    }), spatialPolicy:'diagnose'
+  });
+  const placed=applyMapOperations({...map,assets:stock},result.operations).objects;
+  return (id:string)=>placed.filter(x=>x.assetId===id);
+}
+
+it('uses an explicitly named service counter for an island without promoting every counter to a landmark', () => {
+  const placed=ensemble(`
+    const ticket=api.place({assetId:"bar",position:[3,0,0],role:"functional"});
+    api.compose([{zone:"z",around:ticket,pattern:"island",series:true,signature:"bench",items:["bench"],count:6}]);
+  `);
+  expect(placed('bench').length).toBeGreaterThanOrEqual(2);
+  for(const obj of placed('bench')){
+    const [x,,z]=obj.transform.position, yaw=obj.transform.rotation[1];
+    expect(((3-x)*Math.sin(yaw)-z*Math.cos(yaw))/Math.hypot(3-x,z)).toBeGreaterThan(.68);
+  }
+});
+
+it('keeps distinct sections facing a shared target when all their modules cannot fit', () => {
+  const placed=ensemble(`
+    const goal=api.place({assetId:"lead",position:[0,0,-4],role:"functional"});
+    api.compose([
+      {zone:"z",pattern:"aisle",series:true,signature:"pew",items:["pew"],count:13,face:goal},
+      {zone:"z",pattern:"aisle",series:true,signature:"show",items:["show"],count:6,face:goal},
+      {zone:"z",pattern:"island",around:goal,items:["bar"],count:2,face:goal}
+    ]);
+  `);
+  expect(placed('pew').length).toBeGreaterThanOrEqual(4);
+  expect(placed('show').length).toBeGreaterThanOrEqual(2);
+  expect(placed('bar').length).toBeGreaterThanOrEqual(1);
+  const area=placed('pew').length*6.4+placed('show').length*5.76+placed('bar').length*5.4+20;
+  expect(area).toBeLessThanOrEqual(32*12*.215);
+});
+
+// A named outdoor bench can carry an island. Optional service props differ
+// from a matching chair on each side of the same table.
+it('keeps repeated low outdoor seating when a named island has no table', () => {
+  const rows=run({pattern:'island',series:true,signature:'bench',items:['bench'],count:5},true);
+  expect(rows('bench').length).toBeGreaterThanOrEqual(3);
+});
+
+it('avoids framing every workstation with a duplicate non-carrier while preserving paired chairs', () => {
+  const series = (side:string) => run({pattern:'island', series:true, signature:'bar',
+    sets:[{host:'bar',companions:[side]}],count:6},true);
+  const equipment = series('tool');
+  expect(equipment('bar').length).toBeGreaterThanOrEqual(4);
+  expect(equipment('tool').length).toBeGreaterThan(0);
+  expect(equipment('tool').length).toBeLessThanOrEqual(equipment('bar').length);
+  const dining = series('chair');
+  expect(dining('chair').length).toBeGreaterThan(dining('bar').length);
 });

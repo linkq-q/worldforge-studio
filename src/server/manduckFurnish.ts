@@ -278,12 +278,13 @@ function solveZone(
   const orderedRoom = map.sceneMode === 'indoor' && map.room && checks?.space &&
     (decks || Math.abs(zone.y - map.room.position[1]) < .5) && pattern !== 'wall';
   const plannedRoom=!!orderedRoom && !!checks?.limitRepeats;
-  if (rowsOnly || orderedRoom && (pattern === 'aisle' || around) || directed && pattern !== 'wall') {
-    // A small seat needs an intentional series, e.g. rows facing a stage.
-    // Loose chairs remain companions even if the broad furniture is missing.
-    fronts.push(...valid.filter(c => !c.backing && !c.companion && c.role === 'seat' &&
-      (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom)));
-  }
+  // A waiting island can be a run of benches even with no stage or table.
+  // Only a named group may promote seats. Loose chairs remain companions.
+  const facingSeats = rowsOnly || orderedRoom && (pattern === 'aisle' || around) || directed && pattern !== 'wall';
+  fronts.push(...valid.filter(c => !c.backing && !c.companion && !c.portalOnly && c.role === 'seat' && (
+    facingSeats && (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom) ||
+    checks?.cadence && c.series && c.signature && pattern === 'island'
+  )));
   let items = fronts.filter(({ dimensions:[w,,d] }) => footprintClass(w,d) === 'medium');
   // An explicitly budgeted large station must not be silently filtered out
   // just because it is a little over the 25 m² medium denominator.
@@ -640,6 +641,9 @@ function solveZone(
         if (horizontal ? dz > host.dz : dx > host.dx) continue;
         const x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
         const z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
+        // The first side is still tentative and isn't in the occupied list yet.
+        if (item.spacing && slots.some(p => p.item.assetId === item.assetId &&
+            Math.hypot(p.box.x - x, p.box.z - z) < item.spacing!)) continue;
         if (avoidRepeat(item,x,z) || !clear(x,z,dx,dz,h,street?'singleRow':'normal') || Math.abs(floor(x,z)-floor(host.x,host.z)) > .25) continue;
         slots.push({item, box:{x,z,dx,dz},angle});
         break;

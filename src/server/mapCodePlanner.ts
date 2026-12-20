@@ -51,7 +51,7 @@ import { hangingSites, type HangingRequest } from './manduckHanging';
 import { fillSurfaces } from '../shared/mapDressing';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
-import { fieldRow, rowCrop, stationBudget, vehicle } from './manduckActivity';
+import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { islandFocus } from './manduckIsland';
@@ -1996,6 +1996,7 @@ function executeMapCodePlanInternal(
   const reservedBy = new Map<string,string>();
   const sharedSeries = new Set<string>();
   const otherFocus = new WeakMap<FurnishInput, Point2>();
+  const sectionSpace = new WeakMap<FurnishInput, number>();
   const visualDetails = new Map<string, ReturnType<typeof assetVisualDetail>>();
   let designSemantics = spatialPlan ? manduckGroups(spatialPlan,map.box.size) : map.designSemantics;
   let designCallCount = spatialPlan ? 1 : 0;
@@ -2242,7 +2243,7 @@ function executeMapCodePlanInternal(
   const hanging:HangingRequest[]=[];
   const stationCounts=new Map<string,number>();
   let skippedLoose = 0;
-  const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false) => {
+  const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false, focus?:string) => {
     const occupied: FloorBox[] = existingVisualAabbs().map(({min,max})=>({
       x:(min[0]+max[0])/2,z:(min[2]+max[2])/2,dx:(max[0]-min[0])/2,dz:(max[2]-min[2])/2
     }));
@@ -2294,9 +2295,11 @@ function executeMapCodePlanInternal(
         const size=footprintClass(width,depth);
         if (size==='medium') existing++;
         if (size==='large') large++;
-        if (indoorRoom && isManduckDraft && !physicalOnly && !p.roomOpeningId && Math.abs(p.position[1]-zone.y)<.1 &&
-            assetSpatialRole(sourceByAssetId.get(p.assetId) ?? assetById.get(p.assetId) ?? {})==='anchor') {
-          anchors.set(p.referenceId,box);
+        if (indoorRoom && isManduckDraft && !physicalOnly && !p.roomOpeningId && Math.abs(p.position[1]-zone.y)<.1) {
+          const role=assetSpatialRole(sourceByAssetId.get(p.assetId) ?? assetById.get(p.assetId) ?? {});
+          // A counter can be the explicitly named centre of a group. It must
+          // never compete with landmarks when inferring an unnamed focus.
+          if (role==='anchor' || (role==='host' && focus===p.referenceId)) anchors.set(p.referenceId,box);
         }
       }
     }
@@ -3919,6 +3922,10 @@ function executeMapCodePlanInternal(
       // Resolve both sight lines before allocating the first bank. Ordering
       // otherwise decides which team gets the entire middle of the hall.
       if (isManduckDraft && indoorRoom) {
+        sectionDemand(batch, id => {
+          const dims=dimensionsOf(libraryId(id));
+          return dims && dims[0]*dims[2];
+        },sectionSpace);
         const rows=batch.filter(g=>g?.pattern==='aisle' && g.series===true &&
           typeof g.face==='string' && (g.count??0)>=4 && (g.items?.length || g.sets?.length));
         for (const row of rows) {
@@ -3933,7 +3940,7 @@ function executeMapCodePlanInternal(
       }
       for (const group of batch) {
         try { ids.push(...api.furnish(group)); }
-        finally { otherFocus.delete(group); }
+        finally { otherFocus.delete(group); sectionSpace.delete(group); }
       }
       return ids;
     },
@@ -4000,9 +4007,11 @@ function executeMapCodePlanInternal(
         const motor=isManduckDraft && !indoorRoom && vehicle(label) && !/车库|车场|汽修|停车|赛车|汽车展|维修车|garage|vehicle depot/i.test(zone.name);
         if (motor) remaining=Math.min(remaining??Infinity,1-placements.filter(p=>p.assetId===assetId).length);
         const repeatable = natural && plant==='tree' && !rare && asset?.libraryMetadata?.repeatable!==false;
+        const equipment=isManduckDraft && companion && role==='prop' && tags.includes('no-carry') &&
+          !tags.includes('repeatable') && Math.max(meters[0],meters[2])>=1.6;
         const spacing=options.manduckIntent===undefined ? undefined : planting || series ? 0 :
           repeatable ? Math.max(3.2,Math.min(meters[0],meters[2])+.85) : motor ? 12 :
-          furnishingGap(label,tags,role,profile?.detail??0,companion || backing);
+          Math.max(equipment ? 6.5 : 0,furnishingGap(label,tags,role,profile?.detail??0,companion || backing));
         const neighbors=spacing ? placements.filter(p=>p.assetId===assetId && !p.attachment &&
           (p.heightMode==='terrain'||Math.abs(p.position[1]-zone.y)<1.6)).map((p):Point2=>[p.position[0],p.position[2]]) : undefined;
         return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, series,signature:owner===zone.id || series, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
@@ -4056,7 +4065,7 @@ function executeMapCodePlanInternal(
       }
       const levelWork = upperDecks ? deckWork.get(zone.y)??[] : workAreas;
       if (upperDecks) deckWork.set(zone.y,levelWork);
-      const { occupied, existing, large, anchors } = floorReservations(zone);
+      const { occupied, existing, large, anchors } = floorReservations(zone,undefined,false,false,input.around);
       const watch = spatialPlan.watch;
       occupied.push({x:watch[0],z:watch[2],dx:.65,dz:.65,ceiling:watch[1] > zone.y+1.8 ? watch[1] : undefined});
       const count = Math.max(0, Math.trunc(finite(input.count ?? zone.target[1]-existing)));
@@ -4106,7 +4115,7 @@ function executeMapCodePlanInternal(
       const entry = spawnRequest ?? options.discoveredEntry;
       const extent = apron===undefined ? zone : {...zone,y:apron};
       const physical = isManduckDraft || indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : [];
-      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern) : count;
+      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input)) : count;
       if (accepted < count) reportIssue({
         key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
       });

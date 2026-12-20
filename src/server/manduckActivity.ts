@@ -33,6 +33,39 @@ function planBounds(zone: ManduckZone, b: FloorBox) {
   );
 }
 
+// Reserve a proportionate share for the remaining sections of one audience.
+// Only unambiguous, unpaired units with an explicit common focus qualify.
+// Different banks, independent sets and missing models keep their own rules.
+export function sectionDemand(
+  batch: FurnishInput[],
+  footprint: (id: string) => number | undefined,
+  remaining: WeakMap<FurnishInput, number>
+) {
+  const sections = new Map<string, { group: FurnishInput; area: number }[]>();
+  for (const g of batch) {
+    if (!g || !(g.pattern === 'aisle' && g.series || g.pattern === 'island' && g.around) ||
+        g.around && g.face && g.around !== g.face || g.companions?.length || g.sets?.length || g.backs?.length ||
+        !Array.isArray(g.items) || g.items.length !== 1 || typeof g.items[0] !== 'string' ||
+        !Number.isSafeInteger(g.count) || !g.count || g.count < 1) continue;
+    const focus = g.around ?? g.face;
+    if (!focus || typeof focus !== 'string') continue;
+    const size = footprint(g.items[0]);
+    if (!size || size >= 25) continue;
+    const key = JSON.stringify([g.zone, focus]);
+    const list = sections.get(key) ?? [];
+    list.push({ group: g, area: g.count * Math.max(1.6, size) });
+    sections.set(key, list);
+  }
+  for (const list of sections.values()) {
+    if (list.length < 2 || !list.some(s => s.group.series)) continue;
+    let later = 0;
+    for (const { group, area } of list.reverse()) {
+      remaining.set(group, later);
+      later += area;
+    }
+  }
+}
+
 /** Place whole stations against the area left by all earlier calls on this floor. */
 export function stationBudget(
   map: EditableMap,
@@ -43,11 +76,13 @@ export function stationBudget(
   existing: number,
   previous: number,
   protectedSurface?: (x: number, z: number, dx: number, dz: number) => boolean,
-  pattern?: FurnishInput['pattern']
+  pattern?: FurnishInput['pattern'],
+  laterDemand?: number
 ) {
   if (!requested) return 0;
   const room = map.sceneMode === 'indoor',
-    row = candidates.find(s => s.series && !s.companion && !s.backing),
+    row = candidates.find(s => !s.companion && !s.backing && !s.portalOnly &&
+      (s.series || laterDemand !== undefined && s.role === 'host')),
     series = !room && (pattern === 'field' || pattern === 'grove');
   // Exclude water and sports surfaces before estimating the area for sets.
   // The final test still uses each model's full bounds, not this coarse grid.
@@ -87,7 +122,11 @@ export function stationBudget(
     // Coverage is specified in whole percent. Keep a nearly complete
     // station within that rounding error, never beyond the 28% ceiling.
     const rounding = Math.min(area * .25, usable * Math.min(.005, .28 - maxCover));
-    return Math.max(0,Math.min(requested,Math.floor((areaLeft + rounding) / Math.max(1.6,area))));
+    const charge = Math.max(1.6, area);
+    // Recalculate from actual free space after each group. Unused allowance
+    // passes on to the next one without a second placement or a model call.
+    const share = laterDemand ? Math.max(1, Math.round(areaLeft * requested / (requested * charge + laterDemand))) : requested;
+    return Math.max(0, Math.min(requested, share, Math.floor((areaLeft + rounding) / charge)));
   }
   const size = candidates
     .filter((s) => !s.companion && !s.backing && !s.portalOnly && (s.role !== 'seat' || series && s.planting) && s.role !== 'detail')
