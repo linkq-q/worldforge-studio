@@ -44,6 +44,7 @@ import { buildMapGrassField, deriveContactAwareGrassMap, grassSurfaceCoverage } 
 import { combinedGrassDensity } from '../shared/mapGrass';
 import { assetKit } from '../shared/mapAssetMetadata';
 import { applyStructurePigments, structurePigments } from './structureFinish';
+import { galleryFloor } from './galleryFloor';
 import { trimDeckPanel } from './deckPanelGeometry';
 import { fitBoundsToBox, foundationDeckPanels, foundationVisualSkinBox, type MapFoundation } from '../shared/mapFoundation';
 import { calculateModelVisualBounds, type Aabb } from '../shared/modelBounds';
@@ -2533,6 +2534,13 @@ async function populateObjectVisuals(
         }
       }
     });
+    if (object.foundation?.roomFloor && map.room && activeInteriorSurfaceFinish(map.interiorArtDirection,'floor')) {
+      const floor=groups.get('__room__:floor')?.children.find(c=>(c as THREE.Mesh).isMesh) as THREE.Mesh|undefined;
+      if (floor?.material instanceof THREE.MeshStandardMaterial && !floor.material.transparent) {
+        const finish=galleryFloor(map.room,object,visual,floor.material);
+        if (finish) visual.add(finish);
+      }
+    }
     group.add(visual);
   }
 }

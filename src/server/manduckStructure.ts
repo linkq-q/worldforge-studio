@@ -205,7 +205,7 @@ export function manduckStructure(map:EditableMap,deckIds:string[],kits:Structure
     for(const [a,b] of segments) {
       const span=rect((a+b)/2,.36,b-a,.57);
       if (!free(span,lo,hi,deck.id) || !fitted(e,board,'边梁',span,lo,hi,b-a,.57)) continue;
-      if (b-a<3 || !post || noPosts || deck.foundation!.posts!=='none' ||
+      if (b-a<3 || !post || noPosts || deck.foundation!.roomFloor || deck.foundation!.posts!=='none' ||
           map.objects.some(o=>o.parentId===deck.id && o.assetId===post.id)) continue;
       const count=Math.max(1,Math.ceil((b-a-1.2)/8));
       const seats=b-a<5 ? [(a+b)/2] : Array.from({length:count+1},(_,i)=>a+.6+i*(b-a-1.2)/count);

@@ -69,6 +69,7 @@ import { manduckAccess, flightBrief } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planShape } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
 import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
+import { galleryRails } from './galleryRails';
 import { deckAccessories } from './deckAccessories';
 import { manduckStructure } from './manduckStructure';
 import { assetKit, assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
@@ -4193,6 +4194,8 @@ function executeMapCodePlanInternal(
       const foundation = normalizeMapFoundation({
         ...input,
         posts: permitPosts ? input.posts ?? 'none' : 'none',
+        roomFloor: isManduckDraft && indoorRoom && input.support==='deck' && (input.top??'level')==='level' &&
+          !options.preserveFinishes && !input.materialId && !input.assetId ? true : undefined,
         // A catalog finish travels in material; elevated decks default to timber rather than grey concrete.
         material: foundationFinish(input.materialId) ?? input.material ?? (input.support === 'deck' ? 'timber' : undefined),
         shape: input.shape ?? 'rounded-rectangle',
@@ -5094,6 +5097,26 @@ function executeMapCodePlanInternal(
     enforceUniqueObjects(options.uniqueObjects,placements,assetById,sourceByAssetId,reservedBy,
       (key,message,repaired)=>reportIssue({key,code:'scene.object-budget',message,repaired}));
   }
+  // A planning envelope alone is not a reason to build a second storey.
+  // Only omit an unused optional gallery. Never take away a route, an explicit
+  // architectural choice, or a support that an actual placement depends on.
+  if (galleries.size && spatialPlan && !options.preserveFinishes &&
+      !/二[楼层]|两[层楼]|[2２][楼层]|楼上|上层|高台|夹层|挑台|挑廊|看台|露台|阳台|阁楼|廊桥|mezzanine|balcony|upper floor|two[- ]stor|2nd floor/i.test(options.manduckIntent??'')) {
+    for (const [zone,ref] of galleries) {
+      const deck=placements.find(p=>p.referenceId===ref);
+      if (!deck?.foundation || spatialPlan.routes.some(r=>[r.from,r.to,...r.via??[]].includes(zone))) continue;
+      const outline=deckPlacementOutline(deck);
+      const onDeck=([x,y,z]:Point3)=>Math.abs(y-deck.position[1])<.4 && pointInPolygon(x,z,outline);
+      if (onDeck(spatialPlan.watch) || requestedFlights.some(f=>onDeck(f.high)) ||
+          (spawnRequest && pointInPolygon(...spawnRequest.point,outline)) ||
+          placements.some(p=>p!==deck && (p.attachment?.parentId===ref ||
+            p.foundation?.linkedObjectIds?.includes(ref) || onDeck(p.position)))) continue;
+      placements.splice(placements.indexOf(deck),1);
+      reportIssue({key:'unused-gallery:'+zone,code:'scene.object-budget',repaired:true,
+        message:deck.name+' 没有布置、上下通道或观察点，保留单层净空。'});
+      recordGenerationTrace('map.gallery.omitted',{zone,reason:'unused'});
+    }
+  }
   if (requestedFlights.length) restoreDeckAccess(map, placements, requestedFlights, rampAdjustments);
   for (const finish of finishFlights) finish();
   if (finishFlights.length && sceneOperations.length < MAX_MAP_CODE_SCENE_OPERATIONS) {
@@ -5469,7 +5492,7 @@ function executeMapCodePlanInternal(
     if (decks.length) {
       const placed = applyMapOperations(planningMap, operations);
       for (const object of deckAccessories(placed, decks.map(op=>op.object.id!), kits,
-        MAX_MAP_CODE_PLACEMENTS - placements.length, spawnRequest?.point, spatialPlan)) {
+        MAX_MAP_CODE_PLACEMENTS - placements.length, spawnRequest?.point, spatialPlan, isManduckDraft && !!indoorRoom)) {
         operations.push({type:'object.add', object});
       }
       // Only a post replaced by a kit on the same new deck may suppress procedural posts.
@@ -5551,6 +5574,16 @@ function executeMapCodePlanInternal(
       const structure = manduckStructure(room, deckIds, kits, budget, spatialPlan, options.manduckIntent!);
       for (const object of structure.objects) operations.push({type:'object.add',object});
       if (structure.notes.length) recordGenerationTrace('map.structure',{notes:structure.notes});
+    }
+  }
+  if (isManduckDraft && indoorRoom) {
+    const ids=objectOperations.flatMap(({object})=>
+      object.foundation?.support==='deck' && object.id ? [object.id] : []);
+    if (ids.length) {
+      const budget=MAX_MAP_CODE_PLACEMENTS-operations.filter(op=>op.type==='object.add').length;
+      const rails=galleryRails(applyMapOperations(planningMap,operations),ids,kits,budget);
+      for (const object of rails.objects) operations.push({type:'object.add',object});
+      for (const message of rails.notes) reportIssue({key:'gallery-rail:'+message,code:'code.geometry-unresolved',message,repaired:false});
     }
   }
   // Evaluate each extension on a copy of the completed layout. No extra

@@ -12,7 +12,7 @@ type Point = [number,number];
  * The original polygon stays intact. The kit never closes a whole edge or adds a
  * support the layout didn't request. Local child transforms keep the parts editable. */
 export function deckAccessories(map:EditableMap, ids:string[], kits:StructureKit[], budget:number,
-  spawn?:Point, plan?:ManduckPlan) {
+  spawn?:Point, plan?:ManduckPlan, reserveRails=false) {
   const objects: MapObject[] = [];
   const boxes = [...getMapObjectAabbs(map),...getRoomShellAabbs(map)];
   const guides = map.guides.map(g=>({line:mapGuidePolyline(g), radius:g.width/2+.15}));
@@ -56,7 +56,7 @@ export function deckAccessories(map:EditableMap, ids:string[], kits:StructureKit
     // Match at most two short spans. Furniture, existing guards, stairs and
     // reserved lanes always have priority over decorative parts.
     const rail=kit.parts.rail;
-    if (rail) {
+    if (rail && !reserveRails) {
       const ring=foundationBoundary(f);
       const edges=ring.map(([x,z],i)=>{
         const [u,v]=ring[(i+1)%ring.length];

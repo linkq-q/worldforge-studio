@@ -1,3 +1,5 @@
+import { galleryRails } from '../src/server/galleryRails';
+import { getMapObjectAabbs } from '../src/shared/map';
 import { expect, it } from 'vitest';
 import { createEmptyMap, createMapObject, getMapObjectVisualAabbs, type MapAsset } from '../src/shared/map';
 import { normalizeMapFoundation } from '../src/shared/mapFoundation';
@@ -164,4 +166,79 @@ it('keeps a centred pier under a nine-metre bay when both end seats are occupied
   const front=run().filter(o=>o.name.endsWith('承柱') && o.transform.position[2]>4);
   expect(front).toHaveLength(1);
   expect(front[0].transform.position[0]).toBeCloseTo(0);
+});
+
+it('guards the full perimeter of every new occupied gallery, not only two segments, and keeps the real stair head open',()=>{
+  const {m,deck,stair}=setup();
+  const gate=stair()!;
+  m.objects.push(gate);
+  const {objects,notes}=galleryRails(m,[deck.id],structureKits(m.assets),100);
+  expect(notes).toEqual([]);
+  expect(objects.length).toBeGreaterThan(12);
+  expect(objects.every(o=>o.parentId===deck.id && o.assetId===m.assets[3].id)).toBe(true);
+  const guard=getMapObjectAabbs({...m,objects:[...m.objects,...objects]}).filter(b=>objects.some(o=>o.id===b.objectId));
+  const blocks=(x:number,z:number)=>guard.some(b=>b.min[1]<=4.35 && b.max[1]>4.35 && x>=b.min[0]-.2 && x<=b.max[0]+.2 && z>=b.min[2]-.2 && z<=b.max[2]+.2);
+  for(let i=-119;i<=119;i++){
+    const x=i/10;
+    expect(blocks(x,-12)).toBe(true);
+    if(Math.abs(x)<gate.foundation!.width/2-.24) expect(blocks(x,-2)).toBe(false);
+    if(Math.abs(x)>gate.foundation!.width/2+.25) expect(blocks(x,-2)).toBe(true);
+  }
+  // A path drawn on the floor below is not a door.
+  m.objects.pop();
+  const full=galleryRails(m,[deck.id],structureKits(m.assets),100);
+  expect(full.objects.some(o=>Math.abs(o.transform.position[0])<1.61 && o.transform.position[2]>4.7)).toBe(true);
+  const limited=galleryRails(m,[deck.id],structureKits(m.assets),3);
+  expect(limited.notes.join('')).toContain('护栏');
+});
+it('meets a same-height landing, follows both returns of an atrium, and leaves no gap for a lower slab',()=>{
+  const {m,deck}=setup();
+  deck.foundation!.points=[[-8,-5],[8,-5],[8,5],[3,5],[3,0],[-3,0],[-3,5],[-8,5]];
+  const bridge=createMapObject('接桥',m.assets[1].id);
+  bridge.transform.position=[5,3.8,1];bridge.heightMode='fixed';
+  bridge.foundation=normalizeMapFoundation({shape:'rounded-rectangle',width:2,depth:6,cornerRadius:0,support:'deck',posts:'none'});
+  m.objects.push(bridge);
+  const guards=()=>galleryRails(m,[deck.id],structureKits(m.assets),100).objects;
+  const at=(x:number,z:number)=>getMapObjectVisualAabbs({...m,objects:[...m.objects,...guards()]}).some(b=>b.objectId!==bridge.id && b.objectId!==deck.id && b.min[0]-.2<x && b.max[0]+.2>x && b.min[2]-.2<z && b.max[2]+.2>z);
+  expect(at(5,-2)).toBe(false);
+  expect(at(7,-2)).toBe(true);
+  expect(at(0,-7)).toBe(true);
+  expect(at(3,-4)).toBe(true);
+  expect(at(0,-2)).toBe(false);
+  bridge.transform.position[1]=1;
+  expect(at(5,-2)).toBe(true);
+});
+it('keeps a neutral classroom out of the industrial kit and reserves automatic posts for requested architecture',()=>{
+  const {m}=setup();m.name='城市讲堂';m.objects=[];m.guides=[];
+  const packs=[...family('foundry'),...family('loft')];
+  m.assets=packs;
+  const levelDesign=JSON.stringify({idea:'讲堂',watch:[6,3.8,-8],zones:[
+    ['upper','备课与资料台',[0,-7,24,10],3.8,[6,8,0],24],
+    ['hall','主厅',[0,5,24,14],0,[8,7,1],23],
+    ['in','入口',[-16,5,8,14],0,[2,3,0],20]
+  ],routes:[['fast','fast','in','hall'],['shortcut','cut','upper','hall']]});
+  const result=executeMapCodePlan("function plan(api){api.gallery({zone:'upper',form:'straight'});api.connect({id:'shortcut'})}",m,packs,
+    {scope:'scene',mode:'final',requestMode:'generate',promptMode:'main',legacyApis:false,manduckIntent:'两层讲堂',levelDesign});
+  const built=applyMapOperations(m,result.operations);
+  expect(built.objects.find(o=>o.foundation?.support==='deck')?.foundation).toMatchObject({kit:'kit-loft',roomFloor:true});
+  expect(built.objects.some(o=>o.name.endsWith('承柱'))).toBe(false);
+  expect(built.objects.filter(o=>o.name.endsWith('护栏')).length).toBeGreaterThan(4);
+});
+
+it('omits a vacant automatic upper layer without removing an explicitly requested one',()=>{
+  const {m}=setup();m.objects=[];m.guides=[];
+  const levelDesign=JSON.stringify({idea:'讲堂',watch:[6,0,5],zones:[
+    ['upper','备课与资料台',[0,-7,24,10],3.8,[6,8,0],24],
+    ['hall','主厅',[0,5,24,14],0,[8,7,1],23],
+    ['in','入口',[-16,5,8,14],0,[2,3,0],20]
+  ],routes:[['fast','fast','in','hall'],['return','cut','hall','in']]});
+  function add(intent:string,extra=''){
+    const script="function plan(api){api.gallery({zone:'upper',form:'straight'});api.connect({id:'fast'});"+extra+"}";
+    const result=executeMapCodePlan(script,m,m.assets,{scope:'scene',mode:'final',requestMode:'generate',
+      promptMode:'main',legacyApis:false,manduckIntent:intent,levelDesign});
+    return applyMapOperations(m,result.operations).objects.some(o=>o.foundation?.support==='deck');
+  }
+  expect(add('简约讲堂')).toBe(false);
+  expect(add('带夹层的讲堂')).toBe(true);
+  expect(add('简约讲堂',"api.place({name:'备课台',position:[0,3.8,-7],terrain:false,size:[3,1,1]});")).toBe(true);
 });

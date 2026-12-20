@@ -41,7 +41,7 @@ export function structureKitBrief(assets: readonly MapAsset[], theme = ''): stri
     '建筑套装 ID、示例与部件',
     ...kits.slice(0,12).map(k => [k.id, k.parts.stairs!.name, k.parts.deck!.name, finishes[k.id]?.[0] ?? '', Object.keys(k.parts).join('/')].join(' ')),
     theme ? '依场景大面配色优先考虑 '+matchStructureKit(kits,theme)?.id+'。同时看板底、梁色和包边，避免将工厂警示条带进生活空间。' : '',
-    '在首块架空板的 api.foundation 传 kit 字段，值用上表选中的 ID，沿用到同一区楼板和楼梯。默认 posts:"none"，勿加脚手架。程序会在长边避开路线尝试配栏，无须重复铺满。'
+    '在首块架空板的 api.foundation 传 kit 字段，值用上表选中的 ID，沿用到同一区楼板和楼梯。默认 posts:"none"，勿加脚手架。上层临边由工具连续配栏，自动留出真实梯口和接桥。不要另造栏杆，也不要为飞行挖缺口。'
   ].join('\n');
 }
 
@@ -66,7 +66,7 @@ export function matchStructureKit(kits: readonly StructureKit[], theme: string) 
     }
     if (hits > score) { best = kit; score = hits; }
   }
-  return best;
+  return score===0 ? kits.find(k=>k.id==='kit-loft') ?? best : best;
 }
 
 /** Kit decks use panel fitting, keeping concave outlines and stair openings. */

@@ -17,6 +17,8 @@ export interface MapFoundation {
   /** New modular structures only. Older maps have no family and are never auto-swapped. */
   kit?: string;
   kitFinish?: 'pigment' | 'surface';
+  /** Generated gallery. Share the room's finish only on the actual upper surface. */
+  roomFloor?: true;
   support?: MapFoundationSupport;
   /** Missing on historical decks, which always had terrain posts. */
   posts?: 'none' | 'corners' | 'terrain';
@@ -58,6 +60,7 @@ export function normalizeMapFoundation(value: unknown): MapFoundation | undefine
     ...(input.walkSurface === 'continuous' && (input.top === 'steps' || input.top === 'slope')
       ? { walkSurface: 'continuous' as const } : {}),
     support: input.support === 'deck' ? 'deck' : 'solid',
+    ...(input.roomFloor===true && input.support==='deck' && input.top==='level' ? {roomFloor:true as const} : {}),
     ...(input.support === 'deck' && (input.posts === 'none' || input.posts === 'corners' || input.posts === 'terrain')
       ? {posts:input.posts} : {}),
     width,
