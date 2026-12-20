@@ -3,6 +3,7 @@ import {
   getMapObjectAabbs,
   getMapObjectVisualAabbs,
   getMapPlayerMetrics,
+  getRoomShellAabbs,
   worldScaleProfileMultiplier,
   sampleTerrainHeight,
   terrainPointAt,
@@ -197,6 +198,31 @@ function findExactDuplicates(
   return removed;
 }
 
+/** A bound window/door occupies the cut in the wall itself. Only centred,
+ * size-matched trim may project up to ten centimetres on each side. */
+function fitsRoomOpening(
+  room: NonNullable<EditableMap['room']>, openingId: string, bounds: MapObjectAabb, walls: MapObjectAabb[]
+): boolean {
+  const opening = room.openings.find(item => item.id === openingId);
+  if (!opening) return false;
+  const axis = opening.wall === 'north' || opening.wall === 'south' ? 0 : 2;
+  const normal = 2 - axis;
+  const sign = opening.wall === 'west' || opening.wall === 'north' ? -1 : 1;
+  const mid = room.position[normal] + sign * (room.size[normal] - room.wallThickness) / 2;
+  const center = room.position[axis] + opening.offset;
+  const bottom = room.position[1] + opening.bottom;
+  const inside = mid - sign * room.wallThickness / 2;
+  return opening.bottom >= 0 && opening.bottom + opening.height <= room.size[1] - room.wallThickness + .001
+    && Math.abs((bounds.min[normal] + bounds.max[normal]) / 2 - mid) <= .001
+    && bounds.max[normal] - bounds.min[normal] <= room.wallThickness + .2 + 1e-6
+    && Math.abs(bounds.min[axis] - (center - opening.width / 2)) <= .001
+    && Math.abs(bounds.max[axis] - (center + opening.width / 2)) <= .001
+    && Math.abs(bounds.min[1] - bottom) <= .001 && Math.abs(bounds.max[1] - bottom - opening.height) <= .001
+    && [bounds.min[axis], bounds.max[axis]].every(p => axis === 0
+      ? roomContainsPoint(room, p, inside) : roomContainsPoint(room, inside, p))
+    && !walls.some(wall => boundsOverlapWithClearance(bounds, wall, -.001));
+}
+
 function lintObjectPlacement(
   map: EditableMap,
   removedIds: Set<string>,
@@ -207,6 +233,7 @@ function lintObjectPlacement(
   const room = map.sceneMode === 'indoor' ? map.room : null;
   const assets = new Map((map.assets ?? []).map((asset) => [asset.id, asset]));
   const objectBounds = aggregateObjectBounds(getMapObjectVisualAabbs(map));
+  const walls = room?.openings.length ? getRoomShellAabbs(map) : [];
   for (const object of map.objects) {
     if (!object.assetId || object.parentId || object.locked || removedIds.has(object.id)) continue;
     const position = [...object.transform.position] as [number, number, number];
@@ -308,7 +335,10 @@ function lintObjectPlacement(
       }
       const genericMaximum = (asset?.sizeClass === 'small' ? 1.6 : asset?.sizeClass === 'medium' ? 3.2 : 5)
         * getMapPlayerMetrics(map).height;
-      const maximumFit = Math.min(
+      // A correctly fitted opening owns its dimensions, even for a tall window
+      // labelled as a medium prop. Shrinking it would leave a hole in the wall.
+      const fittedOpening = object.roomOpeningId && fitsRoomOpening(room, object.roomOpeningId, currentBounds, walls);
+      const maximumFit = fittedOpening ? 1 : Math.min(
         genericMaximum / Math.max(currentWidth, currentHeight, currentDepth),
         target.maximumWidth === null ? Number.POSITIVE_INFINITY : target.maximumWidth / currentWidth,
         target.maximumDepth === null ? Number.POSITIVE_INFINITY : target.maximumDepth / currentDepth,
@@ -339,7 +369,10 @@ function lintObjectPlacement(
         const centerOffset = ((currentBounds.min[1] + currentBounds.max[1]) / 2 - position[1]) * verticalFit;
         nextY = floorY + room.size[1] / 2 - centerOffset;
       }
-      if (wallMounted && currentBounds) {
+      if (fittedOpening) {
+        nextX = position[0];
+        nextZ = position[2];
+      } else if (wallMounted && currentBounds) {
         const scaleX = nextScale[0] / Math.max(0.001, object.transform.scale[0]);
         const scaleZ = nextScale[2] / Math.max(0.001, object.transform.scale[2]);
         const scaled = {
@@ -1022,6 +1055,22 @@ function relationChanged(
     )) > Math.PI / 36;
 }
 
+function outdoorOverlapBounds(map: EditableMap): MapObjectAabb[] {
+  const visual = getMapObjectVisualAabbs(map);
+  // An unskinned building pad has no model. Its generic one-metre preview
+  // box sits above the building's floor, while the solid is underneath.
+  const pads = map.objects.filter(o => !o.assetId && !o.parentId && o.foundation?.top === 'level'
+    && o.foundation.support === 'solid' && o.foundation.shape === 'rounded-rectangle'
+    && !o.transform.rotation[0] && !o.transform.rotation[2]);
+  if (!pads.length) return visual;
+  const tops = new Map(pads.map(o => [o.id, o.transform.position[1]]));
+  const boxes = getMapObjectAabbs({ ...map, objects: pads });
+  // The collision skin projects 5 cm above a flat top. It is not a mesh.
+  for (const box of boxes) box.max[1] = tops.get(box.objectId)!;
+  const byId = new Map(boxes.map(box => [box.objectId, box]));
+  return visual.map(box => byId.get(box.objectId) ?? box);
+}
+
 function lintOverlaps(
   map: EditableMap,
   removedIds: Set<string>,
@@ -1060,7 +1109,7 @@ function lintOverlaps(
   let workingMap = map;
 
   for (let pass = 0; pass < map.objects.length * 2; pass += 1) {
-    const objectBounds = room ? getMapObjectAabbs(workingMap) : getMapObjectVisualAabbs(workingMap);
+    const objectBounds = room ? getMapObjectAabbs(workingMap) : outdoorOverlapBounds(workingMap);
     const boundsById = aggregateObjectBounds(objectBounds.filter((box) => !removedIds.has(box.objectId)));
     const solidBounds = [...boundsById.values()].filter((bounds) => !ignoredIds.has(bounds.objectId));
     let overlap: [MapObjectAabb, MapObjectAabb] | null = null;
