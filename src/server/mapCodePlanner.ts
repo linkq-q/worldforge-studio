@@ -45,6 +45,7 @@ import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
 import { furnishingSets, viewingTarget } from './manduckSets';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
+import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
 import { galleryGuide, galleryPlate, type GalleryRequest } from './manduckGallery';
 import { compileManduckSpace } from './manduckSpace';
@@ -1078,6 +1079,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
           Math.max(1,designPlan.zones.reduce((n,v)=>n+v.target[0]+v.target[1]+v.target[2],0)))).join(' '),
       compileManduckSpace(designPlan,indoorRoom?'indoor':'outdoor').brief,
       structureKitBrief(reusableAssets,map.name+' '+prompt),
+      indoorRoom ? '室内围绕本区已落地的 role-anchor 组团，用 pattern:"island", around:地标返回值。需要整排同向时只用 face。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Occupy both edges of active corridors. Use companions for low cover at the feet of medium hosts. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '繁忙区按活动先挑 6–10 款功能相容、轮廓各异的中型主体，再配适合的座椅、柜、工具或货品。备选要多于目标款数。目录给出 stock 组时，优先用 api.stock 按用途选一批主体或配套候选，特色款仍单选。不要用一款椅子、货架或箱子配给每家。除环境连续部件与成排种植外，不要把同一主体分给三个区。常规款不适合题材时留空或用新制名额。',
@@ -2165,6 +2167,7 @@ function executeMapCodePlanInternal(
   };
   const workAreas: FloorBox[] = [];
   const deckWork = new Map<number, FloorBox[]>();
+  const islandViews = new Map<string, [Point2,Point2][]>();
   const isUpper = (y:number) => isManduckDraft && !!indoorRoom && y > indoorRoom.position[1]+.5;
   const furnished: FloorBox[] = [];
   let skippedLoose = 0;
@@ -2178,6 +2181,7 @@ function executeMapCodePlanInternal(
       if (spatialPlan?.clear?.includes(z.id)) occupied.push({x:z.x,z:z.z,dx:z.width/2,dz:z.depth/2,
         ceiling:indoorRoom && z.y>indoorRoom.position[1]+1.8 ? z.y : undefined});
     }
+    const anchors = new Map<string, FloorBox>();
     let existing=0, large=0;
     for (const p of placements) {
       if (p === except) continue;
@@ -2192,11 +2196,6 @@ function executeMapCodePlanInternal(
       }
       const width = p.foundation?.width ?? Math.abs((bounds?.[0] ?? 1)*p.scale[0]*p.size[0]);
       const depth = p.foundation?.depth ?? Math.abs((bounds?.[2] ?? 1)*p.scale[2]*p.size[2]);
-      if (zone && spatialPlan && p.assetId && !p.foundation && zoneAt(spatialPlan.zones,p.position,p.designGroupId)===zone) {
-        const size=footprintClass(width,depth);
-        if (size==='medium') existing++;
-        if (size==='large') large++;
-      }
       const angle=p.rotationY, c=Math.abs(Math.cos(angle)), t=Math.abs(Math.sin(angle));
       const apron=p.foundation && p.foundation.top!=='level' ? 1.25 : 0;
       // The slab limits headroom. Only its individual posts occupy the ground.
@@ -2217,10 +2216,20 @@ function executeMapCodePlanInternal(
       const side = apron && turning ? MANDUCK_STANDING.radius - .18 : apron;
       const lateral = turning ? side*c+apron*t : apron;
       const axial = turning ? side*t+apron*c : apron;
-      occupied.push({x,z,dx:(width*c+depth*t)/2+lateral,dz:(width*t+depth*c)/2+axial,ceiling,
-        deck: physicalOnly && deck ? { top:p.position[1], outline:deckPlacementOutline(p) } : undefined});
+      const box: FloorBox = {x,z,dx:(width*c+depth*t)/2+lateral,dz:(width*t+depth*c)/2+axial,ceiling,
+        deck: physicalOnly && deck ? { top:p.position[1], outline:deckPlacementOutline(p) } : undefined};
+      occupied.push(box);
+      if (zone && spatialPlan && p.assetId && !p.foundation && zoneAt(spatialPlan.zones,p.position,p.designGroupId)===zone) {
+        const size=footprintClass(width,depth);
+        if (size==='medium') existing++;
+        if (size==='large') large++;
+        if (indoorRoom && isManduckDraft && !physicalOnly && !p.roomOpeningId && Math.abs(p.position[1]-zone.y)<.1 &&
+            assetSpatialRole(sourceByAssetId.get(p.assetId) ?? assetById.get(p.assetId) ?? {})==='anchor') {
+          anchors.set(p.referenceId,box);
+        }
+      }
     }
-    return { occupied, existing, large };
+    return { occupied, existing, large, anchors };
   };
   // A named indoor connection owns a region, not the room-centre coordinate.
   // Bind it once after anchors, before furnishings reserve this route. Explicit routes are untouched.
@@ -3862,7 +3871,7 @@ function executeMapCodePlanInternal(
       }
       const levelWork = upperDecks ? deckWork.get(zone.y)??[] : workAreas;
       if (upperDecks) deckWork.set(zone.y,levelWork);
-      const { occupied, existing, large } = floorReservations(zone);
+      const { occupied, existing, large, anchors } = floorReservations(zone);
       const watch = spatialPlan.watch;
       occupied.push({x:watch[0],z:watch[2],dx:.65,dz:.65,ceiling:watch[1] > zone.y+1.8 ? watch[1] : undefined});
       const count = Math.max(0, Math.trunc(finite(input.count ?? zone.target[1]-existing)));
@@ -3873,10 +3882,16 @@ function executeMapCodePlanInternal(
         guides:upperDecks ? environment.guides.filter(g=>!groundConnections.has(g.id)) : environment.guides
       } : environment;
       const arrange = indoorRoom || options.legacyApis ? furnishZone : furnishOutdoorZone;
-      const faceId=isManduckDraft ? (input.face===undefined && !options.preserveHeading
+      const faceId=isManduckDraft ? (input.face===undefined && !(indoorRoom && input.pattern==='island' && input.around) && !options.preserveHeading
         ? viewingTarget(zone,spatialPlan.zones) : typeof input.face==='string' ? cleanText(input.face,120) : undefined) : undefined;
+      const around = indoorRoom && isManduckDraft && input.pattern==='island' &&
+        (input.around || !options.preserveHeading) ? islandFocus(zone.name,anchors,input.around,faceId) : undefined;
       let face:Point2|undefined;
-      if (faceId) {
+      if (around) {
+        const landmark = input.around || anchors.keys().next().value!;
+        facingLinks.add(landmark);
+        recordGenerationTrace('map.island',{zone:zone.id,landmark,derived:!input.around});
+      } else if (faceId) {
         const target=spatialPlan.zones.find(z=>z.id===faceId && z.id!==zone.id);
         const feature=placements.find(p=>p.referenceId===faceId && !p.attachment);
         if (target) face=[target.x,target.z];
@@ -3889,6 +3904,10 @@ function executeMapCodePlanInternal(
           message:zone.name+' 朝向目标「'+faceId+'」不明确，保留自动排布。'});
         else recordGenerationTrace('map.group-front',{zone:zone.id,faceId,face,derived:!input.face});
       }
+      if (indoorRoom && isManduckDraft && input.around && !around) reportIssue({
+        key:'island:'+zone.id,code:'code.geometry-unresolved',repaired:false,
+        message:zone.name+' 的围合目标与朝向冲突或未找到同区同层独立地标，保留常规组团。'
+      });
       const apron=activity?.apron(zone);
       if (apron!==undefined) reportIssue({key:'apron:'+zone.id,code:'scene.cluster-adjusted',repaired:true,
         message:zone.name+' 预留滑行面，自动设施只在同区碗池外沿平坦处排布。地标与手摆设施保留。'});
@@ -3900,10 +3919,15 @@ function executeMapCodePlanInternal(
           key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
         }), {
           explicitCount: input.count !== undefined, space, upperDecks, workAreas:levelWork, large, limitRepeats:options.manduckIntent!==undefined,
-          reserveSurface:activity?.reserveSurface, face,
+          reserveSurface:activity?.reserveSurface, face, around, views:islandViews.get(zone.id),
           arrivalYaw: isManduckDraft && !indoorRoom && options.automaticEndpoints ? entry?.yaw : undefined,
           physical: indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : undefined
         });
+      if (around) {
+        const views=islandViews.get(zone.id) ?? [];
+        for (const site of sites) if (!site.backing && !site.companion) views.push([site.position,[around.x,around.z]]);
+        islandViews.set(zone.id,views);
+      }
       if (!upperDecks) furnished.push(...occupied.slice(reserved));
       const original = sites.map(site=>site.assetId);
       const hosts = sites.map(({assetId,position,rotationY},index) => {
