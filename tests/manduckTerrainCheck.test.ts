@@ -1,4 +1,5 @@
 import {expect,it} from 'vitest';
+import {buildMapCodePlannerSystemPrompt,executeMapCodePlan} from '../src/server/mapCodePlanner';
 import {createEmptyMap,createMapObject,type MapAsset,type MapWaterBody} from '../src/shared/map';
 import {applyMapOperations} from '../src/shared/mapOperations';
 import {manduckTerrainBrief} from '../src/server/manduckTerrain';
@@ -28,6 +29,29 @@ it('reserves space early in both passes only when the water has a purpose',()=>{
   }
 });
 
+
+it('shows the variable cross-section in the main tool the planner actually receives and preserves the specified widths',()=>{
+  const map=createEmptyMap('山口','test',[60,16,60]);
+  const prompt=buildMapCodePlannerSystemPrompt(map,[],0,20,'scene','generate','',[],'main',true);
+  const raw="function plan(api){api.water('inlet',{type:'river',points:[[-8,-30],[-5,-14],[1,4],[4,30]],width:6,widths:[5,6,11,5],level:.5,depth:1.7})}";
+  const result=executeMapCodePlan(raw,map,[],{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',manduckIntent:'自然水域',spatialPolicy:'diagnose'});
+  const river=applyMapOperations(map,result.operations).waterBodies[0];
+  expect(river.widths).toEqual([5,6,11,5]);
+  expect(prompt).toMatch(/api\.water\(id,[^)]*widths\?/);
+  expect(prompt).toContain('one width per point');
+});
+it('scales passing space locally and lets specific geometry requests win',()=>{
+  const map=createEmptyMap('任意题材','test',[60,16,60]);
+  for(const stage of ['plan','layout'] as const){
+    const guidance=manduckTerrainBrief(map,'河岸木作坊，运木船',stage);
+    expect(guidance).toContain('局部');
+    expect(guidance).toContain('按用户');
+    expect(manduckTerrainBrief(map,'雪场',stage)).not.toContain('船位');
+  }
+  expect(manduckTerrainBrief(map,'河岸木作坊','plan')).not.toContain('widths');
+  expect(manduckTerrainBrief(map,'河岸木作坊','layout')).toContain('widths');
+});
+
 it('uses the main farm pond footprint and reports a pinched shore without moving anything',()=>{
   const m=lake(8,-25.6),before=structuredClone(m);
   const result=reviewManduckWaterAndSnow(m,'湖边农场');
@@ -36,6 +60,16 @@ it('uses the main farm pond footprint and reports a pinched shore without moving
   expect(result.operations).toEqual([]);expect(m).toEqual(before);
   expect(reviewManduckWaterAndSnow(lake(),'农庄湖泊').warnings).toEqual([]);
   expect(reviewManduckWaterAndSnow(m,'比赛专用水池').warnings.join(' ')).not.toContain('5–7%');
+});
+
+it('checks an explicitly floated object even when its display name carries no vessel hint',()=>{
+  const map=moored(12);
+  map.objects[0].name='晴岚号';
+  map.assets![0].name='晴岚号';
+  expect(reviewManduckWaterAndSnow(map).berths).toEqual([]);
+  const result=reviewManduckWaterAndSnow(map,'',new Set([map.objects[0].id]));
+  expect(result.berths).toHaveLength(1);
+  expect(result.berths[0].candidate).toBeDefined();
 });
 
 it('checks the actual scaled hull, spare berth and obstacles, with no phantom second vessel',()=>{

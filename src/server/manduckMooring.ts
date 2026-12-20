@@ -603,12 +603,12 @@ export function solveManduckMooring(
 }
 
 /** Look only for a free neighbouring disguise, never a berth somewhere upstream. */
-export function nearbyBoatSpace(map:EditableMap) {
+export function nearbyBoatSpace(map:EditableMap,floating?:ReadonlySet<string>) {
   const berths:{id:string; width?:number; length?:number; candidate?:Point}[]=[];
   if(!map.waterBodies.length)return berths;
   const assets=new Map(map.assets?.map(a=>[a.id,a]));
   const vessels=map.objects.filter(o=>o.visible && o.assetId && !o.foundation &&
-    identify({name:o.name},assets.get(o.assetId)?.name)==='float');
+    (floating?.has(o.id) || identify({name:o.name},assets.get(o.assetId)?.name)==='float'));
   if(!vessels.length)return berths;
   const bounds=getMapObjectVisualAabbs(map);
   const protectedBoxes=bounds.map(({min,max})=>face((min[0]+max[0])/2,(min[2]+max[2])/2,(max[0]-min[0])/2,(max[2]-min[2])/2));

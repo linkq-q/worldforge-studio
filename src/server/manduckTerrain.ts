@@ -35,7 +35,7 @@ export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan
   const advice = flat.test(intent) || target < 2 ? '尊重平地或小场地的尺度，不强制做山。'
     : `因题选择地形。建议可用低区与高区相差 ${target-1}–${target} 米，明确的用户要求优先。高、低地各留一片能追逐的活动面，避免用尖峰或屋顶凑高差。沿地势错开山脚、中段与峰顶，留不同方向的落脚区，借高低差改变视线和截击时机。坡面融入地形，别在山体外贴机械斜板。`;
   const service = natural && hasSportSurface(intent);
-  const water = waterPlanningBrief(intent);
+  const water = waterPlanningBrief(intent,stage);
   const ski = natural && /滑雪|雪道|雪场|雪山速降|ski\b|snowboard/i.test(intent);
   const slopes = ski ? '顺自然山形留出宽缓练习坡与林隙间的技术坡，按场地选择活动道数量。宜由次峰、岩脊和疏密树丛分流，随坡展开与回接；不排平行等宽细道或封闭环。索道、救援横切线和服务区单独留地。' : '';
   if (stage==='plan') return advice + water + slopes + (service

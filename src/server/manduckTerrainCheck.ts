@@ -6,18 +6,22 @@ import { nearbyBoatSpace } from './manduckMooring';
 const farm=/农场|农庄|田园|farm\b/i;
 const river=/河|江|溪|运河|river|canal|creek/i;
 const edgeRequest=/靠边|贴边|沿边|边界|边缘|边沿|edge|boundary/i;
-export function waterPlanningBrief(theme:string) {
+export function waterPlanningBrief(theme:string, stage:'plan'|'layout') {
   const tips=[];
   if(farm.test(theme)||/池塘|湖泊|pond/i.test(theme))tips.push('若有农庄式主湖，参考占图 5–7%，给岸边留约 2 米连续干地，别围满物件；竞速水域、小水景和用户要求另算。');
-  if(river.test(theme)&&!edgeRequest.test(theme))tips.push('河道穿过场地内部，两岸均留活动区；分岸后为步行安排可达的过河点。');
-  if(river.test(theme)||/船|渡口|舟|码头|boat|dock/i.test(theme))tips.push('有船时按实船净宽、船长和吃水预留并排双船位，留第二条船大小的水面给变身，不必加第二条船。');
+  if(river.test(theme)) {
+    if(!edgeRequest.test(theme)) tips.push('河穿场内，两岸留活动与过河点。');
+    tips.push('指定河形按用户要求。自然河流随地形偏转，在活动处放宽、桥头收束，保留能伸向水面的岸地。直航段只留活动所需长度。');
+    if(stage==='layout') tips.push('用 points 定中线，widths 按点给全宽，分区宽度包含岸地。');
+  }
+  if(river.test(theme)||/船|渡口|舟|码头|boat|dock/i.test(theme))tips.push('有船时只在停泊处按实船宽、长和吃水局部留并排双船位，空一位给变身。');
   return tips.join('');
 }
 
-export function reviewManduckWaterAndSnow(map:EditableMap,intent='') {
+export function reviewManduckWaterAndSnow(map:EditableMap,intent='',floating?:ReadonlySet<string>) {
   const operations:MapOperation[]=[],warnings:string[]=[];
   const outdoor=map.sceneMode==='outdoor'&&!map.world&&map.waterBodies.length>0;
-  const berths=outdoor?nearbyBoatSpace(map):[];
+  const berths=outdoor?nearbyBoatSpace(map,floating):[];
   if(!outdoor)return {operations,warnings,berths};
   const [width,,depth]=map.box.size;
   const theme=intent||map.name;
