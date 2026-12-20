@@ -183,6 +183,10 @@ function wornCourts(map: EditableMap, request: string) {
     ? pads.filter(z => visualZoneWeight(z,0,0) > .5) : [];
   const centre = middle.length === 1 ? middle[0] : undefined;
   return zones.map((z):SceneVisualZone => {
+    // Chalk-width strokes on a new yard cannot hold a pair of sidewalk slabs.
+    if (z.id.startsWith('code:') && !z.id.startsWith('code:route:') && z.region?.kind==='path' &&
+        z.region.width<=.6 && z.material==='concrete' && z.tags.includes('paving') && !z.materialId &&
+        !Object.values(z.locks ?? {}).some(Boolean)) return {...z,marking:'chalk'};
     if (!work(z)) return z;
     const region = z.region!;
     const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;

@@ -3584,6 +3584,14 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
   const patterns=new Map<string,CanvasPattern|string>();
   for (const zone of zones.slice(first)) {
     if (!zone.materialId && !zone.tags.some(t => ['soil','grass','rocky','paving','sand','snow'].includes(t))) continue;
+    // Paint over the same pavement without replacing its relief or joints.
+    if (zone.marking === 'chalk') {
+      if (!channel) {
+        composite.globalCompositeOperation = 'source-over';
+        drawSemanticZoneShape(composite, map, zone, '#fff4cf', zone.intensity * .86, size, size);
+      }
+      continue;
+    }
     brush.clearRect(0, 0, size, size);
     drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
     const px:[number,number]=[size / map.box.size[0],size / map.box.size[2]];
@@ -3703,7 +3711,7 @@ function drawTerrainRecipeDetails(
   ctx.save();
   ctx.globalAlpha *= roadDetailStrength(style);
   for (const zone of map.visualSemantics.zones) {
-    if (streamedSoilOverlayOwnsPaint(zone)) continue;
+    if (streamedSoilOverlayOwnsPaint(zone) || zone.marking === 'chalk') continue;
     if (!zone.material || zone.material === 'default' || zone.region?.kind !== 'path') continue;
     const region = zone.region;
     const pixelsPerMetre = (width / map.box.size[0] + height / map.box.size[2]) * 0.5;

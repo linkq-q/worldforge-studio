@@ -284,6 +284,15 @@ it('preserves markings and separates the centre of a joined court from its surro
   expect(mid.materialId).not.toBe(l.materialId);
   expect(strip.material).toBe('concrete');
   expect(strip.materialId).toBeUndefined();
+  expect(strip.marking).toBe('chalk');
+  expect(run('水泥广场')[4].marking).toBeUndefined();
+  m.visualSemantics.zones = [west,middle,east,{...line,locks:{tags:true}}];
+  expect(run()[4].marking).toBeUndefined();
+  m.visualSemantics.zones = [west,middle,east,{...line,materialId:'mandala-farm-earth'}];
+  expect(run()[4].marking).toBeUndefined();
+  m.visualSemantics.zones = [west,middle,east,{...line,region:{...line.region,width:2}}];
+  expect(run()[4].marking).toBeUndefined();
+  m.visualSemantics.zones = [west,middle,east,line];
   expect(strip.region).toEqual(line.region);
   expect(run('整片都是黄土路和土场')[2].materialId).toBeUndefined();
   m.visualSemantics.zones = [west,middle,{...east, locks:{tags:true}}];

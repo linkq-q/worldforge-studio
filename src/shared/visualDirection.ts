@@ -52,7 +52,7 @@ export interface VisualDirection {
 
 export interface SceneVisualZone {
   /** Semantic ground finish. Never a separate obstacle. */
-  marking?: 'skate-bowl' | 'ski-cruise' | 'ski-sport' | 'stone-paving';
+  marking?: 'skate-bowl' | 'ski-cruise' | 'ski-sport' | 'stone-paving' | 'chalk';
   materialId?: string;
   id: string;
   tags: VisualZoneTag[];
@@ -290,6 +290,8 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     ...(raw.marking==='skate-bowl' && region?.kind==='polygon' ? {marking:'skate-bowl' as const} : {}),
     ...(Object.keys(locks).length > 0 ? { locks } : {})
   };
+  if (raw.marking === 'chalk' && region?.kind === 'path' && !zone.materialId &&
+      material === 'concrete' && tags.includes('paving')) zone.marking = 'chalk';
   if (raw.marking === 'stone-paving' && canPave(zone)) zone.marking = 'stone-paving';
   return zone;
 }
