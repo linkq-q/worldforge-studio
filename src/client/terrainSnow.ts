@@ -1,3 +1,4 @@
+import { applyPisteSnow } from './pisteSnow';
 import * as THREE from 'three';
 import { sampleTerrainHeight, type EditableMap } from '../shared/map';
 import { isPointInsidePlayableArea, pointInPolygon } from '../shared/mapLayout';
@@ -6,7 +7,7 @@ import { visualZoneWeight } from '../shared/visualDirection';
 
 /** R: coverage, G: shallow wind-shaped relief, B: grain roughness. No geometry. */
 export function createTerrainSnowTexture(map: EditableMap): THREE.DataTexture {
-  const snow = map.visualSemantics.zones.filter(zone => zone.tags.includes('snow'));
+  const snow = map.visualSemantics.zones.filter(zone => zone.tags.includes('snow') && zone.marking !== 'ski-sport' && zone.marking !== 'ski-cruise');
   const exposed = map.visualSemantics.zones.filter(zone => zone.tags.includes('soil') || zone.tags.includes('paving'));
   const size = snow.length ? 512 : 1;
   const pixels = new Uint8Array(size * size * 4);
@@ -72,7 +73,7 @@ function shadeManduckSnow(map: EditableMap, positions: number[], colors: number[
   // Broad authored snow surfaces describe packed snow. Navigation guides are
   // diagnostic overlays and must not paint lines on the ground.
   const packed = map.visualSemantics.zones.filter(z => z.tags.includes('snow') &&
-    z.region?.kind === 'path' && z.region.width >= 5 && !z.id.startsWith('code:route:'));
+    !z.marking && z.region?.kind === 'path' && z.region.width >= 5 && !z.id.startsWith('code:route:'));
   const samples: number[] = [];
   for (let j = 0; j <= nz; j++) for (let k = 0; k <= nx; k++) {
     const x = (k / nx - .5) * width, z = (j / nz - .5) * depth;
@@ -227,5 +228,6 @@ export function buildTerrainSnowLayer(
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.userData.thickness = SNOW_LAYER_THICKNESS;
+  applyPisteSnow(mesh,map);
   return mesh;
 }

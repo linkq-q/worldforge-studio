@@ -51,7 +51,7 @@ export interface VisualDirection {
 
 export interface SceneVisualZone {
   /** Ground paint clipped to the actual authored bowl. Never a mesh or obstacle. */
-  marking?: 'skate-bowl';
+  marking?: 'skate-bowl' | 'ski-cruise' | 'ski-sport';
   materialId?: string;
   id: string;
   tags: VisualZoneTag[];
@@ -257,6 +257,8 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     ...(material && material !== 'default' ? { material } : {}),
     ...(getMandalaMaterial(raw.materialId) ? { materialId: String(raw.materialId) } : {}),
     ...(region ? { region } : {}),
+    ...((raw.marking==='ski-cruise'||raw.marking==='ski-sport') && region?.kind==='path' && tags.includes('snow')
+      ? {marking:raw.marking} : {}),
     ...(raw.marking==='skate-bowl' && region?.kind==='polygon' ? {marking:'skate-bowl' as const} : {}),
     ...(Object.keys(locks).length > 0 ? { locks } : {})
   };

@@ -11,8 +11,9 @@ export function canShapeManduckGround(map: EditableMap, prompt: string) {
     !keepGround.test(prompt) && map.terrain.heights.every(h => h === 0);
 }
 
-type Shape = (x: number, z: number, ground: number, cell: { run: number }) => number;
-type Form = { kind?: unknown; points?: unknown; width?: unknown; center?: unknown; size?: unknown; y?: unknown };
+type Cell = { run:number; clearance:number; drift:number; packed:number };
+type Shape = (x: number, z: number, ground: number, cell:Cell) => number;
+type Form = { ski?:unknown; id?:unknown; kind?: unknown; points?: unknown; width?: unknown; center?: unknown; size?: unknown; y?: unknown };
 
 function smooth(t: number) {
   t = Math.max(0, Math.min(1, t));
@@ -70,6 +71,7 @@ export function manduckTerrainForms(map: EditableMap, input: { baseY?: unknown; 
     // The middle 40% of a ridge is a broad crest. A run's full width is
     // reserved for the line itself, with the shoulder outside that width.
     const half = w * (ridge ? .2 : .5);
+    const ski=!ridge && typeof form.id==='string' && form.id.trim() && (form.ski==='cruise'||form.ski==='sport');
     const shoulder = ridge ? w * .3 : Math.max(6, 1.5 * w);
     return (x, z, ground, cell) => {
       let nearest = Infinity, weighted = 0, total = 0;
@@ -86,6 +88,17 @@ export function manduckTerrainForms(map: EditableMap, input: { baseY?: unknown; 
         total += weight;
       }
       const distance = Math.sqrt(nearest);
+      // Intermittent wind deposits belong to newly authored ski terrain,
+      // never to an existing map. Keep every other run's interior clean
+      // and ease out near both stations, including shared arrival ramps.
+      if(!ridge)cell.clearance=Math.min(cell.clearance,distance-half);
+      if(ski && distance<half+4) {
+        const [a,,b]=points[0],[c,,d]=points[points.length-1];
+        const ends=smooth((Math.min(Math.hypot(x-a,z-b),Math.hypot(x-c,z-d))-3)/5);
+        const gust=.45+.25*Math.sin(.42*x-.27*z)+.13*Math.cos(.51*z+.21*x);
+        cell.drift=Math.max(cell.drift,ends*gust*.88*Math.exp(-.42*(distance-half-1.4)**2));
+        cell.packed=Math.max(cell.packed,ends*smooth(1-distance/half)*(form.ski==='sport'?.06:.08));
+      }
       const delta = weighted / total - ground;
       let blend = smooth((half + shoulder - distance) / shoulder);
       if (!ridge && blend > 0) {
@@ -113,8 +126,12 @@ export function manduckTerrainForms(map: EditableMap, input: { baseY?: unknown; 
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = width * (i / (nx - 1) - .5), z = depth * (j / (nz - 1) - .5);
     let y = baseY;
-    const cell = { run: 0 };
+    const cell = {run:0,clearance:Infinity,drift:0,packed:0};
     for (const shape of shapes) y = shape(x, z, y, cell);
+    if(cell.drift||cell.packed) {
+      const change=cell.drift*smooth(cell.clearance/1.5)-cell.packed;
+      y=Math.max(TERRAIN_MIN_HEIGHT,Math.min(height-MANDUCK_STANDING.height,y+change));
+    }
     heights.push(y);
   }
   return { resolutionX: nx, resolutionZ: nz, heights };

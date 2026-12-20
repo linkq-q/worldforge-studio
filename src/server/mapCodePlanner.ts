@@ -2038,7 +2038,7 @@ function executeMapCodePlanInternal(
     && requestMode === 'generate' && !options.legacyApis;
   let activity:ReturnType<typeof activityGround>;
   const isManduckDraft = modular && options.manduckIntent !== undefined;
-  const pistes = createManduckPistes();
+  const pistes = createManduckPistes(!options.preserveFinishes);
   let pisteBindings = 0;
   if (isManduckDraft && options.roleBracketLines?.length) reportIssue({
     key:'role-arguments',code:'code.declaration-normalized',repaired:true,

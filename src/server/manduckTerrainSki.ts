@@ -1,3 +1,4 @@
+import { MAX_VISUAL_ZONES, type SceneVisualZone } from '../shared/visualDirection';
 import { createMapObject, getMapObjectAabbs, sampleTerrainHeight, type EditableMap } from '../shared/map';
 import { inspectModelSpace } from '../shared/modelBounds';
 import type { MapOperation } from '../shared/mapOperations';
@@ -57,7 +58,7 @@ function sections(run:Piste) {
   });
 }
 
-export function createManduckPistes(){
+export function createManduckPistes(groom=true){
   const runs:Piste[]=[],warnings:string[]=[];
   const bound=new Map<string,string>();
   function capture(forms:unknown) {
@@ -89,7 +90,26 @@ export function createManduckPistes(){
     const capacity=Math.min(24,Math.floor(remaining/2));
     const operations:MapOperation[]=[],gates:PisteGate[]=[];
     const result={operations,gates,warnings:[...warnings]};
-    if(!bound.size||m.sceneMode!=='outdoor'||m.world)return result;
+    if(m.sceneMode!=='outdoor'||m.world)return result;
+    const zones=m.visualSemantics.zones;
+    if(groom&&runs.length&&zones.some(z=>z.id==='manduck:ground-base'&&z.tags.includes('snow'))){
+      const additions:SceneVisualZone[]=[];
+      for(const r of runs){
+        const id='manduck:ski:'+r.id;
+        if(zones.some(z=>z.id===id))continue;
+        if(zones.length+additions.length>=MAX_VISUAL_ZONES){
+          result.warnings.push('视觉分区已满，未覆盖原有雪面。');break;
+        }
+        // Persist at most the path editor's 64 handles, retaining both ends.
+        const count=Math.min(64,r.points.length);
+        const points=Array.from({length:count},(_,i)=>r.points[Math.round(i*(r.points.length-1)/(count-1))]);
+        const center=points[Math.floor(points.length/2)];
+        additions.push({id,marking:r.ski==='sport'?'ski-sport':'ski-cruise',tags:['snow'],
+          center,radius:r.width/2,intensity:1,region:{kind:'path',points,width:r.width}});
+      }
+      if(additions.length)operations.push({type:'map.update',visualSemantics:{...m.visualSemantics,zones:[...zones,...additions]}});
+    }
+    if(!bound.size)return result;
     const boxes=getMapObjectAabbs(m);
     const y=(x:number,z:number)=>sampleTerrainHeight(m,x,z);
     const free=(x:number,z:number,r:number,h:number)=>{

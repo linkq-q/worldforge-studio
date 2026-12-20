@@ -3470,14 +3470,21 @@ function drawBowlMarkings(ctx: CanvasRenderingContext2D, map: EditableMap, size:
   ctx.restore();
 }
 
+// A piste has a dedicated pressure texture on the snow layer. It must not
+// erase authored tiles or stamp its hard outline into the ground beneath.
+function snowLayerOwnsPaint(zone: EditableMap['visualSemantics']['zones'][number]): boolean {
+  return zone.marking === 'ski-cruise' || zone.marking === 'ski-sport';
+}
+
 function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: EditableMap, size: number): void {
-  const first = map.visualSemantics.zones.findIndex(z => z.materialId || z.marking);
+  const zones = map.visualSemantics.zones.filter(z => !snowLayerOwnsPaint(z));
+  const first = zones.findIndex(z => z.materialId || z.marking);
   if (first < 0) return;
   const layer = document.createElement('canvas'), mask = document.createElement('canvas');
   for (const canvas of [layer, mask]) canvas.width = canvas.height = size;
   const composite = layer.getContext('2d'), brush = mask.getContext('2d');
   if (!composite || !brush) return;
-  for (const zone of map.visualSemantics.zones.slice(first)) {
+  for (const zone of zones.slice(first)) {
     if (!zone.materialId && !zone.tags.some(t => ['soil','grass','rocky','paving','sand','snow'].includes(t))) continue;
     brush.clearRect(0, 0, size, size);
     drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
@@ -3539,7 +3546,7 @@ function drawTerrainMaterialZones(
   height: number
 ): void {
   for (const zone of map.visualSemantics.zones) {
-    if (streamedSoilOverlayOwnsPaint(zone)) continue;
+    if (streamedSoilOverlayOwnsPaint(zone) || snowLayerOwnsPaint(zone)) continue;
     const tag = [...zone.tags].reverse().find((item): item is TerrainDetailSurface => (
       ['grass', 'soil', 'sand', 'rocky', 'paving', 'snow'].includes(item)
     ));
