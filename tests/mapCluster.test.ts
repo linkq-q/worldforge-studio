@@ -31,6 +31,54 @@ describe('Scene Code cluster placement', () => {
       draft.operations.flatMap(op => op.type === 'object.add' ? [op.object.transform?.position] : []));
   });
 
+  it('reads each missing footprint from its asset in discovery and binding, without changing explicit sizes', () => {
+    const map = createEmptyMap('hall', 'cluster-catalog', [36, 8, 28], 'voxel', 'indoor', [36, 8, 28]);
+    const make = (id: string, width: number): MapAsset => ({
+      id, name: id, prompt: id, tags: [], mode: 'voxel', createdAt: 1, updatedAt: 1,
+      modelJson: { nodes: [{ id: 'b', mesh: { type: 'box', params: { width, depth: 1, height: 1 } } }] },
+      colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 1, fallbackUsed: false }
+    });
+    const seat = make('seat', 1.25), desk = make('desk', 2.5);
+    const script = `function plan(api) {
+      api.requireAsset({key:'desk',name:'desk',prompt:'oak desk',dimensions:[2.5,1,1],role:'functional'});
+      const refs = api.cluster({center:[0,0], radius:6, passage:1.3, formation:'cluster', items:[
+        {assetId:api.asset('desk')}, {assetId:'seat'}, {assetId:'seat',dimensions:[1.4,1,1]}]});
+      if (new Set(refs).size !== 3) throw new Error('missing group members');
+    }`;
+    const opts = { ...options, manduckIntent:'hall' };
+    const placed = (draft: boolean) => executeMapCodePlan(script, map, draft ? [seat] : [seat, desk], {
+      ...opts, mode: draft ? 'discovery' : 'final', assetBindings: new Map([['desk', [desk]]])
+    }).operations.flatMap(op => op.type === 'object.add' ? [op.object] : []);
+    const objects = placed(false);
+    expect(objects.map(x => x.assetId)).toEqual(['desk','seat','seat']);
+    expect(objects.map(x => x.transform?.position)).toEqual(placed(true).map(x => x.transform?.position));
+    const [x,,z] = objects[1].transform!.position!;
+    expect(Math.hypot(x,z)).toBeGreaterThanOrEqual((Math.hypot(2.5,1)+Math.hypot(1.25,1))/2+1.3-1e-6);
+    expect(objects[2].transform?.size).toEqual([1.4,1,1]);
+    for (const value of ["name:'unknown'", "assetId:'seat', dimensions:[0,1,1]", "assetId:'seat', dimensions:null"]) {
+      expect(() => executeMapCodePlan(script.replace("assetId:'seat'", value), map, [seat], {
+        ...opts, mode:'discovery'
+      })).toThrow(/invalid_map_code_cluster/);
+    }
+  });
+
+  it('keeps the rest of a Manduck draft if a valid group cannot fit, including when a later prop uses its host', () => {
+    const map = createEmptyMap('hall','oversubscribed',[36,8,28],'voxel','indoor',[36,8,28]);
+    const script = `function plan(api) {
+      api.place({position:[-8,0,0],dimensions:[2,1,1],name:'desk'});
+      const [host] = api.cluster({center:[4,2],radius:4.5,passage:1.15,formation:'cluster',groupId:'cargo',
+        items:[{name:'shelf',dimensions:[2.35,1.62,2.05]},{name:'box',dimensions:[1.38,1.24,1.23]}]});
+      api.dress({hostId:host,items:[{assetId:'book'}]});
+      api.place({position:[8,0,0],dimensions:[2,1,1],name:'cabinet'});
+    }`;
+    const opts = { ...options, manduckIntent:'hall' };
+    const result = executeMapCodePlan(script, map, [], opts);
+    expect(result.operations.flatMap(op => op.type === 'object.add' ? [op.object.name] : [])).toEqual(['desk','cabinet']);
+    expect(result.diagnostics?.some(d => !d.repaired && /cargo.*4\.5.*4\.56/.test(d.message))).toBe(true);
+    expect(() => executeMapCodePlan(script, map, [], options)).toThrow(/cluster_no_fit/);
+    expect(() => executeMapCodePlan(script.replace('1.15','-1'), map, [], opts)).toThrow(/invalid_map_code_cluster/);
+  });
+
   it('keeps a court open, faces inwards and respects prior placements, routes and passage width', () => {
     const map = createEmptyMap('yard', 'yard', [30, 8, 30]);
     function place(seed: number) {

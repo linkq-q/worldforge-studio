@@ -13,7 +13,9 @@ function verify(input: ClusterInput, blockers: MapObjectAabb[], seed: number) {
   expect(result).toEqual(solveCluster(input, map, blockers, () => 0));
   expect(result).toHaveLength(input.items.length);
   for (const [i,p] of result.entries()) {
-    const [w,,d] = input.items[i].dimensions;
+    const dimensions = input.items[i].dimensions;
+    if (!dimensions) throw new Error('Outdoor fixtures must provide their reference sizes');
+    const [w,,d] = dimensions;
     expect(p.r).toBeCloseTo(Math.hypot(w,d)/2);
     expect(Math.abs(p.x) + p.r).toBeLessThanOrEqual(30);
     expect(Math.abs(p.z) + p.r).toBeLessThanOrEqual(30);

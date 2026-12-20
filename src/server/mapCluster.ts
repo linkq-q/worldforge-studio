@@ -3,7 +3,7 @@ import { isPointInsidePlayableArea } from '../shared/mapLayout';
 import { isNearWater } from '../shared/mapWater';
 import { mapGuidePolyline } from '../shared/mapGuide';
 
-export const CLUSTER_API_PROMPT = `api.cluster({center:[x,z],radius,passage,formation:'courtyard'|'cluster',groupId?,items:[{assetId,dimensions:[width,height,depth],name?},...]}) returns placement references in input order. Prefer it for a related ground-level group of 2–12 objects. 'cluster' fixes the first item at center and turns companions toward it. 'courtyard' faces items toward an open center. Choose a generous outer radius in metres including the footprints and minimum edge gap (passage) between members. Declare routes first. For item disc r=hypot(width,depth)/2, cluster radius must exceed first r + passage + 2 × largest companion r; courtyard radius at least 2.5 × largest r. Use dry open ground clear of all prior footprints and routes. Outdoor clusters can expand or shift a few metres to fit; split crowded groups. Use place for exact positions.`;
+export const CLUSTER_API_PROMPT = `api.cluster({center:[x,z],radius,passage,formation:'courtyard'|'cluster',groupId?,items:[{assetId,dimensions?:[width,height,depth],name?},...]}) returns placement references in input order. Omit dimensions to use asset size; set them only for a custom fit. Prefer it for a related ground-level group of 2–12 objects. 'cluster' fixes the first item at center and turns companions toward it. 'courtyard' faces items toward an open center. Choose a generous outer radius in metres including the footprints and minimum edge gap (passage) between members. Declare routes first. For item disc r=hypot(width,depth)/2, cluster radius must exceed first r + passage + 2 × largest companion r; courtyard radius at least 2.5 × largest r. Use dry open ground clear of all prior footprints and routes. Outdoor clusters can expand or shift a few metres to fit; split crowded groups. Use place for exact positions.`;
 
 export interface ClusterInput {
   center: [number, number];
@@ -11,7 +11,7 @@ export interface ClusterInput {
   passage: number;
   formation: 'cluster' | 'courtyard';
   groupId?: string;
-  items: { name?: string; assetId?: string; dimensions: [number, number, number] }[];
+  items: { name?: string; assetId?: string; dimensions?: [number, number, number] }[];
 }
 
 // Circumscribed discs keep the requested gap even when models turn to face the center.
@@ -20,16 +20,27 @@ export function solveCluster(
   map: EditableMap,
   occupied: MapObjectAabb[],
   segmentDistance: (x: number, z: number, a: [number, number], b: [number, number]) => number,
-  onAdjustment?: (note: string) => void
+  onAdjustment?: (note: string) => void,
+  sizing?: {
+    measure: (assetId: string) => [number, number, number] | undefined;
+    onNoFit?: (reason: string) => void;
+  }
 ) {
   const validVector = (v: number[], n: number) => Array.isArray(v) && v.length === n && Array.from(v).every(Number.isFinite);
   if (!input || !validVector(input.center, 2) || !Number.isFinite(input.radius) || input.radius <= 0
     || !Number.isFinite(input.passage) || input.passage < 0 || !['cluster','courtyard'].includes(input.formation)
-    || !Array.isArray(input.items) || input.items.length < 2 || input.items.length > 12
-    || Array.from(input.items).some(item => !item || !validVector(item.dimensions, 3) || item.dimensions.some(d => d <= 0))) {
+    || !Array.isArray(input.items) || input.items.length < 2 || input.items.length > 12) {
     throw new Error('invalid_map_code_cluster');
   }
-  const { center: [cx, cz], radius, passage, items } = input;
+  const { center: [cx, cz], radius, passage } = input;
+  const items = Array.from(input.items, item => {
+    const dimensions = item?.dimensions === undefined && typeof item?.assetId === 'string'
+      ? sizing?.measure(item.assetId) : item?.dimensions;
+    if (!dimensions || !validVector(dimensions, 3) || dimensions.some(d => d <= 0)) {
+      throw new Error('invalid_map_code_cluster');
+    }
+    return { dimensions };
+  });
   const court = input.formation === 'courtyard';
   const room = map.sceneMode === 'indoor' ? map.room : null;
   const adaptive = map.sceneMode === 'outdoor';
@@ -101,5 +112,12 @@ export function solveCluster(
     }
   }
   const cause = minimum > limit ? 'radius' : Object.entries(rejected).sort((a,b) => b[1]-a[1])[0][0];
+  if (sizing?.onNoFit) {
+    const reason = cause === 'radius'
+      ? `可用半径 ${radius} 米，整组至少需要 ${Math.ceil(minimum * 100) / 100} 米`
+      : ({ boundary:'超出边界', member:'组内间距不足', occupied:'已有物件占位', route:'与通道冲突', water:'水面占位' }[cause] ?? '没有足够净空');
+    sizing.onNoFit(reason);
+    return [];
+  }
   throw new Error(`cluster_no_fit:item=${failed},center=${cx},${cz},radius=${radius},minimum=${Math.ceil(minimum * 100) / 100},cause=${cause}. Choose a clear center away from footprints, routes and water, enlarge radius or split group.`);
 }

@@ -4078,7 +4078,23 @@ function executeMapCodePlanInternal(
         blockers.push({objectId:'deck-work',min:[x-dx,y,z-dz],max:[x+dx,y+1.8,z+dz]});
       const layout = solveCluster(input, currentEnvironmentMap(), blockers, pointSegmentDistance2, (message) => {
         reportIssue({ key: 'cluster:' + placements.length, code:'scene.cluster-adjusted', message, repaired: true });
+      }, {
+        measure(handle) {
+          // Match emitPlacement's natural scale. Keep the model's original proportions.
+          const id = libraryId(handle.trim());
+          const scale = (mainMode || spatialPlan) ? assetById.get(id)?.libraryMetadata?.recommendedScale ?? 1 : 1;
+          return dimensionsOf(id)?.map(d => d * scale) as Point3 | undefined;
+        },
+        onNoFit: isManduckDraft ? (reason) => {
+          reportIssue({ key: 'cluster-skip:' + skippedLoose, code:'scene.cluster-adjusted', repaired:false,
+            message:'物件组 '+(input.groupId || input.center.join(','))+' '+reason+'，整组 '+input.items.length+' 件未摆放，通道和其他设施保留。' });
+        } : undefined
       });
+      // Empty handles also suppress dependent dress/attach calls, without claiming a real reference.
+      if (!layout.length) {
+        skippedLoose += input.items.length;
+        return Array<string>(input.items.length).fill('');
+      }
       return layout.map(({ x, z, rotationY }, i) => {
         const { name, assetId, dimensions } = input.items[i];
         return emitPlacement({ name, assetId, dimensions, position: [x, z], rotationY, groupId: input.groupId });
