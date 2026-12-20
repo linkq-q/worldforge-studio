@@ -141,19 +141,67 @@ function substrate(map: EditableMap, intent: string): { floor: string; zone: Pic
   return {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}};
 }
 
+// Only finish new, neutral work surfaces. Specialised decks, marked sports
+// surfaces, user paint, terrain heights and route geometry stay independent.
+function wornCourts(map: EditableMap, request: string) {
+  if (map.confirmedAt || map.paintStrokes.length || map.renderSchemeId ||
+    snow.test(request) || sand.test(request) || eroded.test(request) || hasSportSurface(request) ||
+    /水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
+  const zones = map.visualSemantics.zones;
+  if (zones.some(z=>z.tags.includes('snow') || z.tags.includes('sand') || z.marking)) return;
+  const neutral = new Set(['mandala-alchemy-stone-marble','mandala-farm-stone-cobblestone','mandala-farm-earth']);
+  const work = (z:SceneVisualZone) => z.id.startsWith('code:') && z.region && z.intensity >= .75 &&
+    !Object.values(z.locks ?? {}).some(Boolean) && (z.tags.includes('paving') || z.tags.includes('soil')) &&
+    (!z.materialId || neutral.has(z.materialId)) && z.material !== 'asphalt' && z.material !== 'mud';
+  const patches = zones.filter(work);
+  if (patches.length < 2 || !patches.some(z=>z.region?.kind==='polygon')) return;
+  const flat = !map.waterBodies.length && map.terrain.heights.every(y=>Math.abs(y-map.terrain.heights[0])<.01);
+  return zones.map((z):SceneVisualZone => {
+    if (!work(z)) return z;
+    const region = z.region!;
+    const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
+    return {...z,material:'compacted-earth',materialId:'mandala-farm-earth',
+      ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
+  });
+}
+
+// Most hand-drawn yards have tiny accidental jogs. Keep indents, diagonal
+// plots and curved silhouettes. Only square up a near-full, convex box.
+function trimCorners(points:[number,number][]):[number,number][] | undefined {
+  if (points.length<5 || points.length>12) return;
+  const x=points.map(p=>p[0]), z=points.map(p=>p[1]);
+  const a=Math.min(...x), b=Math.max(...x), c=Math.min(...z), d=Math.max(...z);
+  const span=Math.min(b-a,d-c);
+  if(span<4) return;
+  let area=0, winding=0;
+  for(let i=0;i<points.length;i++) {
+    const j=(i+1)%points.length,k=(i+2)%points.length;
+    area+=x[i]*z[j]-x[j]*z[i];
+    const turn=(x[j]-x[i])*(z[k]-z[j])-(z[j]-z[i])*(x[k]-x[j]);
+    if(winding*turn < -1e-5) return;
+    if(Math.abs(turn)>1e-5) winding=Math.sign(turn);
+  }
+  if(Math.abs(area)<1.72*(b-a)*(d-c)) return;
+  const r=Math.min(.9,span*.1);
+  return [[a+r,c],[b-r,c],[b,c+r],[b,d-r],[b-r,d],[a+r,d],[a,d-r],[a,c+r]];
+}
+
 // Only append to the completed first-generation operation list. Prepending a
 // zone in the visual data lets later authored finishes mask it in draw order.
 export function manduckGroundBase(map: EditableMap, theme: string,
-  bowls:readonly {center:[number,number];size:[number,number]}[]=[]): MapOperation[] {
+  bowls:readonly {center:[number,number];size:[number,number]}[]=[], request?:string): MapOperation[] {
   const {zones}=map.visualSemantics;
   if (map.sceneMode!=='outdoor' || map.box.colors.floor.toLowerCase()!=='#3b4741' || zones.some(z=>z.id===underlayId))
     return [];
-  const {floor,zone}=substrate(map,theme || map.name);
+  const courts=request!==undefined && !bowls.length ? wornCourts(map,request) : undefined;
+  const {floor,zone}:ReturnType<typeof substrate>=courts
+    ? {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}}
+    : substrate(map,theme || map.name);
   const [w,,d]=map.box.size;
   const ground: SceneVisualZone={
-    id:underlayId,center:[0,0],radius:Math.max(w,d),intensity:.82,...zone
+    id:underlayId,center:[0,0],radius:Math.max(w,d),intensity:courts ? 1 : .82,...zone
   };
-  const layers=[ground,...zones];
+  const layers=[ground,...(courts??zones)];
   if (!map.paintStrokes.length && !map.waterBodies.length && !map.renderSchemeId) {
     for (const [i,{center,size}] of bowls.entries()) {
       if (layers.length>=MAX_VISUAL_ZONES) break;

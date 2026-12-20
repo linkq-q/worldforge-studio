@@ -1074,8 +1074,9 @@ async function generateMapCodeInner(
     manduck
   ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。单独放置地标的配套可用 api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
     '墙地和布光用一套 look。以下材质 ID 可用于地毯、家具或建筑部件，地毯选纺织品。用户指定表面时尊重其指定。\n' + materialCatalogBrief :
+    manduck ? '按用途选材，主色贯穿路面与同类设施，同一地面仅一套底色与一种活动区铺装。建筑部件在模型提示中指定适合的目录材质。\n' + materialCatalogBrief :
     mapMaterialInstruction) + (map.sceneMode === 'outdoor' ? `
-Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.
+${manduck ? '先给主要设施成组留场地，再用 api.surface 沿设施轴线画场地外沿。人工场院用齐整直边或统一小切角。道路要连接到场地内，不留窄缝。一般户外以草地衬米黄土路与作业区，surface:"soil", material:"compacted-earth"。不把追逃线全画到地上，主题专用场地另选材质。' : 'Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.'}
 ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保留统一底材，只给紧贴设施的场地或真实道路改变铺面。' : 'Vary spacing, rotation, size and grouping; gather related structures into enclosed groups and give each elevation one program.'}` : '');
   const focalPreference = options.focusPrompt?.trim().slice(0, 300);
   const userPromptMaxChars = clampInteger(
@@ -5570,7 +5571,9 @@ function executeMapCodePlanInternal(
   if (mainMode && options.levelDesign && operations.length) {
     const candidate=applyMapOperations(planningMap,operations);
     operations.push(...manduckGroundBase(candidate,map.name+' '+(spatialPlan?.idea??''),
-      options.preserveFinishes ? undefined : activity?.bowls));
+      options.preserveFinishes ? undefined : activity?.bowls,
+      !options.preserveFinishes && isManduckDraft && !planningMap.visualSemantics.zones.length
+        ? options.manduckIntent : undefined));
   }
   const clearanceOperations = repairSpatialIssues && map.sceneMode === 'outdoor' && operations.length > 0
     ? compileMapNaturalClearance(applyMapOperations(planningMap, operations))

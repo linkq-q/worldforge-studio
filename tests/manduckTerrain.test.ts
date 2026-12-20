@@ -169,3 +169,30 @@ it('keeps both sides when a signed iterator produces different surface IDs with 
   const zones=applyMapOperations(m,operations).visualSemantics.zones;
   expect(zones.map(z=>z.center[0]).sort((a,b)=>a-b)).toEqual([-12,11]);
 });
+
+it('uses a single pale wearing surface on a green field and straightens only nearly square paved yards',()=>{
+  const m=plain();
+  const yard={kind:'polygon' as const,points:[[-9,-10],[7,-10],[10,-8],[10,9],[8,10],[-10,10],[-10,-8]] as [number,number][]};
+  const path={kind:'path' as const,points:[[0,2],[3,10],[3,20]] as [number,number][],width:2.5};
+  const a={id:'code:yard',center:[0,0] as [number,number],radius:12,intensity:1,
+    tags:['paving' as const],region:yard,material:'concrete' as const,materialId:'mandala-alchemy-stone-marble'};
+  const locked={...a,id:'code:locked',locks:{tags:true as const}};
+  const timber={...a,id:'code:deck',materialId:'mandala-farm-wood-oak'};
+  const L={...a,id:'code:garden',region:{...yard,points:[[-4,-4],[5,-4],[5,-1],[-1,-1],[-1,5],[-4,5]] as [number,number][]}};
+  const axis={...a,id:'code:axis',region:path,material:'cobblestone' as const,materialId:'mandala-farm-stone-cobblestone'};
+  m.visualSemantics.zones=[a,axis,locked,timber,L];
+  const run=(intent?:string)=>applyMapOperations(m,manduckGroundBase(m,'展区',[],intent)).visualSemantics.zones;
+  const [base,square,lane,preserved,deck,garden]=run('户外校庆');
+  expect(base.materialId).toBe('mandala-farm-grass-fine');
+  expect(base.intensity).toBe(1);
+  expect(square.materialId).toBe('mandala-farm-earth');
+  expect(lane.materialId).toBe(square.materialId);
+  expect(lane.region).toEqual(path);
+  expect(square.region).not.toEqual(yard);
+  expect(garden.region).toEqual(L.region);
+  expect(preserved.materialId).toBe(locked.materialId);
+  expect(deck.materialId).toBe(timber.materialId);
+  expect(run()[1].region).toEqual(yard);
+  for(const intent of ['水泥广场', '高山滑雪场', '沙漠星球','滑板大赛']) expect(run(intent)[1].materialId).toBe(a.materialId);
+  expect(m.visualSemantics.zones[0]).toEqual(a);
+});
