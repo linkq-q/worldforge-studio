@@ -153,10 +153,10 @@ function wornCourts(map: EditableMap, request: string) {
     snow.test(request) || sand.test(request) || eroded.test(request) || hasSportSurface(request) ||
     /水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
   const zones = map.visualSemantics.zones;
-  if (dominant(map,'sand') || zones.some(z=>z.tags.includes('snow') || z.marking)) return;
+  if (dominant(map,'sand') || dominant(map,'snow') || zones.some(z=>z.marking)) return;
   const neutral = new Set(['mandala-alchemy-stone-marble','mandala-farm-stone-cobblestone','mandala-farm-earth']);
   const work = (z:SceneVisualZone) => z.id.startsWith('code:') && z.region && z.intensity >= .75 &&
-    !Object.values(z.locks ?? {}).some(Boolean) && !z.tags.includes('sand') && (z.tags.includes('paving') || z.tags.includes('soil')) &&
+    !Object.values(z.locks ?? {}).some(Boolean) && !z.tags.includes('sand') && !z.tags.includes('snow') && (z.tags.includes('paving') || z.tags.includes('soil')) &&
     (!z.materialId || neutral.has(z.materialId)) && z.material !== 'asphalt' && z.material !== 'mud';
   const patches = zones.filter(work);
   if (patches.length < 2 || !patches.some(z=>z.region?.kind==='polygon')) return;
