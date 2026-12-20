@@ -58,12 +58,12 @@ import {
   type MapSceneMode,
   type MapSummary,
   type MapSurface,
-  type MapSizePresetKey,
   type RoomSurface,
   type RoomWallDisplayMode,
   type WorldScaleProfile,
   type TerrainBrushMode
 } from '../shared/map';
+import { mapCreationSize, type MapCreationChoice } from './mapCreationSize';
 import { lintMap } from '../shared/mapLint';
 import { compileMapNaturalClearance } from '../shared/mapDesignRelations';
 import { sampleMapGuide, simplifyMapGuidePoints, type MapGuide, type MapGuideCurve } from '../shared/mapGuide';
@@ -569,7 +569,7 @@ class MapEditor {
   private selectedRoadGuideId = '';
   private newMapAssetGenerationMode: ModelGenerationMode = 'voxel';
   private newMapSceneMode: MapSceneMode = 'outdoor';
-  private newRoomSize: [number, number, number] = [10, 3, 8];
+  private readonly newSizeChoices: Partial<Record<MapSceneMode, MapCreationChoice>> = {};
   private newPlayerHeight = DEFAULT_PLAYER_HEIGHT;
   private newWorldScaleProfile: WorldScaleProfile = DEFAULT_WORLD_SCALE_PROFILE;
   private roomWallDisplayMode: RoomWallDisplayMode = 'cutaway';
@@ -588,7 +588,6 @@ class MapEditor {
   private mapAgentStartedAt = 0;
   private mapAgentElapsedMs = 0;
   private mapAgentProgressTimer: number | null = null;
-  private newMapSizePreset: MapSizePresetKey = 'medium';
   private newMapSuperMediumCount = 16;
   private readonly grassEditorState: GrassEditorState = {
     selectedLayerId: null,
@@ -710,11 +709,12 @@ class MapEditor {
                     <option value="mixed" ${this.newMapSceneMode === 'mixed' ? 'selected' : ''}>室内 + 室外</option>
                   </select></label>
                   <label id="new-map-size-field"><span>地图尺寸</span><select id="new-map-size" aria-label="新地图尺寸">
+                    <option value="manduck">曼德鸭 · 60 × 60 米</option>
                     ${MAP_SIZE_PRESETS.map((preset) => `
-                      <option value="${preset.key}" ${preset.key === this.newMapSizePreset ? 'selected' : ''}>${preset.label}</option>
+                      <option value="${preset.key}">${preset.label}</option>
                     `).join('')}
                   </select></label>
-                  <label id="new-map-super-size" ${this.newMapSizePreset === 'super' ? '' : 'hidden'}>
+                  <label id="new-map-super-size" hidden>
                     <span>超大地图面积（中地图数量）</span>
                     <input id="new-map-super-units" type="number" min="${SUPER_MAP_MEDIUM_COUNT_MIN}" max="${SUPER_MAP_MEDIUM_COUNT_MAX}" step="1" value="${this.newMapSuperMediumCount}" />
                     <small id="new-map-super-size-hint"></small>
@@ -722,9 +722,9 @@ class MapEditor {
                   <label id="new-room-size-field" ${this.newMapSceneMode === 'outdoor' ? 'hidden' : ''}>
                     <span>房间宽 × 高 × 深（米）</span>
                     <div class="triple">
-                      <input data-new-room-size="0" type="number" min="3" max="40" step="0.5" value="${this.newRoomSize[0]}" aria-label="房间宽度" />
-                      <input data-new-room-size="1" type="number" min="2.2" max="12" step="0.1" value="${this.newRoomSize[1]}" aria-label="房间高度" />
-                      <input data-new-room-size="2" type="number" min="3" max="40" step="0.5" value="${this.newRoomSize[2]}" aria-label="房间深度" />
+                      <input data-new-room-size="0" type="number" min="3" step="0.01" aria-label="房间宽度" />
+                      <input data-new-room-size="1" type="number" min="2.2" step="0.1" aria-label="房间高度" />
+                      <input data-new-room-size="2" type="number" min="3" step="0.01" aria-label="房间深度" />
                     </div>
                   </label>
                   <label><span>资产风格</span><select id="new-map-asset-mode" aria-label="新地图模型风格">
@@ -956,48 +956,32 @@ class MapEditor {
       event.preventDefault();
       this.renameCurrentMap((event.currentTarget as HTMLInputElement).value);
     });
-    const updateSuperMapSizeControls = () => {
-      const field = this.app.querySelector<HTMLElement>('#new-map-super-size');
-      const sizeField = this.app.querySelector<HTMLElement>('#new-map-size-field');
-      const roomField = this.app.querySelector<HTMLElement>('#new-room-size-field');
-      const input = this.app.querySelector<HTMLInputElement>('#new-map-super-units');
-      const hint = this.app.querySelector<HTMLElement>('#new-map-super-size-hint');
-      if (sizeField) sizeField.hidden = this.newMapSceneMode === 'indoor';
-      if (roomField) roomField.hidden = this.newMapSceneMode === 'outdoor';
-      if (field) field.hidden = this.newMapSceneMode === 'indoor' || this.newMapSizePreset !== 'super';
-      if (input) input.value = String(this.newMapSuperMediumCount);
-      const size = superMapSizeFromMediumCount(this.newMapSuperMediumCount);
-      if (hint) hint.textContent = `约 ${this.newMapSuperMediumCount} 个中地图面积 · ${size[0]} × ${size[2]}`;
-    };
     this.app.querySelector<HTMLSelectElement>('#new-map-scene-mode')?.addEventListener('change', (event) => {
       this.newMapSceneMode = normalizeMapSceneMode((event.target as HTMLSelectElement).value);
-      updateSuperMapSizeControls();
+      this.syncNewMapSizeControls();
     });
     this.app.querySelector<HTMLSelectElement>('#new-map-size')?.addEventListener('change', (event) => {
-      this.newMapSizePreset = (event.target as HTMLSelectElement).value as MapSizePresetKey;
-      updateSuperMapSizeControls();
+      const preset = (event.target as HTMLSelectElement).value as MapCreationChoice['preset'];
+      this.newSizeChoices[this.newMapSceneMode] = { ...this.newSizeChoices[this.newMapSceneMode], preset };
+      this.syncNewMapSizeControls();
     });
     this.app.querySelector<HTMLInputElement>('#new-map-super-units')?.addEventListener('change', (event) => {
       this.newMapSuperMediumCount = Math.min(
         SUPER_MAP_MEDIUM_COUNT_MAX,
         Math.max(SUPER_MAP_MEDIUM_COUNT_MIN, Math.round(Number((event.target as HTMLInputElement).value) || 16))
       );
-      updateSuperMapSizeControls();
+      this.syncNewMapSizeControls();
     });
-    updateSuperMapSizeControls();
+    this.syncNewMapSizeControls();
     this.app.querySelectorAll<HTMLInputElement>('[data-new-room-size]').forEach((input) => {
       input.addEventListener('change', () => {
         const index = Number(input.dataset.newRoomSize);
-        const fallback = this.newRoomSize[index];
-        const value = Number(input.value);
-        if (!Number.isFinite(value)) {
-          input.value = String(fallback);
-          return;
+        const { roomSize } = this.newDimensions;
+        if (Number.isFinite(input.valueAsNumber)) {
+          roomSize[index] = clampNumber(input.valueAsNumber, Number(input.min), Number(input.max));
+          this.newSizeChoices[this.newMapSceneMode] = { ...this.newSizeChoices[this.newMapSceneMode], roomSize };
         }
-        const minimum = index === 1 ? 2.2 : 3;
-        const maximum = index === 1 ? 12 : 40;
-        this.newRoomSize[index] = clampNumber(value, minimum, maximum);
-        input.value = String(this.newRoomSize[index]);
+        input.value = String(roomSize[index]);
       });
     });
     this.app.querySelector<HTMLSelectElement>('#new-map-asset-mode')?.addEventListener('change', (event) => {
@@ -1492,6 +1476,7 @@ class MapEditor {
           this.mapAiAssetProvider = plan.options.assetProvider ?? '';
           this.mapAiCodePromptMode = normalizeMapCodePromptMode(plan.options.codePromptMode);
           this.mapAiGameplayProfile = plan.options.gameplayProfile ?? 'generic';
+          this.syncNewMapSizeControls();
           this.revisionOverride = plan.options.codeRevisionMode;
           this.mapAiCodeSpatialPolicy = plan.options.codeSpatialPolicy ?? 'diagnose';
           if (savedMap.sceneMode === 'outdoor') this.mapAiUseSceneAgent = true;
@@ -1565,23 +1550,48 @@ class MapEditor {
     return assets;
   }
 
+  private get newDimensions() {
+    return mapCreationSize(
+      this.mapAiGameplayProfile, this.newMapSceneMode, this.newSizeChoices[this.newMapSceneMode], this.newMapSuperMediumCount
+    );
+  }
+
+  private syncNewMapSizeControls(): void {
+    const { preset, roomSize } = this.newDimensions;
+    const select = this.app.querySelector<HTMLSelectElement>('#new-map-size');
+    if (select) select.value = preset;
+    const maximum = this.newMapSceneMode === 'indoor' ? [60, 13.5, 60] : [40, 12, 40];
+    this.app.querySelectorAll<HTMLInputElement>('[data-new-room-size]').forEach((input) => {
+      const index = Number(input.dataset.newRoomSize);
+      input.max = String(maximum[index]);
+      input.value = String(roomSize[index]);
+    });
+    const field = this.app.querySelector<HTMLElement>('#new-map-super-size');
+    const sizeField = this.app.querySelector<HTMLElement>('#new-map-size-field');
+    const roomField = this.app.querySelector<HTMLElement>('#new-room-size-field');
+    const input = this.app.querySelector<HTMLInputElement>('#new-map-super-units');
+    const hint = this.app.querySelector<HTMLElement>('#new-map-super-size-hint');
+    if (sizeField) sizeField.hidden = this.newMapSceneMode === 'indoor';
+    if (roomField) roomField.hidden = this.newMapSceneMode === 'outdoor';
+    if (field) field.hidden = this.newMapSceneMode === 'indoor' || preset !== 'super';
+    if (input) input.value = String(this.newMapSuperMediumCount);
+    const size = superMapSizeFromMediumCount(this.newMapSuperMediumCount);
+    if (hint) hint.textContent = `约 ${this.newMapSuperMediumCount} 个中地图面积 · ${size[0]} × ${size[2]}`;
+  }
+
   private async createMap(): Promise<void> {
     if (!await this.confirmLeaveDirtyMap()) return;
     const name = prompt('地图名称', '新地图');
     if (name === null) return;
-    const preset = MAP_SIZE_PRESETS.find((item) => item.key === this.newMapSizePreset)
-      ?? MAP_SIZE_PRESETS[1];
-    const mapSize = this.newMapSceneMode === 'indoor'
-      ? [...this.newRoomSize]
-      : preset.key === 'super' ? superMapSizeFromMediumCount(this.newMapSuperMediumCount) : preset.size;
+    const { size, roomSize } = this.newDimensions;
     this.cancelAssetPlacement();
     const { map } = await editorFetch<{ map: EditableMap }>('/api/editor/maps', {
       method: 'POST',
       body: JSON.stringify({
         name: name.trim() || '新地图',
-        size: mapSize,
+        size,
         sceneMode: this.newMapSceneMode,
-        roomSize: this.newMapSceneMode === 'outdoor' ? undefined : this.newRoomSize,
+        roomSize: this.newMapSceneMode === 'outdoor' ? undefined : roomSize,
         assetGenerationMode: this.newMapAssetGenerationMode,
         playerHeight: this.newPlayerHeight,
         worldScaleProfile: this.newWorldScaleProfile,
@@ -2258,6 +2268,7 @@ class MapEditor {
     });
     host.querySelector<HTMLSelectElement>('#map-ai-gameplay-profile')?.addEventListener('change', (event) => {
       this.mapAiGameplayProfile = (event.target as HTMLSelectElement).value === 'manduck' ? 'manduck' : 'generic';
+      this.syncNewMapSizeControls();
       this.renderMapAiPanel();
     });
     host.querySelector<HTMLSelectElement>('#map-ai-code-revision-mode')?.addEventListener('change', (event) => {
