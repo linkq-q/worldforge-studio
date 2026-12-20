@@ -98,13 +98,17 @@ it('keeps the host if a later furnishing pass requests an unbound decoration',()
   const map=createEmptyMap('后台','test',[26,9,22],'voxel','indoor',[26,9,22]);
   const modelJson={nodes:[{id:'top',transform:{pos:[0,.5,0]},mesh:{type:'box',params:{width:3,height:1,depth:2}}}]};
   const host={id:'table',name:'工作台',prompt:'木台',modelJson,mode:'voxel' as const,createdAt:1,updatedAt:1,colliderPlan:buildModelColliderPlan(modelJson)};
-  const result=executeMapCodePlan(`function plan(api){
+  const run=(beside=false)=>executeMapCodePlan(`function plan(api){
     api.requireAsset({key:"thread",name:"彩线座",prompt:"彩线座",dimensions:[.48,.4,.32]});
     const table=api.place({assetId:"table",position:[4,0]});
-    api.dress({hostId:table,items:[{assetId:api.asset("thread")}]});
-  }`,map,[host],{promptMode:'main',scope:'scene',levelDesign:JSON.stringify(design),mode:'final',maxNewAssets:1,assetBindings:new Map()});
+    api.dress({hostId:table,${beside?'where:"beside",':''}items:[{assetId:api.asset("thread")}]});
+  }`,map,[host],{promptMode:'main',scope:'scene',levelDesign:JSON.stringify(design),mode:'final',maxNewAssets:1,...(beside?{manduckIntent:'后台',legacyApis:false}:{}),assetBindings:new Map()});
+  const result=run();
   expect(result.diagnostics?.some(i=>i.message.includes('台面配件'))).toBe(true);
   expect(result.operations.some(op=>op.type==='object.add')).toBe(true);
+  const side=run(true);
+  expect(side.diagnostics?.some(i=>i.message.includes('地面配件'))).toBe(true);
+  expect(side.operations.some(op=>op.type==='object.add' && op.object.assetId==='table')).toBe(true);
 });
 
 it('only repositions an unreserved medium obstacle within its zone when it blocks a new flight',()=>{

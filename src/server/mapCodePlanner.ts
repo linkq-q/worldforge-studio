@@ -4521,7 +4521,7 @@ function executeMapCodePlanInternal(
         if (isManduckDraft && skippedHandles.has(libraryId(item.assetId))) return false;
         if (!spatialPlan || !missingAssetBindings.has(item.assetId)) return true;
         reportIssue({key:'dress:unbound:'+item.assetId, code:'asset.unplaced',
-          message:'配件未绑定到可用模型，已略过该配件并保留主体。',repaired:false});
+          message:(isManduckDraft && input.where === 'beside' ? '地面配件' : '台面配件')+'未绑定到可用模型，已略过该配件并保留主体。',repaired:false});
         return false;
       });
       if (!selected.length) return [];
