@@ -39,6 +39,9 @@ it.each(['indoor', 'outdoor'] as const)(
     expect(calls[0].messages[1].content).toContain('丰收日');
     expect(calls[0].messages[1].content).toContain(sceneMode);
     expect(calls[1].messages[1].content).toContain(brief);
+    const layout=calls[1].messages.map(m=>m.content).join('');
+    expect(layout).toContain('主角连同背景');
+    expect(layout.includes('主墙')).toBe(sceneMode==='indoor');
     expect(calls[1].messages[0].content).toContain('api.cluster');
     expect(draft.codePlan?.levelDesign).toBe(brief);
     expect(draft.codePlan?.gameplayReview).toBeTruthy();
@@ -93,6 +96,8 @@ it.each([4, 8, 16])(
     const layout=calls[1].messages.map((m) => m.content).join('');
     expect(layout).toContain(playerCount + ' 人局');
     expect(layout).toContain('眼高');
+    expect(layout).toContain('实心遮挡');
+    expect(layout).toContain('低桌');
     expect(layout.includes('分散在至少三个活动区')).toBe(playerCount===16);
   }
 );

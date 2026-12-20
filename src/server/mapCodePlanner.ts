@@ -985,9 +985,10 @@ async function generateMapCodeInner(
       ))
     : [];
   const players=targetPlayers(options.playerCount);
-  const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。留能绕到背面的宽掩体、空座和空台面。'+
-    (players>=12 ? '大局优先把可绕行的实心柜身、货堆或摊背等同主题大中件分散在至少三个活动区（按已有分区）。主要遮挡有约 1 米宽高和可站立的一侧，细杆与低矮装饰不算。' : '')+
-    '从出生点的鸭子眼高能一眼认出主角。用两侧成组的近景框住它，中央视线留开，避免正对空墙、遮挡板或货架背面。';
+  const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。低桌、空座和开放格可混入道具，另用有实心遮挡的柜背、货堆或摊背断视，约 1 米宽高，侧后留人能站和绕行的空位。'+
+    (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
+    '从出生点的鸭子眼高看，近处左右有成组的框景，正前方能看清主角连同背景。远看要有够宽的一整块轮廓，主角小就用台座、背板或同色配套衬起来。'+
+    (indoorRoom ? '主墙只做一个视觉中心。门洞、窗组、招牌或壁画烘托主体，灯具作陪衬，检查从入口是否被挡。' : '');
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets) : [];
   const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
@@ -1109,7 +1110,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
       '小物第二段优先用 api.nest，按语境选3–5款独立且能变身的配套。主体旁、台面、座位与空腔有线索也有空位。用户明确限制只放某种物品时服从。',
-      indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。从入口可见的大墙优先安排一处跨数米的主题轮廓或窗组，呼应主色，避开头顶和门楣，别只挂零碎小灯。' : '',
+      indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。主墙有大片空白时，给主角后方留一组高窗，或做一件远看能认的宽幅挂件（宽约主墙的1/4，高约墙高的1/4，深≤0.6米）。与主角上下错开。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
       indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the fly-in openings and the undercroft usable. Design JSON:\n' + levelDesign : ''
