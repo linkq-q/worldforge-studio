@@ -13,9 +13,36 @@ for (let i = -24; i <= 24; i++) for (let j = -24; j <= 24; j++) {
 offsets.sort(([x, z], [u, v]) => x * x + z * z - u * u - v * v);
 const wider:Point[]=offsets.map(([x,z])=>[x*2,z*2]);
 
+/** Use only the host's four edges, not an arbitrary patch of the same floor.
+ * Leave the middle of each long face for access. The regular reservation,
+ * terrain, door and spawn checks still decide which candidate is valid. */
+export function findCompanionSite(
+  map: EditableMap, host: FloorBox, size: Pick<FloorBox, 'dx' | 'dz'>, height: number,
+  blocked: FloorBox[], spawn?: Point, zone?: ManduckZone
+): Point | undefined {
+  const reachX = host.dx + size.dx + .28, reachZ = host.dz + size.dz + .28;
+  const alongX = Math.max(0, host.dx - size.dx - .26);
+  const alongZ = Math.max(0, host.dz - size.dz - .26);
+  const candidates: Point[] = [];
+  for (const gap of [0, .22]) for (const sign of [1, -1]) {
+    for (const side of [1, -1]) {
+      candidates.push([side*(reachX+gap), sign*alongZ], [sign*alongX, side*(reachZ+gap)]);
+    }
+  }
+  return findSite(map, {...size,x:host.x,z:host.z}, height, blocked, candidates,
+    Math.max(reachX,reachZ)+.41, spawn, zone);
+}
+
 /** Return a ground-level center within 3 m (6 m for a medium flight blocker), preserving the prop's full footprint. */
 export function findLooseSite(
   map: EditableMap, box: FloorBox, height: number, blocked: FloorBox[], spawn?: Point, zone?: ManduckZone, flightBlocker=false
+): Point | undefined {
+  return findSite(map,box,height,blocked,flightBlocker?wider:offsets,flightBlocker?6.18:3.18,spawn,zone);
+}
+
+function findSite(
+  map: EditableMap, box: FloorBox, height: number, blocked: FloorBox[], candidates: Point[],
+  reach: number, spawn?: Point, zone?: ManduckZone
 ): Point | undefined {
   const { dx, dz } = box;
   const room = map.sceneMode === 'indoor' ? map.room : null;
@@ -24,11 +51,10 @@ export function findLooseSite(
   const starts = spawn ? [spawn] : getSpawnPoints(map).map(([x, , z]) => [x, z]);
   const { boundaries, wet } = manduckWaterTest(map);
   const lanes = map.guides.map(g => ({ line: mapGuidePolyline(g, 48), radius: Math.max(g.width / 2, .75) }));
-  const reach=flightBlocker?6.18:3.18;
   const nearby = blocked.filter(b =>
     Math.abs(box.x - b.x) < dx + b.dx + reach && Math.abs(box.z - b.z) < dz + b.dz + reach
   );
-  candidate: for (const [u, v] of (flightBlocker?wider:offsets)) {
+  candidate: for (const [u, v] of candidates) {
     const x = box.x + u, z = box.z + v;
     if (zone && (Math.abs(x - zone.x) + dx > zone.width / 2 || Math.abs(z - zone.z) + dz > zone.depth / 2)) continue;
     if (Math.abs(x) + dx > map.box.size[0] / 2 - .1 || Math.abs(z) + dz > map.box.size[2] / 2 - .1) continue;

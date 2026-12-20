@@ -8,7 +8,7 @@ import { reviewManduckWaterAndSnow } from './manduckTerrainCheck';
 import { isBuildingModule, sharedLimit, sharedUses, varietyBudget } from '../shared/manduckVariety';
 import { structureKitBrief } from '../shared/structureKit';
 import vm from 'node:vm';
-import { getMandalaMaterial, mapMaterialInstruction } from '../shared/mandalaMaterials';
+import { getMandalaMaterial, mapMaterialInstruction, materialCatalogBrief } from '../shared/mandalaMaterials';
 import { isTerraceTerrain } from '../shared/terrainTerrace';
 import { gradeOutdoorFlights } from '../shared/mapRampGrading';
 import { pointInPolygon } from '../shared/mapLayout';
@@ -41,7 +41,7 @@ import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize
 import { assetVisualDetail } from '../shared/assetVisualDetail';
 import { manduckGroups, parseManduckPlan, measureManduckPlan, zoneAt } from '../shared/manduckPlan';
 import { portalFor } from './manduckPortal';
-import { findLooseSite } from './manduckLoose';
+import { findCompanionSite, findLooseSite } from './manduckLoose';
 import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
 import { roomLook, roomLookBrief } from '../shared/roomFinishLibrary';
 import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
@@ -613,6 +613,7 @@ interface AttachmentInput {
 
 interface DressInput {
   hostId: string;
+  where?: 'top' | 'beside';
   items: { assetId: string; dimensions?: Point3; name?: string; stack?: number; rotationY?: number }[];
   count?: number;
   gap?: number;
@@ -1048,7 +1049,9 @@ async function generateMapCodeInner(
     options.refinableObjectIds,
     options.promptMode,
     manduck
-  ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。api.dress({hostId,items:[{assetId}]}) 仅用于少量重点台面，省略 count 每项放一次，最多4组。不要逐桌铺满。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
+  ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。地标落下后趁四周有空间，给一两处关键物体配独立道具。api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
+    '墙地和布光用一套 look。以下材质 ID 可用于地毯、家具或建筑部件，地毯选纺织品。用户指定表面时尊重其指定。\n' + materialCatalogBrief :
+    mapMaterialInstruction) + (map.sceneMode === 'outdoor' ? `
 Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.
 ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保留统一底材，只给紧贴设施的场地或真实道路改变铺面。' : 'Vary spacing, rotation, size and grouping; gather related structures into enclosed groups and give each elevation one program.'}` : '');
   const focalPreference = options.focusPrompt?.trim().slice(0, 300);
@@ -1079,7 +1082,9 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? '室内围绕本区已落地的 role-anchor 组团，用 pattern:"island", around:地标返回值。需要整排同向时只用 face。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Use companions for low cover at the feet of medium hosts. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
-      '繁忙区按活动先挑 6–10 款功能相容、轮廓各异的中型主体，再配适合的座椅、柜、工具或货品。备选要多于目标款数。目录给出 stock 组时，优先用 api.stock 按用途选一批主体或配套候选，特色款仍单选。不要用一款椅子、货架或箱子配给每家。除环境连续部件与成排种植外，不要把同一主体分给三个区。常规款不适合题材时留空或用新制名额。',
+      '先留出能变身的配套物品，再按用途选轮廓不同的中件。繁忙区有多种合题库存时可备选6–10款，不足时保留主题特征。用 api.stock 选合用候选。连续设施可以成排，其他道具勿复制到每个区。',
+      '即使用户只提一种主体或要求大量重复，仍要从操作工具、消耗品、废弃物、收纳等关系中选3–5款容易辨认的独立道具，明确只准一种物体时除外。库存优先，缺的留新建名额，分别放在主角旁、操作台或入口侧。巨物的可站层面要在模型描述里留平整宽沿。小件不依赖自动工位剩余容量。',
+      indoorRoom ? '在无门窗的内墙段用 api.wallFrame(wall,offset,bottom,深度/2+.02) 和 api.place({assetId,position:frame.point,facing:{direction:frame.inward}}) 挂一两组有主题的灯、画、挂架或提示物，门侧留进出空间。主角、独立道具、墙饰各司其职。' : '',
       '同尺寸参考实用 '+variety.min+'–'+variety.max+' 种。现有加新制上限估计 '+variety.available+' 种。'+
         (variety.shortfall?'种类不足，优先区分核心区，保留缺口。':'优先调用不同轮廓的合适库存，切勿为数量混入无关资产。')+
         '每区留一种专属中件，分区之间用相连的地表、错落设施和共享通道过渡，保留主题留白。',
@@ -1127,7 +1132,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
     ].join(' ') : '',
     designPlan ? '执行重点：除过桥等特殊动线外，使用 api.connect({id})。'+
         (indoorRoom?'':'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
-        '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，同一功能区不要用第二轮 compose 补量。避免挤占出发点和落脚位。短缺就保留，不补散件。' : '',
+        '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，同一功能区不要用第二轮 compose 补量。避免挤占出发点和落脚位。组团短缺时不补无关散件。' : '',
     scopePrompt,
     requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
       && !options.selectedObjectIds?.length && !options.approvedCode && !options.systemPromptOverride
@@ -2176,6 +2181,7 @@ function executeMapCodePlanInternal(
   const islandViews = new Map<string, [Point2,Point2][]>();
   const isUpper = (y:number) => isManduckDraft && !!indoorRoom && y > indoorRoom.position[1]+.5;
   const furnished: FloorBox[] = [];
+  const beside = new Map<string, Set<string>>();
   const stationCounts=new Map<string,number>();
   let skippedLoose = 0;
   const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false) => {
@@ -4472,7 +4478,7 @@ function executeMapCodePlanInternal(
     dress(input: DressInput): string[] {
       record('dress');
       if (!input || typeof input !== 'object' || !Array.isArray(input.items) || !input.items.length) throw new Error('invalid_map_code_dress');
-      if (skippedLoose && input.hostId === '') return [];
+      if ((skippedLoose || isManduckDraft) && input.hostId === '') return [];
       const hostId = cleanText(input.hostId, 120);
       const host = placements.find((placement) => placement.referenceId === hostId);
       if (!host) throw new Error('map_code_dress_host_unknown');
@@ -4489,7 +4495,7 @@ function executeMapCodePlanInternal(
         if (isManduckDraft && skippedHandles.has(libraryId(item.assetId))) return false;
         if (!spatialPlan || !missingAssetBindings.has(item.assetId)) return true;
         reportIssue({key:'dress:unbound:'+item.assetId, code:'asset.unplaced',
-          message:'台面配件未在预排时生成，已略过该配件并保留主体。',repaired:false});
+          message:'配件未绑定到可用模型，已略过该配件并保留主体。',repaired:false});
         return false;
       });
       if (!selected.length) return [];
@@ -4505,6 +4511,51 @@ function executeMapCodePlanInternal(
         const fit = bounds ? Math.min(...[0, 1, 2].map((i) => dimensions[i] / Math.max(0.001, bounds.max[i] - bounds.min[i]))) : 1;
         return { ...item, assetId, dimensions, scale: fit, stack: Math.max(1, Math.min(4, Math.trunc(finite(item.stack ?? 1)))) };
       });
+      if (isManduckDraft && input.where === 'beside') {
+        const refs: string[] = [];
+        const used = beside.get(hostId) ?? new Set<string>();
+        beside.set(hostId,used);
+        const [x, y, z] = host.position;
+        const onGround = indoorRoom ? Math.abs(y-indoorRoom.position[1])<.02 :
+          host.heightMode === 'terrain' && !host.terrainOffset && host.contact !== 'float';
+        if (onGround && !host.attachment && !host.roomOpeningId && !host.foundation) {
+          const environment = currentEnvironmentMap();
+          const layout = indoorRoom ? {...environment,room:{...indoorRoom,openings:roomOpenings}} : environment;
+          const zone = spatialPlan && zoneAt(spatialPlan.zones,host.position,host.designGroupId);
+          const occupied = floorReservations(zone).occupied;
+          const c=Math.abs(Math.cos(host.rotationY)), s=Math.abs(Math.sin(host.rotationY));
+          const base={x,z,dx:(hostSize[0]*c+hostSize[2]*s)/2,dz:(hostSize[0]*s+hostSize[2]*c)/2};
+          const start=(spawnRequest ?? options.discoveredEntry)?.point;
+          for (const item of items) {
+            if (used.size >= 3 || placements.length >= MAX_MAP_CODE_PLACEMENTS ||
+              refs.length >= (input.count ?? items.length)) break;
+            if (used.has(item.assetId)) continue;
+            const [w,h,d]=item.dimensions;
+            if (footprintClass(w,d)!=='small' || Math.max(w,d)>2.4 || h>2.5) continue;
+            const angle=host.rotationY+finite(item.rotationY??0);
+            const a=Math.abs(Math.cos(angle)), b=Math.abs(Math.sin(angle));
+            const size={dx:(w*a+d*b)/2,dz:(d*a+w*b)/2};
+            const at=findCompanionSite(layout,base,size,h,occupied,start,zone);
+            if (!at) continue;
+            const before=placements.length;
+            const ref=emitPlacement({assetId:item.assetId,name:item.name,role:'decor',
+              position:indoorRoom ? [at[0],indoorRoom.position[1],at[1]] : at,
+              rotationY:angle,groupId:host.designGroupId ?? input.groupId,
+              ...(assetBoundsById.has(item.assetId)?{scale:item.scale}:{dimensions:item.dimensions})});
+            if (placements.length===before) continue;
+            const box={...size,x:at[0],z:at[1]};
+            occupied.push(box);
+            furnished.push(box);
+            refs.push(ref);
+            used.add(item.assetId);
+          }
+        }
+        if (refs.length < Math.min(items.length,input.count ?? items.length)) reportIssue({
+          key:'beside:'+hostId, code:'scene.object-budget',repaired:false,
+          message:'「'+host.name+'」贴边独立道具放入 '+refs.length+'/'+items.length+' 件，其余不满足地面、净空、尺寸或重复限制。'
+        });
+        return refs;
+      }
       const edge = clampFinite(input.edge ?? 0.05, 0, 1);
       const gap = clampFinite(input.gap ?? 0.04, 0.01, 1);
       // A short list describes one display. Only explicit counts request repeated stock.
@@ -5499,7 +5550,7 @@ function executeMapCodePlanInternal(
       if (!objectOperations.some(o=>o.object.assetId===id && o.object.designGroupId===owner)) {
         reportIssue({key:'unplaced-signature:'+id, code:'asset.unplaced', repaired:false,
           message:owner+' 区专属主体「'+(assetById.get(id)?.name ?? requirements.get(id.split('/')[2])?.name ?? '未绑定资产')+'」未实际落位，'+
-            (isCodeMissingAsset(id) ? '模型未能生成。':'请检查尺寸、可用空间与摆放限制。')});
+            (isCodeMissingAsset(id) ? '没有绑定到可用模型，请核对预排入选记录和实际建模结果。':'请检查尺寸、可用空间与摆放限制。')});
       }
     }
     if (mainMode && options.automaticEndpoints && !map.guides.length) {
@@ -6727,7 +6778,7 @@ Every generated point supports both point[0]/point[1] and point.x/point.z where 
 Every model uses local Y+ up, local Z+ front/forward, and local X+ right.
 api.place({assetId?,name?,position?,rotationY?,facing?,scale?,size?,dimensions?,roomOpeningId?,role:'functional'|'decor'}) places one object. dimensions is the intended world [width,height,depth] and is fitted to the generated model's actual visual bounds.
 api.attach({assetId?,name?,parentId,kind:'supported'|'mounted',side?,offset?,anchorY?:'bottom'|'center'|'top',contact?,scale?,rotationY?,role:'functional'|'decor'}) attaches a child to an earlier api.place/api.attach return value or an existing object ID. supported uses local [x,z] offset on a surface; mounted requires side north|south|east|west and uses local [horizontal,vertical] offset relative to anchorY.
-api.dress({hostId,items:[{assetId,dimensions?:[w,h,d],name?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) fills the top of one table, counter, crate or cabinet (an api.place/api.attach return value) with up to 24 small objects packed in world metres without overlap; stack piles the same item vertically (books, plates, boxes). It returns every child ID. Prefer it over hand-written attach offsets for tabletop clutter; dimensions default to the item's requireAsset dimensions.
+${airborne?'Use where:"beside" for ground companions. Otherwise ':''}api.dress({hostId,items:[{assetId,dimensions?:[w,h,d],name?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) fills the top of one table, counter, crate or cabinet (an api.place/api.attach return value) with up to 24 small objects packed in world metres without overlap; stack piles the same item vertically (books, plates, boxes). It returns every child ID. Prefer it over hand-written attach offsets for tabletop clutter; dimensions default to the item's requireAsset dimensions.
 api.placeBetween remains available for connected counters, shelves, railings, partitions or bench rows.
 api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions,role:'functional'|'decor',optional?}) declares assets; api.asset(key,index?) binds them. Use a count for unspecified variations, or a nonempty array of individual variation descriptions. Functional families are core room content; only restrained decor may be optional.
 The hard user-selected range is ${minNewAssets}-${maxNewAssets} distinct requireAsset families, regardless of variants per family. For this room size, aim for about ${suggestedAssetCount} useful reusable families; variants still cost separate model generation calls, so add them only for visible diversity. Each name is one short 2-8 character Simplified Chinese noun. Every declared variant must be placed.

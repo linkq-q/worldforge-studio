@@ -72,6 +72,12 @@ it('looks at the furnished floor, not a second mandatory quota for the upper sto
     /Place at least 119|25–35%|every mezzanine|many small host-related details|pattern:"grove"|pattern:"street"/
   );
   expect(script).toContain('地毯');
+  expect(planner).toContain('独立道具');
+  expect(script).toContain('where:"beside"');
+  expect(script).toContain('bay=深湾蓝釉');
+  expect(script).toContain('api.wallFrame(');
+  expect(script).not.toContain('医院专用');
+  expect(script).not.toMatch(/马桶|厕所/);
   expect(script).toContain('api.compose(');
   expect(result.codePlan?.density?.per100m2).toBe(7);
 });
