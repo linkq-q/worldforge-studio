@@ -166,6 +166,7 @@ function wornCourts(map: EditableMap, request: string) {
     const region = z.region!;
     const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
     return {...z,material:'compacted-earth',materialId:'mandala-farm-earth',
+      tags:z.tags.includes('clear') ? z.tags : [...z.tags,'clear'],
       ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
   });
 }

@@ -152,3 +152,14 @@ it('sizes a runner from both actual seating banks, skips obstructed aisles and r
   add('设备车', 'a', 'role-prop', -8, 0, 1, 1);
   expect(pick()).toHaveLength(0);
 });
+
+it('locates the shared aisle between differently painted seat banks, not a secondary gap inside one team', () => {
+  const { map, add, pick } = fixture();
+  map.lighting.indoorPreset='clean-daylight';
+  for (const x of [-16,-12,-4,0]) for(const z of [-3,0,3]) {
+    add(x < -8 ? '青组连座' : '橙组连座', 'a', 'role-seat', x,z,2,1.3);
+  }
+  const [runner]=pick();
+  expect(runner?.center).toEqual([-.4,0]);
+  expect(runner?.size[1]).toBeGreaterThan(2);
+});

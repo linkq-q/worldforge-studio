@@ -187,6 +187,9 @@ it('uses a single pale wearing surface on a green field and straightens only nea
   expect(base.intensity).toBe(1);
   expect(square.materialId).toBe('mandala-farm-earth');
   expect(lane.materialId).toBe(square.materialId);
+  expect(lane.tags).toContain('clear');
+  expect(square.tags).toContain('clear');
+  expect(preserved.tags).not.toContain('clear');
   expect(lane.region).toEqual(path);
   expect(square.region).not.toEqual(yard);
   expect(garden.region).toEqual(L.region);

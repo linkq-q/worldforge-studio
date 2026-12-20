@@ -127,14 +127,20 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[], 
     const exhibit = anchor && preset === 'gallery' && foot.w * foot.d > 3;
     const ordered = seat || /排座|旁听|听讲|观众|坐席|席位|课桌|连座|audience|lecture|pew/i.test(use);
     const longX = Math.abs(Math.sin(o.transform.rotation[1])) > 0.707;
-    return [{ ...foot, box, zone, name, seat, table, anchor, exhibit, ordered, longX, asset: o.assetId }];
+    const direction = Math.sign(longX ? Math.sin(o.transform.rotation[1]) : Math.cos(o.transform.rotation[1]));
+    return [{ ...foot, box, zone, name, seat, table, anchor, exhibit, ordered, longX, direction, asset: o.assetId }];
   });
   // Find an actual shared aisle, not a free strip in another part of the
   // building. A traversable stripe can separate seating banks without props.
   const banks = new Map<string, typeof pieces>();
   for (const p of pieces) {
     if (!p.ordered) continue;
-    const key = p.zone + '/' + p.asset + '/' + p.longX;
+    // Matching units in different colours or styles can share an aisle.
+    // Do not join unrelated seating with a different footprint or heading.
+    const row = p.seat
+      ? [Math.round(p.w * 4), Math.round(p.d * 4), p.direction].join(':')
+      : p.asset;
+    const key = p.zone + '/' + row + '/' + p.longX;
     const bank = banks.get(key) ?? [];
     bank.push(p);
     banks.set(key, bank);
