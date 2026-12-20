@@ -173,6 +173,35 @@ describe('wall and floor are independent choices', () => {
     expect(build(fresh, '', { look: 'salon' }).lighting).toEqual(before);
   });
 
+  it('can start with a single feature wall, including after choosing only a floor', () => {
+    for (const floorFirst of [false, true]) {
+      const m = room();
+      const before = structuredClone(m.lighting);
+      if (floorFirst) edit(m, 'floor', 'recipe', 'room-floor-tea');
+      expect(renderRoomSurfaceFinishEditor(m, 'north')).toContain('data-selected-wall-scope');
+      const scope = { value: 'surface', addEventListener: (_: string, cb: (e: unknown) => void) => cb({ target: scope }) };
+      const pick = {
+        dataset: { finishTarget: 'wall', finishField: 'recipe' },
+        value: 'room-wall-bay',
+        addEventListener: (_: string, cb: () => void) => cb()
+      };
+      const host = { querySelector: () => scope, querySelectorAll: () => [pick] } as unknown as ParentNode;
+      bindRoomSurfaceFinishEditor(host, m, 'north', { changed() {} });
+      const saved = normalizeMap(JSON.parse(JSON.stringify(m)));
+      const art = saved.interiorArtDirection!;
+      expect(art.finishSettings.wallsEnabled).toBe(true);
+      expect(art.finishSettings.uniformWalls).toBe(false);
+      expect(art.finishSettings.floorEnabled).toBe(floorFirst);
+      if (floorFirst) expect(art.surfaces.floor.materialId).toBe('room-floor-tea');
+      expect(art.surfaces.north.materialId).toBe('room-wall-bay');
+      for (const side of ['south', 'east', 'west', 'ceiling'] as const) {
+        expect(art.surfaces[side].materialId).toBeUndefined();
+        expect(art.surfaces[side].palette[0]).toBe(m.box.colors[side]);
+      }
+      expect(saved.lighting).toEqual(before);
+    }
+  });
+
   it('leaves a previously saved accent wall and user locks intact', () => {
     const m = room();
     m.interiorArtDirection = normalizeInteriorArtDirection({

@@ -118,9 +118,14 @@ export function renderRoomSurfaceFinishEditor(map: EditableMap, surface: RoomSur
     <select data-finish-field="look" data-finish-target="${surface==='floor'?'floor':'wall'}">
       <option value="">套用到四墙和地板…</option>${makeOptions('look')}
     </select></label>`;
+  const scope = surface === 'floor' ? '' : `
+    <label class="field compact"><span>应用范围</span><select data-selected-wall-scope>
+      <option value="room" ${art?.finishSettings.uniformWalls !== false ? 'selected' : ''}>整个房间</option>
+      <option value="surface" ${art?.finishSettings.uniformWalls !== false ? '' : 'selected'}>仅${surfaceLabel(surface)}</option>
+    </select></label>`;
   if (!art) {
     const target = surface === 'floor' ? 'floor' : 'wall';
-    return kit + `<label class="field compact"><span>${target === 'floor' ? '地板' : '墙纸 · 四面墙'}</span>
+    return kit + scope + `<label class="field compact"><span>${target === 'floor' ? '地板' : '墙纸'}</span>
       <select data-finish-field="recipe" data-finish-target="${target}">
         <option value="">单独选择…</option>${swatchOptions(target)}
       </select></label>`;
@@ -137,11 +142,7 @@ export function renderRoomSurfaceFinishEditor(map: EditableMap, surface: RoomSur
       </details>
     `;
   }
-  return kit + `
-    <label class="field compact"><span>应用范围</span><select data-selected-wall-scope>
-      <option value="room" ${art.finishSettings.uniformWalls ? 'selected' : ''}>整个房间</option>
-      <option value="surface" ${art.finishSettings.uniformWalls ? '' : 'selected'}>仅${surfaceLabel(surface)}</option>
-    </select></label>
+  return kit + scope + `
     ${renderFinishControls(art.surfaces[surface], 'wall', WALL_RECIPES)}
   `;
 }
@@ -152,7 +153,10 @@ export function bindRoomSurfaceFinishEditor(
   surface: RoomSurface,
   callbacks: InteriorFinishPanelCallbacks
 ): void {
-  host.querySelector<HTMLSelectElement>('[data-selected-wall-scope]')?.addEventListener('change', (event) => {
+  const scope = host.querySelector<HTMLSelectElement>('[data-selected-wall-scope]');
+  scope?.addEventListener('change', (event) => {
+    // In a plain room choosing a scope must not create a new finish or change any colour.
+    if (!map.interiorArtDirection) return;
     commit(map, 'walls', '已更新墙面应用范围', (art) => {
       art.finishSettings.uniformWalls = (event.target as HTMLSelectElement).value === 'room';
       if (art.finishSettings.uniformWalls && surface !== 'floor' && surface !== 'ceiling') {
@@ -186,8 +190,9 @@ export function bindRoomSurfaceFinishEditor(
         const settings = art.finishSettings;
         if (blank) {
           settings.wallsEnabled = target === 'wall';
+          if (target === 'wall') settings.uniformWalls = scope?.value !== 'surface';
           settings.floorEnabled = target === 'floor';
-        } else if (input.dataset.finishField === 'recipe' && !settings.locked.includes(lock)) {
+        } else if (input.dataset.finishField === 'recipe') {
           if (target === 'wall') settings.wallsEnabled = true;
           if (target === 'floor') settings.floorEnabled = true;
         }
@@ -357,6 +362,7 @@ function ensureInteriorArtDirection(map: EditableMap): InteriorArtDirection {
     palette: [map.box.colors.floor, map.box.colors.north],
     surfaces: {
       floor: { recipe: 'wood.plank', palette: [map.box.colors.floor, map.box.colors.floor] },
+      ceiling: { recipe: 'paint.solid', palette: [map.box.colors.ceiling, map.box.colors.ceiling], variation: 0 },
       ...walls
     } as never,
     finishSettings: { enabled: true } as never
