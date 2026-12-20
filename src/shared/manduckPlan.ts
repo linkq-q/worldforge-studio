@@ -82,6 +82,9 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
     ignoredRoutes: string[] = [];
   for (const row of data.zones) {
     if (!Array.isArray(row)) return;
+    // A blank row carries no spatial intent. Any partially specified zone
+    // must still pass all checks, including route and link references below.
+    if (row.length === 0 || (row.length === 1 && typeof row[0] === 'string' && !row[0].trim())) continue;
     const nested =
       row.length === 6 && Array.isArray(row[2]) && row[2].length === 4 && Array.isArray(row[4]) && row[4].length === 3;
     if (!nested && row.length !== 11) return;
@@ -104,6 +107,7 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
       return;
     zones.push({ id: key, name: name.slice(0, 48), x, z, width, depth, y, target: [s, m, l], cover: cover / 100 });
   }
+  if (zones.length < 2) return;
   const zoneIds = (list: unknown): list is string[] => Array.isArray(list) && list.length <= zones.length
     && list.every(item => zones.some(z => z.id === item)) && new Set(list).size === list.length;
   if (data.clear !== undefined && !zoneIds(data.clear)) return;

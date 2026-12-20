@@ -323,13 +323,14 @@ function solveZone(
         (c.role==='host' || h>=1.4 && c.role==='screen');
     }) : [];
   items.push(...compact);
-  // Spend the small-item allowance only when the row has no real medium fronts.
   if (rowsOnly) items=fronts.filter(i=>i.planting);
   if (grove) items=fronts.filter(c=>c.dimensions[0]*c.dimensions[2]<25 && c.dimensions[1]>=.45);
   const compactRow = shallowRow && items.length > 0;
-  const ordinary = compactRow || rowsOnly && items.every(c=>c.dimensions[0]*c.dimensions[2]<4)
-    ? zone.target[0] : Math.max(0,mediumCap - existing);
-  const limit = Math.min(64, requested, ordinary + largeLimit);
+  const ordinary = compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
+  // A series can mix narrow and wide units. Each row spends only its own
+  // footprint class, with the requested count and free area capping the total.
+  const rowStock = rowsOnly ? { small: zone.target[0], medium: Math.max(0,mediumCap - existing), large: largeLimit } : undefined;
+  const limit = Math.min(64, requested, rowStock ? rowStock.small + rowStock.medium + rowStock.large : ordinary + largeLimit);
   if (limit <= 0) {
     if (requested > 0) report?.(zone.name + (compactRow ? ' 未规划小件位置，未追加浅柜。' : ' 已达中型物件上限，未追加主件。'));
     return output;
@@ -703,7 +704,8 @@ function solveZone(
       let best:{item:Furnishing;boxes:FloorBox[];yaw:number;weight:number}|undefined;
       for(const item of units.slice().sort(candidateOrder).filter(available).slice(0,6)){
         const [w,h,d]=item.dimensions;
-        const stock=Math.min(Math.max(w,d)<=1.45 ? 6 : 4,limit-output.length,(item.remaining??Infinity)-usageOf(item));
+        const stock=Math.min(Math.max(w,d)<=1.45 ? 6 : 4,limit-output.length,
+          rowStock?.[footprintClass(w,d)] ?? Infinity,(item.remaining??Infinity)-usageOf(item));
         if(stock<2 || usageOf(item)>0)continue;
         for(const {yaw,points} of plantingRows(zone,item)){
           const angle=(yaw===0)===(w>=d)?0:1;
@@ -732,6 +734,7 @@ function solveZone(
       }
       if(!best || !admit(best.boxes)) break;
       const [a,,b]=best.item.dimensions;
+      if (rowStock) rowStock[footprintClass(a,b)]-=best.boxes.length;
       direction=(best.yaw===0)===(a>=b)?0:1;
       for (const box of best.boxes) {
         add(best.item,box,best.yaw);

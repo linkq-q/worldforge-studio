@@ -147,6 +147,11 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan) {
   const severe = wall || crowded || (low[3] && lowHits >= 4);
   if (severe) {
     let best = -Infinity;
+    // If a generated heading points out of the arena, a small turn just
+    // frames the boundary. Prefer a clear view into the playable space.
+    const outward = map.sceneMode === 'outdoor' &&
+      outside(x - Math.sin(originalYaw) * 5, z - Math.cos(originalYaw) * 5);
+    const inward = Math.atan2(x, z);
     // At a counter the way out can be almost parallel to its edge.
     const minDepth = wall ? original.depth + 1 : Math.max(6, original.depth * .8);
     for (let tick = 1; tick < 48; tick++) {
@@ -154,8 +159,10 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan) {
       const view = measure(turn);
       if (view.center || view.blocked > 2 / 7 || view.walk < 3 || view.depth < minDepth || view.middle > .25) continue;
       // Favour a small turn once the safe, open view is established.
-      const score = view.depth * .25 + view.walk * .3 + Number(view.landmark) * 2 + Number(view.route) - Math.abs(turn) * .45
-        - view.foreground * 4 - view.middle * 5 - Math.max(0, Math.abs(turn) - 6) * 1.5
+      const direction = outward ? 3 * Math.cos(view.yaw - inward) :
+        -Math.abs(turn) * .45 - Math.max(0, Math.abs(turn) - 6) * 1.5;
+      const score = view.depth * .25 + view.walk * .3 + Number(view.landmark) * 2 + Number(view.route) + direction
+        - view.foreground * 4 - view.middle * 5
         - Math.max(0, Math.min(original.walk, 4.5) - view.walk) * .85 - Number(view.offshore) * 2;
       if (score > best) { selected = view; best = score; }
     }

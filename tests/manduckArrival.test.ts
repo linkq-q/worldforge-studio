@@ -103,6 +103,18 @@ it('室外出生视线直指边界或室内墙时转向可走空间，四周都�
   expect(reviewManduckArrival(boxed)).toMatchObject({ changed: false, yaw: 0, message: expect.stringContaining('保留') });
 });
 
+it('自动入口面朝场外时优先看见场内，不能只转到能沿围墙走', () => {
+  const map = scene();
+  map.spawnPoints = [[0, 0, 17]];
+  map.spawnYaw = Math.PI;
+  const r = reviewManduckArrival(map)!;
+  expect(r.changed).toBe(true);
+  expect(Math.cos(r.yaw)).toBeGreaterThan(.7);
+  expect(r.selected.walk).toBeGreaterThanOrEqual(3);
+  expect(r.selected.blocked).toBe(0);
+  expect(reviewManduckArrival({...map, spawnYaw: r.yaw})!.changed).toBe(false);
+});
+
 it('两侧都开阔时优先沿入口动线，矮柜挡住后换另一侧', () => {
   const map = scene();
   wall(map, 0, -2, 8);

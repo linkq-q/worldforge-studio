@@ -102,6 +102,16 @@ it('keeps old prose readable and rejects malformed, duplicated or dangling desig
     expect(parseManduckPlan(JSON.stringify({ ...raw, ...changes }))).toBeUndefined();
   }
 });
+it('ignores blank zone rows without weakening validation of the real plan', () => {
+  const parse = (zones: unknown[]) => parseManduckPlan(JSON.stringify({ ...raw, zones }));
+  expect(parse([...raw.zones, ['']])).toEqual(parse(raw.zones));
+  expect(parse([[], ...raw.zones])).toEqual(parse(raw.zones));
+  expect(parse([raw.zones[0], [' ']])).toBeUndefined();
+  expect(parse([...raw.zones, ['east']])).toBeUndefined();
+  expect(parse([...raw.zones, ['', 'missing key']])).toBeUndefined();
+  expect(parse([...raw.zones, [null]])).toBeUndefined();
+});
+
 it('tracks real footprint after recommended sizing, route center obstructions and spatially assigned objects', () => {
   const map = createEmptyMap('书市', 'test', [36, 16, 36]);
   const result = executeMapCodePlan(

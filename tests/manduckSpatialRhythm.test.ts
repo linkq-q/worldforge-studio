@@ -139,6 +139,21 @@ it('keeps independent units in ordered series, reserves the inter-row gap and re
   expect(rows).toHaveLength(2);
   expect(rows[1] - rows[0] - 0.8).toBeGreaterThanOrEqual(1.0);
 });
+it('budgets mixed-size rows by measured class, keeping the available smaller rows when medium stock is spent', () => {
+  const small = ['a', 'b'].map(
+    (assetId): Furnishing => ({ assetId, dimensions: [1.2, 1, 0.8], planting: true, spacing: 0 })
+  );
+  const wide: Furnishing = { assetId: 'wide', dimensions: [3.2, 1, 1.5], planting: true, spacing: 0 };
+  const run = (existing: number) => furnishZone(base(), { ...site, target: [8, 3, 0] },
+    [wide, ...small], [], 'field', 18, existing, [18, 18], 0, undefined, undefined, rules);
+  const full = run(3);
+  expect(full).toHaveLength(8);
+  expect(full.every(s => s.assetId !== 'wide')).toBe(true);
+  const mixed = run(0);
+  expect(mixed.filter(s => s.assetId === 'wide')).toHaveLength(3);
+  expect(mixed.filter(s => s.assetId !== 'wide')).toHaveLength(8);
+});
+
 it('ships ordered families through the scene tool without relying on any crop or district labels', () => {
   const map = base();
   const items = ['蓝色候车长椅', '赤色候车长椅', '售票点'].map(
