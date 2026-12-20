@@ -12,6 +12,25 @@ function repeatSize(pattern: Pattern): Size {
     case 'metro':
     case 'offset':
       return [2, 0.9];
+    case 'finger':
+      return [1, 1.2];
+    case 'stack':
+      return [1, 0.39];
+    case 'clay':
+      return [1.6, 0.73];
+    case 'border':
+      return [1, 2.15];
+    case 'panel':
+      return [1, 1.48];
+    case 'lattice':
+      return [1.5, 1.9];
+    case 'plate':
+      return [1, 1.43];
+    case 'lining':
+      return [1, 1.7];
+    case 'linen':
+    case 'batten':
+      return [1, 2];
     case 'course':
       return [3, 2];
     case 'planks':
@@ -35,9 +54,17 @@ function repeatSize(pattern: Pattern): Size {
   }
 }
 
-function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFinishRecipe, [w, h]: Size) {
-  const [base, ink, gold = ink] = f.palette;
-  const seam = Math.min(9,Math.max(0.34, (100 * f.jointWidth) / (Math.max(0.08, f.scale) * Math.min(w, h))));
+function paintRepeat(
+  c: CanvasRenderingContext2D,
+  pattern: Pattern,
+  f: SurfaceFinishRecipe,
+  [w, h]: Size,
+  depth: boolean
+) {
+  // Height is authored by the joinery. A white and a black panel have
+  // identical normals, as do the light and dark squares of a checkerboard.
+  const [base, ink, gold = ink] = depth ? ['#dddddd', '#181818', '#ededed'] : f.palette;
+  const seam = Math.min(9, Math.max(0.34, (100 * f.jointWidth) / (Math.max(0.08, f.scale) * Math.min(w, h))));
   const path = (d: string, color: string, alpha: number, line = 0) => {
     const p = new Path2D(d);
     c.globalAlpha = alpha;
@@ -79,16 +106,15 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
   const corners = (fn: () => void) => {
     for (const x of [0, 100]) for (const y of [0, 100]) at(x, y, fn);
   };
-  const spark = 'M0 -15 Q1 -1 10 0 Q1 1 0 15 Q-1 1 -10 0 Q-1 -1 0 -15Z';
   const diamond = 'M0 -7L7 0 0 7 -7 0Z';
   const tile = (x: number, y: number, a: number, b: number, index: number, grain = false) => {
     const shade = index % 2 ? ink : gold;
-    rect(x, y, a, b, shade, f.variation * (0.3 + ((index * 7) % 13) / 10));
+    if (!depth) rect(x, y, a, b, shade, f.variation * (0.3 + ((index * 7) % 13) / 10));
     const jx = seam * Math.min(1, h / w),
       jy = seam * Math.min(1, w / h);
     rect(x, y, jx, b, ink, 0.56);
     rect(x, y, a, jy, ink, 0.58);
-    rect(x + jx, y + jy, a - jx, 0.55 * jy, '#fff8df', 0.2);
+    rect(x + jx, y + jy, a - jx, 0.55 * jy, depth ? gold : '#fff8df', 0.18);
     if (grain) {
       for (let i = 0; i < 6; i++) {
         const z = (index + 3) * (i + 7);
@@ -113,73 +139,117 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
       rect(0, 0, 100, seam * 1.7, ink, 0.48);
       rect(seam, seam, 100 - seam, seam * 0.52, gold, 0.18);
       break;
-    case 'lotus': {
-      const bud = () => {
-        for (const t of [-1, 1])
-          at(0, 0, () => {
-            c.scale(t, 1);
-            path('M1 12 Q5 -7 25 -10 Q21 7 1 12 M5 15 Q20 3 30 6 Q18 19 5 15', ink, 0.46);
-            path('M0 20 Q19 25 33 15', gold, 0.6, 1.1);
-          });
-        path('M0 -26 Q-14 -9 0 8 Q14 -9 0 -26Z', gold, 0.56);
-        ring(0, -32, 2, gold, 0.55);
-      };
-      at(50, 50, bud);
-      corners(() => {
-        ring(0, 0, 13, ink, 0.4, 1.2);
-        path(diamond, gold, 0.59);
-      });
+
+    case 'finger':
+      for (let i = 0; i < 4; i++) tile(i * 25, 0, 25, 100, i);
       break;
-    }
-    case 'scales': {
-      const fan = () => {
-        for (const r of [48, 42, 36, 30, 24, 18, 12]) {
-          path(`M-${r} 0 A${r} ${r} 0 0 1 ${r} 0`, r === 48 ? gold : ink, r === 48 ? 0.57 : 0.44, r === 48 ? 1.6 : 1.4);
+    case 'stack':
+    case 'clay':
+    case 'plate':
+      tile(0, 0, 100, 100, 0);
+      if (pattern === 'plate') {
+        // Horizontal folded return, flush rivets at each corner.
+        rect(0, 1, 100, 0.6, gold, 0.38);
+        for (const x of [3.5, 96.5])
+          for (const y of [2.6, 97.4])
+            at(x, y, () => {
+              c.scale(1, w / h);
+              ring(0, 0, 0.53, ink, 0.47);
+              ring(-0.14, -0.14, 0.24, gold, 0.58);
+            });
+      }
+      break;
+    case 'lining':
+    case 'linen':
+      // Fine fabric and low-contrast rectangular panels keep three return
+      // walls quieter than the focal wall.
+      rect(0, 0, seam * 1.35, 100, ink, pattern === 'linen' ? 0.38 : 0.27);
+      rect(seam * 1.35, 0, seam * 0.85, 100, gold, pattern === 'linen' ? 0.38 : 0.13);
+      if (pattern === 'lining') {
+        rect(0, 0, 100, (seam * w) / h, ink, 0.24);
+        rect(0, (seam * w) / h, 100, seam * 0.41, gold, 0.13);
+      } else {
+        rect(5, 0, 0.75, 100, ink, 0.29);
+        rect(94, 0, 0.75, 100, ink, 0.29);
+        rect(5, 0, 89, 0.56, ink, 0.29);
+        rect(5, 97, 89, 0.38, gold, 0.36);
+        rect(5, 2.7, 89, 0.38, gold, 0.36);
+      }
+      if (pattern === 'linen') {
+        for (let i = 0; i < 50; i++) {
+          rect((i * 37) % 100, i * 2, 12 + ((i * 17) % 23), 0.19, ink, 0.085);
+          rect(i * 2, (i * 23) % 100, 0.24, 6 + ((i * 13) % 11), gold, 0.125);
         }
+      }
+      break;
+    case 'cushion':
+      // The borders depress gently into the soft panels.
+      for (let i = 0; i < 7; i++) {
+        c.globalAlpha = depth ? 0.13 : 0.048;
+        c.strokeStyle = ink;
+        c.lineWidth = i + seam;
+        c.strokeRect(0, 0, 100, 100);
+      }
+      c.strokeStyle = gold;
+      c.globalAlpha = 0.24;
+      c.lineWidth = 0.49;
+      c.strokeRect(4, 4, 92, 92);
+      break;
+    case 'lattice':
+      for (let x = 0; x < 100; x += 50) {
+        rect(x, 0, seam * 1.1, 100, ink, 0.62);
+        rect(x + seam, 0, 0.43, 100, gold, 0.38);
+      }
+      for (let y = 0; y < 100; y += 25) {
+        rect(0, y, 100, seam * 0.84, ink, 0.59);
+        rect(0, y + seam * 0.84, 100, 0.32, gold, 0.34);
+      }
+      rect(0, 0, 100, 1.32 * seam, ink, 0.45);
+      rect(0, 0, 1.5 * seam, 100, ink, 0.36);
+      break;
+    case 'border':
+    case 'panel':
+    case 'frame': {
+      const rim = (inset: number, width: number, color: string, opacity: number) => {
+        const i = (inset * w) / h,
+          t = (width * w) / h;
+        rect(inset, i, 100 - 2 * inset, t, color, opacity);
+        rect(inset, 100 - i - t, 100 - 2 * inset, t, color, opacity);
+        rect(inset, i + t, width, 100 - 2 * (i + t), color, opacity);
+        rect(100 - inset - width, i + t, width, 100 - 2 * (i + t), color, opacity);
       };
-      at(50, 50, fan);
-      at(0, 100, fan);
-      at(100, 100, fan);
-      break;
-    }
-    case 'arch':
-      path('M6 100 V47 A44 44 0 0 1 94 47 V100 M12 100 V47 A38 38 0 0 1 88 47 V100', ink, 0.64, 1.8);
-      path('M24 100 V54 Q24 29 50 16 Q76 29 76 54 V100 M36 100 V61 L50 34 L64 61 V100', gold, 0.4, 1);
-      at(50, 61, () => path(spark, gold, 0.75));
-      path('M50 81 V100', gold, 0.64, 1.1);
-      break;
-    case 'willow':
-    case 'sprig': {
-      const twig = () => {
-        path('M-9 32 Q-12 0 10 -35', ink, 0.63, 1.5);
-        for (let i = 0; i < 4; i++) {
-          const side = i % 2 ? 1 : -1;
-          at(-9 + i * i * 0.9, 20 - i * 12, () => {
-            c.scale(side, 1);
-            if (pattern === 'willow') {
-              path('M0 0 Q18 -19 34 -16 Q23 -6 0 0 M3 -1 Q20 -7 32 3 Q18 4 3 -1', i % 2 ? ink : gold, 0.31);
-            } else {
-              path('M0 0 Q5 -13 13 -16 L17 -13 L19 -16 Q22 -15 25 -9 Q16 -1 0 0', i % 2 ? ink : gold, 0.38);
-              path('M2 -1 L15 -10', base, 0.4, 0.9);
-            }
-          });
+      if (pattern === 'border') {
+        rim(2.5, seam, ink, 0.53);
+        rim(4.6, 0.55, gold, 0.63);
+      } else {
+        rim(0, seam * 0.64, ink, 0.49);
+        rim(5, 2.7, ink, 0.41);
+        rim(7, 1.25, gold, 0.56);
+        if (pattern === 'frame') {
+          rim(10, 0.76, gold, 0.55);
+          rim(12, 0.39, gold, 0.43);
+        } else {
+          rim(8.25, 2.4, ink, 0.22);
+          rim(10.65, 0.74, ink, 0.57);
         }
-        ring(13, -39, 2.3, gold, 0.69);
-      };
-      at(50, 50, twig);
-      corners(() => {
-        c.scale(-0.55, 0.55);
-        twig();
-      });
+      }
       break;
     }
+    case 'batten':
+      for (let i = 0; i < 3; i++) {
+        const x = (i * 100) / 3;
+        rect(x, 0, 2 + seam, 100, ink, 0.62);
+        rect(x + 2 + seam, 0, 1.2, 100, gold, 0.51);
+        rect(x + 3.2 + seam, 0, 1.4, 100, ink, 0.21);
+      }
+      break;
     case 'flute':
     case 'timber':
     case 'stripe':
       if (pattern === 'stripe') {
-        rect(0, 0, 31, 100, ink, 0.3);
+        rect(0, 0, 31, 100, ink, depth ? 0.045 : 0.3);
         rect(33, 0, 2, 100, gold, 0.46);
-        rect(65, 0, 9, 100, ink, 0.25);
+        rect(65, 0, 9, 100, ink, depth ? 0.045 : 0.25);
         rect(77, 0, 1.4, 100, gold, 0.47);
       } else {
         const stride = pattern === 'timber' ? 50 : 25;
@@ -194,96 +264,6 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
           }
         }
       }
-      break;
-    case 'medal':
-      ring(50, 50, 34, ink, 0.39, 1.2);
-      ring(50, 50, 30, gold, 0.54, 1);
-      for (let i = 0; i < 8; i++) {
-        at(
-          50,
-          50,
-          () => {
-            path('M0 -26 Q-12 -20 0 -6 Q12 -20 0 -26', i % 2 ? ink : gold, 0.55);
-            ring(0, -40, 1.9, gold, 0.6);
-          },
-          (i * Math.PI) / 4
-        );
-      }
-      ring(50, 50, 3.5, gold, 0.65);
-      corners(() => path(diamond, gold, 0.42));
-      break;
-    case 'diamond':
-      path('M50 1L99 50 50 99 1 50Z M50 8L92 50 50 92 8 50Z', ink, 0.5, 1.25);
-      at(50, 50, () => path(spark, gold, 0.57));
-      for (const [x, y] of [
-        [0, 50],
-        [100, 50],
-        [50, 0],
-        [50, 100]
-      ])
-        at(x, y, () => path(diamond, gold, 0.67));
-      break;
-    case 'star':
-      path('M4 69L25 47 56 54 71 23 88 34', ink, 0.5, 1.1);
-      for (const [x, y, r] of [
-        [25, 47, 0.51],
-        [71, 23, 1],
-        [12, 15, 0.44],
-        [47, 81, 0.72]
-      ]) {
-        at(x, y, () => {
-          c.scale(r, r);
-          path(spark, gold, 0.57);
-        });
-      }
-      for (const [x, y] of [
-        [4, 69],
-        [56, 54],
-        [88, 34],
-        [81, 89],
-        [31, 14],
-        [91, 64]
-      ])
-        ring(x, y, 1.6, gold, 0.56);
-      break;
-    case 'orbit':
-      ring(50, 50, 18, ink, 0.54, 2);
-      at(
-        50,
-        50,
-        () => {
-          c.scale(1, 0.33);
-          ring(0, 0, 39, gold, 0.64, 2.4);
-        },
-        -0.59
-      );
-      ring(20, 70, 3, gold, 0.77);
-      corners(() => ring(0, 0, 24, ink, 0.41, 1.5));
-      at(81, 82, () => {
-        c.scale(0.5, 0.5);
-        path(spark, gold, 0.73);
-      });
-      break;
-    case 'plaid':
-      for (const rotate of [false, true]) {
-        c.save();
-        if (rotate) c.transform(0, 1, 1, 0, 0, 0);
-        rect(0, 0, 26, 100, ink, 0.33);
-        rect(31, 0, 4, 100, ink, 0.3);
-        rect(60, 0, 1.8, 100, gold, 0.49);
-        rect(66, 0, 1.8, 100, gold, 0.49);
-        c.restore();
-      }
-      break;
-    case 'frame':
-      path('M3 0V100 M97 0V100', ink, 0.52, 3);
-      path('M13 6H87V94H13Z M17 9H83V91H17Z', gold, 0.41, 1);
-      for (const x of [13, 87])
-        for (const y of [6, 94])
-          at(x, y, () => {
-            c.scale(0.6, 0.36);
-            path(diamond, gold, 0.85);
-          });
       break;
     case 'metro':
     case 'brick':
@@ -331,8 +311,10 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
       }
       break;
     case 'checker':
-      rect(0, 0, 50, 50, ink, 0.65);
-      rect(50, 50, 50, 50, ink, 0.65);
+      if (!depth) {
+        rect(0, 0, 50, 50, ink, 0.65);
+        rect(50, 50, 50, 50, ink, 0.65);
+      }
       path('M0 0H100 M0 0V100 M0 50H100 M50 0V100', ink, 0.47, seam * 0.6);
       break;
     case 'chips': {
@@ -346,7 +328,11 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
           3 + 94 * next(),
           () => {
             c.scale(k, k);
-            path('M-1.2 -1L0 -1.6 1.7 -.5 .9 1 -1.5 .6Z', i % 3 ? ink : gold, 0.19 + next() * 0.47);
+            path(
+              'M-1.2 -1L0 -1.6 1.7 -.5 .9 1 -1.5 .6Z',
+              i % 3 ? ink : gold,
+              (0.19 + next() * 0.47) * (depth ? 0.07 : 1)
+            );
           },
           next() * Math.PI
         );
@@ -363,7 +349,8 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
       break;
     case 'basket':
     case 'parquet': {
-      const count = pattern === 'parquet' ? 4 : 2;
+      const count = 2;
+      const strips = pattern === 'parquet' ? 4 : 3;
       for (let i = 0; i < count; i++)
         for (let j = 0; j < count; j++) {
           at(
@@ -371,7 +358,8 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
             ((j + 0.5) * 100) / count,
             () => {
               const a = 100 / count;
-              for (let q = 0; q < 3; q++) tile(-a / 2, -a / 2 + (q * a) / 3, a, a / 3, i * 3 + j + q, true);
+              for (let q = 0; q < strips; q++)
+                tile(-a / 2, -a / 2 + (q * a) / strips, a, a / strips, i * 3 + j + q, true);
             },
             (((i + j) % 2) * Math.PI) / 2
           );
@@ -405,60 +393,40 @@ function paintRepeat(c: CanvasRenderingContext2D, pattern: Pattern, f: SurfaceFi
   c.globalAlpha = 1;
 }
 
-// Keep a single source per wall, including the window reveals. Drawing at
-// room scale here lets paint strokes and edge shading stay in their own UVs.
+// Colour and relief use one tile transform. UVs are anchored at the upper
+// left of the entire room face even when split across multiple window cuts.
+export function roomPatternCell(sample: RoomFinish, f: SurfaceFinishRecipe, depth = false) {
+  const size = repeatSize(sample.pattern);
+  const cell = document.createElement('canvas');
+  cell.width = cell.height = 384;
+  const tile = cell.getContext('2d');
+  if (!tile) return;
+  tile.scale(cell.width / 100, cell.height / 100);
+  const turn = f.rotation === 90;
+  if (turn) {
+    tile.translate(100, 0);
+    tile.rotate(Math.PI / 2);
+  }
+  paintRepeat(tile, sample.pattern, f, size, depth);
+  const [w, h] = size;
+  return { cell, width: f.scale * (turn ? h : w), height: f.scale * (turn ? w : h) };
+}
+
 export function drawRoomPattern(
   ctx: CanvasRenderingContext2D,
   sample: RoomFinish,
   f: SurfaceFinishRecipe,
   dimensions: Size
 ) {
-  const [w, h] = repeatSize(sample.pattern);
-  const cell = document.createElement('canvas');
-  cell.width = 384;
-  cell.height = 384;
-  const tile = cell.getContext('2d');
+  const tile = roomPatternCell(sample, f);
   if (!tile) return;
-  tile.scale(cell.width / 100, cell.height / 100);
-  paintRepeat(tile, sample.pattern, f, [w, h]);
-  const pattern = ctx.createPattern(cell, 'repeat');
+  const pattern = ctx.createPattern(tile.cell, 'repeat');
   if (!pattern) return;
-  const { width, height } = ctx.canvas;
-  const sx = width / dimensions[0],
-    sy = height / dimensions[1];
-  const turn = f.rotation === 90;
+  const rx = dimensions[0] / tile.width,
+    ry = dimensions[1] / tile.height;
   ctx.save();
-  if (turn) {
-    ctx.translate(width, 0);
-    ctx.rotate(Math.PI / 2);
-  }
-  ctx.scale(((turn ? sy : sx) * f.scale * w) / cell.width, ((turn ? sx : sy) * f.scale * h) / cell.height);
+  ctx.scale(ctx.canvas.width / (rx * tile.cell.width), ctx.canvas.height / (ry * tile.cell.height));
   ctx.fillStyle = pattern;
-  ctx.fillRect(
-    0,
-    0,
-    ((turn ? dimensions[1] : dimensions[0]) * cell.width) / (w * f.scale),
-    ((turn ? dimensions[0] : dimensions[1]) * cell.height) / (h * f.scale)
-  );
+  ctx.fillRect(0, 0, rx * tile.cell.width, ry * tile.cell.height);
   ctx.restore();
-  if (sample.surface === 'wall' && sample.pattern !== 'glaze' && dimensions[1] > 2.8) {
-    // A waist-high rail keeps the silhouette of floor props against a quiet
-    // background. Keep it level when the user turns the wallpaper.
-    ctx.save();
-    const rail = height - Math.min(.31 * height, 1.31 * sy);
-    const [base, shade, trim = shade] = f.palette;
-    ctx.fillStyle = base;
-    ctx.fillRect(0,rail,width,height-rail);
-    ctx.fillStyle = '#181525';
-    ctx.globalAlpha = .24;
-    ctx.fillRect(0,rail,width,height-rail);
-    ctx.fillRect(0,height - .16*sy,width,.16*sy);
-    ctx.fillStyle = shade;
-    ctx.globalAlpha = .7;
-    ctx.fillRect(0,rail,width,.1*sy);
-    ctx.fillStyle = trim;
-    ctx.globalAlpha = .55;
-    ctx.fillRect(0,rail,width,Math.max(1,.036*sy));
-    ctx.restore();
-  }
 }

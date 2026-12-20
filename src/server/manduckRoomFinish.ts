@@ -100,7 +100,7 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   if (look) {
     surfaces.floor = finishRecipe(look.floor);
     surfaces.north = finishRecipe(look.wall);
-    surfaces.south = surfaces.east = surfaces.west = {recipe:'plaster.soft',palette:look.paint.slice(),variation:.1};
+    surfaces.south = surfaces.east = surfaces.west = finishRecipe(look.lining);
     if (theme === 'warm-workshop') surfaces.ceiling = {
       recipe:'ceiling.panel',palette:['#cdb99c','#948470'],scale:2.45,jointWidth:.015,roughness:.9
     };

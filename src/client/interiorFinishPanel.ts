@@ -1,4 +1,7 @@
-import { finishCollections, finishRecipe, roomFinish } from '../shared/roomFinishLibrary';
+import {
+  finishCollections, finishRecipe, isRoomFinishStyle, recolorFinish,
+  roomFinish, roomFinishColors, roomFinishStyle, roomFinishStyles
+} from '../shared/roomFinishLibrary';
 import { ROOM_WALLS, type EditableMap, type RoomSurface } from '../shared/map';
 import {
   normalizeInteriorArtDirection,
@@ -145,8 +148,8 @@ export function bindRoomSurfaceFinishEditor(
       }
     }, callbacks);
   });
-  host.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-finish-field]').forEach((input) => {
-    input.addEventListener('change', () => {
+  host.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('[data-finish-field]').forEach((input) => {
+    input.addEventListener(input.tagName === 'BUTTON' ? 'click' : 'change', () => {
       const target = input.dataset.finishTarget as 'wall' | 'floor' | 'carpet';
       const lock: InteriorFinishLock = target === 'wall' ? 'walls' : target;
       commit(map, lock, '已更新房间表面材质', (art) => {
@@ -158,23 +161,43 @@ export function bindRoomSurfaceFinishEditor(
   });
 }
 
+const floorLabels = {
+  slab:'大方砖', octagon:'八角嵌砖', mosaic:'拼花釉砖', insert:'角嵌地砖', chips:'水磨石',
+  tatami:'编织席', planks:'长木板', basket:'篮编拼木', parquet:'细方拼木', herring:'人字拼木',
+  checker:'双色棋盘', offset:'错缝石板', course:'横铺石材', hex:'六角地砖'
+};
+
 function renderFinishControls(
   finish: SurfaceFinishRecipe,
   target: 'wall' | 'floor' | 'carpet',
   recipes: InteriorSurfaceRecipe[]
 ): string {
+  const preset = roomFinish(finish.materialId);
   return `
     <label class="field compact"><span>材质</span><select data-finish-field="recipe" data-finish-target="${target}">
       ${recipes.map((recipe) => `<option value="${recipe}" ${!roomFinish(finish.materialId) && finish.recipe === recipe ? 'selected' : ''}>${recipeLabel(recipe)}</option>`).join('')}
+      ${preset?.pattern==='lining' ? `<option value="${preset.id}" selected>配套衬墙</option>` : ''}
       ${target === 'carpet' ? '' : finishCollections.map(({name,looks}) => `<optgroup label="${name}">${looks.map(look => {
         const swatch = look[target];
-        return `<option value="${swatch.id}" ${finish.materialId === swatch.id ? 'selected' : ''}>${look.label}</option>`;
+        const prefix = target === 'floor' && swatch.pattern in floorLabels
+          ? floorLabels[swatch.pattern as keyof typeof floorLabels] + ' · ' : '';
+        return `<option value="${swatch.id}" ${finish.materialId === swatch.id ? 'selected' : ''}>${prefix}${look.label}</option>`;
       }).join('')}</optgroup>`).join('')}
     </select></label>
-    <div class="color-grid">
+    ${preset ? `<div class="finish-tones" aria-label="推荐配色" style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:6px 0">
+      ${roomFinishColors.map(([name,hex])=>`<button type="button" data-finish-field="palette" data-finish-target="${target}" data-finish-index="0" value="${hex}" title="${name}" aria-label="${name}" aria-pressed="${finish.palette[0]===hex}" style="height:25px;min-width:0;padding:0;border-radius:4px;background:${hex};${finish.palette[0]===hex ? 'box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 3px #222' : ''}"></button>`).join('')}
+    </div>
+    <div class="field compact"><span>主色联动接缝和饰边</span>
+      <button type="button" class="secondary small" data-finish-field="original" data-finish-target="${target}">恢复配色</button>
+    </div>` : ''}
+    <div class="${preset ? 'triple' : 'color-grid'}">
       <label><span>主颜色</span><input data-finish-field="palette" data-finish-index="0" data-finish-target="${target}" type="color" value="${finish.palette[0]}" /></label>
       <label><span>辅助颜色</span><input data-finish-field="palette" data-finish-index="1" data-finish-target="${target}" type="color" value="${finish.palette[1]}" /></label>
+      ${preset ? `<label><span>饰边色</span><input data-finish-field="palette" data-finish-index="2" data-finish-target="${target}" type="color" value="${finish.palette[2] ?? preset.palette[2]}" /></label>` : ''}
     </div>
+    ${preset ? `<label class="field compact"><span>表面质感</span><select data-finish-field="finishStyle" data-finish-target="${target}">
+      ${Object.entries(roomFinishStyles).map(([kind,{name}])=>`<option value="${kind}" ${roomFinishStyle(finish)===kind?'selected':''}>${name}</option>`).join('')}
+    </select></label>` : ''}
     <details class="inspector-disclosure compact">
       <summary><span><b>高级参数</b><small>尺度、接缝与表面质感</small></span></summary>
       <div class="triple">
@@ -184,6 +207,7 @@ function renderFinishControls(
       </div>
       <div class="triple">
         ${finishNumber('粗糙度', target, 'roughness', finish.roughness, 0.2, 1, 0.01)}
+        ${preset ? finishNumber('凹凸强度', target, 'relief', finish.relief ?? 1, 0, 2, 0.05) : ''}
         <label><span>旋转</span><select data-finish-field="rotation" data-finish-target="${target}">
           <option value="0" ${finish.rotation === 0 ? 'selected' : ''}>0°</option>
           <option value="90" ${finish.rotation === 90 ? 'selected' : ''}>90°</option>
@@ -264,7 +288,7 @@ function cloneFinish(finish: SurfaceFinishRecipe): SurfaceFinishRecipe {
   return { ...finish, palette: [...finish.palette] };
 }
 
-function updateFinishField(finish: SurfaceFinishRecipe, input: HTMLInputElement | HTMLSelectElement): void {
+function updateFinishField(finish: SurfaceFinishRecipe, input: HTMLInputElement | HTMLSelectElement | HTMLButtonElement): void {
   const field = input.dataset.finishField;
   if (field === 'recipe') {
     const swatch = roomFinish(input.value);
@@ -273,13 +297,25 @@ function updateFinishField(finish: SurfaceFinishRecipe, input: HTMLInputElement 
       return;
     }
     delete finish.materialId;
+    delete finish.finishStyle;
+    delete finish.relief;
     finish.recipe = input.value as InteriorSurfaceRecipe;
     if (finish.recipe === 'paint.solid') {
       finish.palette[1] = finish.palette[0];
       finish.variation = 0;
     }
   } else if (field === 'palette') {
-    finish.palette[Number(input.dataset.finishIndex) === 1 ? 1 : 0] = input.value;
+    const i=Number(input.dataset.finishIndex);
+    if (i===0 && roomFinish(finish.materialId)) finish.palette=recolorFinish(finish,input.value);
+    else if (i===0 || i===1 || i===2) finish.palette[i]=input.value;
+  } else if (field === 'original') {
+    const sample=roomFinish(finish.materialId);
+    if (sample) finish.palette=sample.palette.slice();
+  } else if (field === 'finishStyle' && isRoomFinishStyle(input.value)) {
+    finish.finishStyle=input.value;
+    finish.roughness=roomFinishStyles[input.value].roughness;
+  } else if (field === 'relief') {
+    finish.relief=Number(input.value);
   } else if (field === 'rotation') {
     finish.rotation = input.value === '90' ? 90 : 0;
   } else if (field === 'scale' || field === 'jointWidth' || field === 'variation' || field === 'roughness') {

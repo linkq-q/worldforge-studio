@@ -65,6 +65,7 @@ import type { MeshCollisionWorld } from './mapMeshCollision';
 import type { Vec3 } from '../shared/protocol';
 import { roomFinish } from '../shared/roomFinishLibrary';
 import { drawRoomPattern } from './roomFinishPatterns';
+import { roomRelief, type RoomReliefCache } from './roomFinishRelief';
 import { buildIndoorContactShadows, drawIndoorEdgeShade, rugOffset } from './manduckContact';
 import { buildMapLocalLights, resolvedMapObjectLight } from './mapLocalLights';
 import { isPointInsidePlayableArea } from '../shared/mapLayout';
@@ -671,13 +672,16 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
   }
 
   const swatches = new Map<RoomSurface, THREE.CanvasTexture>();
+  const reliefs: RoomReliefCache = new Map();
   let skylights: ReturnType<typeof buildIndoorSkylights>;
   for (const segment of buildRoomShellSegments(map)) {
     const finish = activeInteriorSurfaceFinish(map.interiorArtDirection, segment.surface);
     const glass = finish?.recipe === 'glass.panel';
+    const diffuse = roomTexture(map, segment.surface, swatches, segment);
     const parameters = {
-      color: finish?.materialId ? '#ffffff' : map.box.colors[segment.surface], map: roomTexture(map, segment.surface, swatches, segment),
+      color: finish?.materialId ? '#ffffff' : map.box.colors[segment.surface], map: diffuse,
       roughness: finish?.roughness ?? 0.82, metalness: 0, side: THREE.DoubleSide,
+      ...roomRelief(finish, surfaceDimensions(map,segment.surface), diffuse, reliefs),
       // Keep dark indoor shells readable without flattening the authored light pools.
       emissive: segment.surface === 'floor' ? '#2b211d' : '#101519',
       emissiveIntensity: segment.surface === 'floor' ? 0.16 : 0.08

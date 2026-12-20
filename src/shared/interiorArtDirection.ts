@@ -1,5 +1,5 @@
 import type { RoomSurface } from './map';
-import { roomFinish } from './roomFinishLibrary';
+import { roomFinish, isRoomFinishStyle, type RoomFinishStyle } from './roomFinishLibrary';
 import { getMandalaMaterial } from './mandalaMaterials';
 
 export const INTERIOR_SURFACE_RECIPES = [
@@ -19,6 +19,8 @@ export const INTERIOR_SURFACE_RECIPES = [
 export type InteriorSurfaceRecipe = typeof INTERIOR_SURFACE_RECIPES[number];
 
 export interface SurfaceFinishRecipe {
+  finishStyle?: RoomFinishStyle;
+  relief?: number;
   materialId?: string;
   recipe: InteriorSurfaceRecipe;
   seed: number;
@@ -236,6 +238,10 @@ function normalizeSurfaceFinish(
   return {
     recipe,
     ...(catalog ? { materialId: catalog.id } : {}),
+    ...(preset ? {
+      finishStyle: isRoomFinishStyle(value?.finishStyle) ? value.finishStyle : preset.finishStyle,
+      relief: clampNumber(value?.relief,1,0,2)
+    } : {}),
     seed: Math.trunc(clampNumber(value?.seed, seed, 0, 0xffffffff)) >>> 0,
     scale: clampNumber(value?.scale, preset?.scale ?? defaultScale(recipe), 0.08, 3),
     rotation: value?.rotation === 90 ? 90 : 0,

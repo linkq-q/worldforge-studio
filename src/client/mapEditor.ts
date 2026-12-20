@@ -4834,9 +4834,8 @@ class MapEditor {
         <details class="inspector-disclosure" data-inspector-section="selection" data-selection-id="room-${roomSurface}" ${selectionOpen ? 'open' : ''}>
           <summary><span><b>${roomSurfaceLabel(roomSurface)}</b><small>参数化房间表面</small></span></summary>
           <section class="editor-section inspector-body">
-            <p class="empty">该表面属于当前参数化房间。墙面可选择应用到整个房间或仅当前墙面；地板保留硬质地板与满铺地毯两套配置。</p>
-            ${colorField('关闭装修时的基础颜色', roomSurface, map.box.colors[roomSurface])}
             ${renderRoomSurfaceFinishEditor(map, roomSurface)}
+            ${colorField('关闭装修时的基础颜色', roomSurface, map.box.colors[roomSurface])}
           </section>
         </details>
       `;
