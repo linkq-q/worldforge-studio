@@ -1,4 +1,5 @@
 import { getMandalaMaterial } from './mandalaMaterials';
+import { roomFinish } from './roomFinishLibrary';
 export const VISUAL_DIRECTION_VERSION = 1 as const;
 
 export const CONTRAST_MODES = ['bright-cartoon', 'colored-shadow', 'dramatic'] as const;
@@ -281,7 +282,8 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     radius: numberValue(raw.radius, 8, 0.5, 512),
     intensity: numberValue(raw.intensity, 1, 0, 1),
     ...(material && material !== 'default' ? { material } : {}),
-    ...(getMandalaMaterial(raw.materialId) ? { materialId: String(raw.materialId) } : {}),
+    ...(getMandalaMaterial(raw.materialId) || roomFinish(raw.materialId)?.surface==='floor'
+      ? { materialId: String(raw.materialId) } : {}),
     ...(region ? { region } : {}),
     ...((raw.marking==='ski-cruise'||raw.marking==='ski-sport') && region?.kind==='path' && tags.includes('snow')
       ? {marking:raw.marking} : {}),

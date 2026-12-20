@@ -242,3 +242,27 @@ it('accepts an explicit base with no terraces in a new flat draft without relaxi
   m.terrain.heights[5]=1;
   expect(()=>manduckRelief(m,{baseY:.5,shelves:[]},'初稿')).toThrow();
 });
+
+it('preserves a distinct route when contiguous paved courts occupy most of a new flat site',()=>{
+  const m=plain();
+  const yard=(id:string,left:number,right:number)=>({
+    id:'code:'+id,center:[(left+right)/2,0] as [number,number],radius:24,intensity:1,
+    tags:['paving' as const],material:'brick-paver' as const,
+    region:{kind:'polygon' as const,points:[[left,-23],[right,-23],[right,23],[left,23]] as [number,number][]}
+  });
+  const lane={...yard('lane',-20,20),region:{kind:'path' as const,width:3,points:[[-20,0],[20,0]] as [number,number][]}};
+  const east=yard('east',0,26),west=yard('west',-26,0);
+  const build=(theme='露天集会')=>applyMapOperations(m,manduckGroundBase(m,theme,[],theme)).visualSemantics.zones;
+  m.visualSemantics.zones=[west,east,lane];
+  const [ground,left,right,road]=build();
+  expect(ground?.materialId).toBe('mandala-farm-grass-fine');
+  expect(road?.materialId).toBe('mandala-farm-earth');
+  expect(left?.materialId).toMatch(/^room-floor-/);
+  expect(right?.materialId).toBe(left.materialId);
+  expect(road?.region).toEqual(lane.region);
+  expect(build('水泥广场')[1].materialId).toBeUndefined();
+  m.visualSemantics.zones=[west,{...west,id:'code:overlap'},lane];
+  expect(build()[1].materialId).toBe('mandala-farm-earth');
+  m.visualSemantics.zones=[west,{...east,locks:{tags:true}},lane];
+  expect(build()[1].materialId).toBe('mandala-farm-earth');
+});

@@ -66,8 +66,8 @@ import type { RuntimeIndex } from '@voxel-studio/render-runtime';
 import type { MapPrimitiveBatchStats } from './mapPrimitiveBatching';
 import type { MeshCollisionWorld } from './mapMeshCollision';
 import type { Vec3 } from '../shared/protocol';
-import { roomFinish } from '../shared/roomFinishLibrary';
-import { drawRoomPattern } from './roomFinishPatterns';
+import { finishRecipe, roomFinish } from '../shared/roomFinishLibrary';
+import { drawRoomPattern, roomPatternCell } from './roomFinishPatterns';
 import { roomRelief, type RoomReliefCache } from './roomFinishRelief';
 import { buildIndoorContactShadows, drawIndoorEdgeShade, rugOffset } from './manduckContact';
 import { buildMapLocalLights, resolvedMapObjectLight } from './mapLocalLights';
@@ -3115,6 +3115,8 @@ function createTerrainPropertyTexture(
     drawTerrainMaterialZones(ctx, map, style, channel, canvas.width, canvas.height);
     drawProceduralTerrainPropertyDetail(ctx, map, style, channel, canvas.width, canvas.height, surfaceWeight);
     drawTerrainRecipeDetails(ctx, map, canvas.width, canvas.height, channel, style);
+    if (map.visualSemantics.zones.some(z=>roomFinish(z.materialId)?.surface==='floor'))
+      drawAuthoredTerrainFinishes(ctx,map,canvas.width,channel);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.NoColorSpace;
@@ -3571,19 +3573,35 @@ function snowLayerOwnsPaint(zone: EditableMap['visualSemantics']['zones'][number
   return zone.marking === 'ski-cruise' || zone.marking === 'ski-sport';
 }
 
-function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: EditableMap, size: number): void {
+function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: EditableMap, size: number, channel?:TerrainTextureChannel): void {
   const zones = map.visualSemantics.zones.filter(z => !snowLayerOwnsPaint(z));
-  const first = zones.findIndex(z => z.materialId || z.marking);
+  const first = zones.findIndex(z => channel ? roomFinish(z.materialId)?.surface==='floor' : z.materialId || z.marking);
   if (first < 0) return;
   const layer = document.createElement('canvas'), mask = document.createElement('canvas');
   for (const canvas of [layer, mask]) canvas.width = canvas.height = size;
   const composite = layer.getContext('2d'), brush = mask.getContext('2d');
   if (!composite || !brush) return;
+  const patterns=new Map<string,CanvasPattern|string>();
   for (const zone of zones.slice(first)) {
     if (!zone.materialId && !zone.tags.some(t => ['soil','grass','rocky','paving','sand','snow'].includes(t))) continue;
     brush.clearRect(0, 0, size, size);
     drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
-    const pattern = authoredPattern(brush, zone.materialId, [size / map.box.size[0], size / map.box.size[2]]);
+    const px:[number,number]=[size / map.box.size[0],size / map.box.size[2]];
+    const swatch=roomFinish(zone.materialId);
+    let pattern=patterns.get(zone.materialId??'');
+    if (!pattern && swatch?.surface==='floor') {
+      if (channel==='roughness') {
+        const v=Math.round(swatch.roughness*255);
+        pattern='rgb('+v+','+v+','+v+')';
+      } else {
+        const tile=roomPatternCell(swatch,{...finishRecipe(swatch),seed:0,rotation:0},channel==='bump');
+        if (tile) {
+          pattern=brush.createPattern(tile.cell,'repeat')??undefined;
+          pattern?.setTransform(new DOMMatrix().scale(px[0]*tile.width/tile.cell.width,px[1]*tile.height/tile.cell.height));
+        }
+      }
+      if (pattern) patterns.set(swatch.id,pattern);
+    } else if (!channel && !pattern) pattern=authoredPattern(brush,zone.materialId,px)??undefined;
     if (pattern) {
       brush.globalCompositeOperation = 'source-in';
       brush.fillStyle = pattern;
@@ -3595,6 +3613,13 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
   }
   // The last paving mask may leave the canvas in erase mode.
   composite.globalCompositeOperation = 'source-over';
+  if (channel) {
+    ctx.save();
+    if (channel==='bump') ctx.globalAlpha=.22;
+    ctx.drawImage(layer,0,0);
+    ctx.restore();
+    return;
+  }
   drawBowlMarkings(composite, map, size);
   ctx.drawImage(layer, 0, 0);
   // A catalog tile has its own albedo. Neutralize the native terrain tint under the same painted mask.

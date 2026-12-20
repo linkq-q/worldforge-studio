@@ -126,6 +126,10 @@ export function manduckRelief(map: EditableMap, input: unknown, prompt?: string)
 function dominant(map: EditableMap, tag:'snow'|'sand'|'paving') {
   const zones=map.visualSemantics.zones.filter(z=>z.region?.kind!=='path' && z.tags.includes(tag));
   if (!zones.length) return false;
+  return coversMost(map,zones);
+}
+
+function coversMost(map: EditableMap,zones:SceneVisualZone[]) {
   const [width,,depth]=map.box.size;
   let count=0;
   for (let i=-4;i<=4;i++) for (let j=-4;j<=4;j++) {
@@ -161,11 +165,16 @@ function wornCourts(map: EditableMap, request: string) {
   const patches = zones.filter(work);
   if (patches.length < 2 || !patches.some(z=>z.region?.kind==='polygon')) return;
   const flat = !map.waterBodies.length && map.terrain.heights.every(y=>Math.abs(y-map.terrain.heights[0])<.01);
+  // Earth can connect scattered yards. Once most of the site is paved,
+  // preserve a quieter second surface so the street is still legible.
+  const isPad=(z:SceneVisualZone)=>z.tags.includes('paving') && z.region?.kind==='polygon';
+  const joined=flat && patches.some(z=>z.region?.kind==='path') && coversMost(map,patches.filter(isPad));
   return zones.map((z):SceneVisualZone => {
     if (!work(z)) return z;
     const region = z.region!;
     const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
-    return {...z,material:'compacted-earth',materialId:'mandala-farm-earth',
+    const paved=joined && isPad(z);
+    return {...z,material:paved?'brick-paver':'compacted-earth',materialId:paved?'room-floor-chilli':'mandala-farm-earth',
       tags:z.tags.includes('clear') ? z.tags : [...z.tags,'clear'],
       ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
   });
