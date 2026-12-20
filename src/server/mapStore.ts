@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
+import { bundledWall } from './manduckWalls';
 import { isPerimeterId, perimeterStyle } from '../shared/manduckPerimeter';
 import path from 'node:path';
 import {
@@ -555,7 +556,7 @@ export class MapStore {
     for (const operation of operations) {
       if (operation.type === 'perimeter.set') {
         const asset = await this.loadAsset(operation.style.assetId);
-        operation.style = perimeterStyle(asset, operation.style.height);
+        operation.style = perimeterStyle(asset, operation.style.height, operation.style.followGrade === true);
       }
       if (operation.type === 'object.add' && operation.object.assetId) ids.add(operation.object.assetId);
       if (operation.type === 'object.update' && operation.patch.assetId) ids.add(operation.patch.assetId);
@@ -607,6 +608,8 @@ export class MapStore {
   }
 
   async loadAsset(id: string): Promise<MapAsset> {
+    const wall = bundledWall(id);
+    if (wall) return wall;
     const text = await readFile(this.assetPath(id), 'utf8');
     return normalizeAsset(JSON.parse(text) as Partial<MapAsset>);
   }
@@ -1072,6 +1075,7 @@ export class MapStore {
         updatedAt: now,
         renderSchemeId,
         objects,
+        ...(source.perimeter ? { perimeter: { ...source.perimeter, assetId: assetIds.get(source.perimeter.assetId)! } } : {}),
         ...(source.world ? {world: {...source.world, assets: source.world.assets.map(binding => ({...binding, assetId: assetIds.get(binding.assetId)!}))}} : {}),
         assets: undefined
       });

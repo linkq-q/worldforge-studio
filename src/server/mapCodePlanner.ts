@@ -149,6 +149,7 @@ import { llmChat } from './modelApi';
 import { CLUSTER_API_PROMPT, solveCluster, type ClusterInput } from './mapCluster';
 import { MANDUCK_STANDING, formatManduckGameplay, manduckPreviewMap, measureManduckGameplay } from '../shared/manduckGameplay';
 import { formatIndoorLevel, indoorLevelFindings, measureIndoorLevel } from '../shared/indoorLevelMetrics';
+import { themeWall } from './manduckWalls';
 import { isPerimeterId, perimeterRequest, perimeterStyle } from '../shared/manduckPerimeter';
 import { parseLlmJsonObject } from './llmJson';
 import { recordGenerationTrace } from './generationTrace';
@@ -910,11 +911,13 @@ export async function generateMapCodeSuggestion(
     !options.systemPromptOverride && !options.legacyApis &&
     !map.world && map.sceneMode!=='mixed';
   if(!first) return generateMapCodeInner(prompt,map,assets,options);
+  const enclose = (draft: MapAiSuggestion) => map.sceneMode === 'outdoor' && !map.perimeter &&
+    !options.discoveryOnly && !draft.blocked ? withPerimeter(draft, themeWall(prompt), true) : draft;
   let stage='策划';
   let reason:string;
   try {
     const result=await generateMapCodeInner(prompt,map,assets,options,phase=>{stage=phase});
-    if(result.operations.some(op=>op.type==='object.add') || result.blocked) return result;
+    if(result.operations.some(op=>op.type==='object.add') || result.blocked) return enclose(result);
     reason='布局脚本没有生成物件';
   } catch(error) {
     if(options.signal?.aborted || (error instanceof Error && error.name==='AbortError')) throw error;
@@ -935,7 +938,7 @@ export async function generateMapCodeSuggestion(
   }
   options.signal?.throwIfAborted();
   options.onProgress?.({phase:'complete',label:reason+'，已切换为可编辑模板'});
-  return manduckDraft(map,reason);
+  return enclose(manduckDraft(map,reason));
 }
 
 async function generateMapCodeInner(
@@ -1072,6 +1075,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
   const userPrompt = [
     prompt.trim().slice(0, userPromptMaxChars),
     manduck ? uniqueObjectsPrompt(options.uniqueObjects) : '',
+    manduck && map.sceneMode === 'outdoor' && !buildPerimeter ? '系统会沿四边随地形落下整圈围墙。不要重复围合或把功能带挤在墙脚，预留能绕行的窄边距。' : '',
     buildPerimeter ? 'The engine will enclose all four outer edges with a dedicated thematic fence outside your asset and density quotas. Do not request perimeter modules or duplicate this ring. Keep its strip clear and leave space for the player inside it.' : '',
     designPlan ? [
       '可选 backs?: 浅高立柜ID列表，仅供 aisle 或 stall 搭出连续立面。',
@@ -1702,11 +1706,11 @@ function executeFinalMapCodeReplay(
   }).suggestion;
 }
 
-function withPerimeter(suggestion: MapAiSuggestion, asset?: MapAsset): MapAiSuggestion {
+function withPerimeter(suggestion: MapAiSuggestion, asset?: MapAsset, followGrade = false): MapAiSuggestion {
   if (!asset) return suggestion;
   return {
     ...suggestion,
-    operations: [...suggestion.operations, { type: 'perimeter.set', style: perimeterStyle(asset) }],
+    operations: [...suggestion.operations, { type: 'perimeter.set', style: perimeterStyle(asset, undefined, followGrade) }],
     generatedAssets: [...suggestion.generatedAssets, { id: asset.id, name: asset.name }]
   };
 }
