@@ -1,0 +1,121 @@
+import { MAX_TERRAIN_RESOLUTION, TERRAIN_MIN_HEIGHT, type EditableMap, type MapTerrain } from '../shared/map';
+import { MANDUCK_STANDING } from '../shared/manduckGameplay';
+import type { Vec3 } from '../shared/protocol';
+
+const keepGround = /全平|无高差|不要高差|平地|保持平坦|必须平坦|(?:保留|保持|沿用|勿改|不改|别动|不要改|只用|必须用)[^，。；\n]{0,6}(?:地形|台阶|梯田|台地|岸线|水岸)|(?:flat|stepped) (?:ground|terrain)|(?:keep|preserve) (?:the )?(?:terrain|shore)/i;
+
+// A heightfield has exactly one interpolation mode. Never convert a partially
+// built terrace or an existing shore just to smooth a local feature.
+export function canShapeManduckGround(map: EditableMap, prompt: string) {
+  return map.sceneMode === 'outdoor' && !map.world && !map.waterBodies.length && !map.objects.length &&
+    !keepGround.test(prompt) && map.terrain.heights.every(h => h === 0);
+}
+
+type Shape = (x: number, z: number, ground: number, cell: { run: number }) => number;
+type Form = { kind?: unknown; points?: unknown; width?: unknown; center?: unknown; size?: unknown; y?: unknown };
+
+function smooth(t: number) {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
+}
+
+export function manduckTerrainForms(map: EditableMap, input: { baseY?: unknown; forms?: unknown }): MapTerrain {
+  const [width, height, depth] = map.box.size;
+  function level(y: unknown) {
+    if (typeof y !== 'number' || !Number.isFinite(y) || y < TERRAIN_MIN_HEIGHT || y + MANDUCK_STANDING.height > height)
+      throw new Error('relief_requires_standing_clearance');
+    return y;
+  }
+  const valid = (v: unknown, limit: number): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= limit / 2;
+  const span = (v: unknown): v is number => typeof v === 'number' && v >= 2 && v <= Math.max(width, depth) * 2;
+  const baseY = level(input.baseY ?? .5);
+
+  // Sampling costs scale with the total number of segments. Share the old
+  // 12 × 11 bound so a long winding run need not discard the whole ridge.
+  let remainingSegments = 12 * 11;
+  function compile(form: Form): Shape {
+    if (form?.kind === 'bowl') {
+      const { center, size } = form;
+      if (!Array.isArray(center) || !Array.isArray(size) || !valid(center[0], width) || !valid(center[1], depth) ||
+          !span(size[0]) || !span(size[1])) throw new Error('relief_invalid_bowl');
+      const bottom = level(form.y);
+      return (x, z, ground) => {
+        const radius = Math.hypot((x - center[0]) * 2 / size[0], (z - center[1]) * 2 / size[1]);
+        return ground + Math.min(0, bottom - ground) * smooth((1 - radius) / .7);
+      };
+    }
+    const ridge = form?.kind === 'ridge';
+    const w = form?.width;
+    if ((!ridge && form?.kind !== 'run') || !span(w) || !Array.isArray(form.points) ||
+        form.points.length < 2) throw new Error('relief_invalid_axis');
+    remainingSegments -= form.points.length - 1;
+    if (remainingSegments < 0) throw new Error('relief_too_many_axis_segments');
+    const points = form.points.map((point): Vec3 => {
+      if (!Array.isArray(point) || !valid(point[0], width) || !valid(point[2], depth))
+        throw new Error('relief_invalid_axis_point');
+      return [point[0], level(point[1]), point[2]];
+    });
+    const segments = points.slice(1).map(([u, v, s], i) => {
+      const [x, y, z] = points[i];
+      const dx = u - x, dz = s - z, length2 = dx * dx + dz * dz;
+      if (length2 < 1) throw new Error('relief_degenerate_axis');
+      // Spend only spare length on level arrival/departure pads. Leave at
+      // least 2.2 m per metre of rise for the connecting grade where possible.
+      const length = Math.sqrt(length2);
+      const pad = Math.min(w * .7, Math.max(0, length - Math.abs(v - y) * 2.2) / (points.length === 2 ? 2 : 1));
+      const start = i === 0 ? pad / length : 0;
+      const end = i === points.length - 2 ? pad / length : 0;
+      return { x, y, z, dx, dy: v - y, dz, length2, start, end };
+    });
+    // The middle 40% of a ridge is a broad crest. A run's full width is
+    // reserved for the line itself, with the shoulder outside that width.
+    const half = w * (ridge ? .2 : .5);
+    const shoulder = ridge ? w * .3 : Math.max(6, 1.5 * w);
+    return (x, z, ground, cell) => {
+      let nearest = Infinity, weighted = 0, total = 0;
+      for (const s of segments) {
+        const u = x - s.x, v = z - s.z;
+        const t = Math.max(0, Math.min(1, (u * s.dx + v * s.dz) / s.length2));
+        const d2 = (u - t * s.dx) ** 2 + (v - t * s.dz) ** 2;
+        nearest = Math.min(nearest, d2);
+        // Blend incident segments through a bend instead of switching heights
+        // abruptly on the bisector between the two closest projections.
+        const weight = 1 / (.5 + d2) ** 3;
+        const grade = ridge ? smooth(t) : Math.max(0, Math.min(1, (t - s.start) / Math.max(1e-6, 1 - s.start - s.end)));
+        weighted += weight * (s.y + s.dy * grade);
+        total += weight;
+      }
+      const distance = Math.sqrt(nearest);
+      const delta = weighted / total - ground;
+      let blend = smooth((half + shoulder - distance) / shoulder);
+      if (!ridge && blend > 0) {
+        // An outer shoulder cannot erase a previous run's clear width. At
+        // real crossings ease in the newer grade up to its centre line.
+        // Doubling the old shoulder's relative weight spreads the descent
+        // when two wide transition bands would otherwise compound.
+        const previous = 2 * cell.run / (1 + cell.run);
+        cell.run = Math.max(cell.run, blend);
+        const priority = smooth(Math.abs(delta) * Math.sqrt(blend) / .5);
+        blend *= 1 - previous * priority * (1 - smooth(1 - distance / half));
+      }
+      return ground + blend * (ridge ? Math.max(0, delta) : delta);
+    };
+  }
+
+  const forms = input.forms;
+  if (!Array.isArray(forms) || !forms.length || forms.length > 12) throw new Error('relief_requires_1_to_12_forms');
+  const shapes = forms.map(compile);
+  // Native smooth terrain uses triangles for drawing and bilinear samples for
+  // movement. Finer samples keep curved transitions close without adding meshes.
+  const cells = (size: number, current: number) => Math.max(current, Math.min(MAX_TERRAIN_RESOLUTION, Math.ceil(size / .6) + 1));
+  const nx = cells(width, map.terrain.resolutionX), nz = cells(depth, map.terrain.resolutionZ);
+  const heights: number[] = [];
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x = width * (i / (nx - 1) - .5), z = depth * (j / (nz - 1) - .5);
+    let y = baseY;
+    const cell = { run: 0 };
+    for (const shape of shapes) y = shape(x, z, y, cell);
+    heights.push(y);
+  }
+  return { resolutionX: nx, resolutionZ: nz, heights };
+}

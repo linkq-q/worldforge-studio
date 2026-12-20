@@ -21,23 +21,44 @@ export function structureKits(assets: readonly MapAsset[]): StructureKit[] {
   return [...kits.values()].filter(kit => kit.parts.deck && kit.parts.stairs);
 }
 
-export function structureKitBrief(assets: readonly MapAsset[]): string {
+// Colour descriptions for the bundled architectural families. Unfamiliar
+// kits still keep the author's names and tags, and require no registration.
+const finishes: Record<string,[string,RegExp]> = {
+  'kit-day':['象牙白板、薄荷青边条、浅木压顶，明亮的公共服务设施',/医院|医务|诊所|诊疗|门诊|药局|医疗|实验室|洁净|化验|clinic|hospital|laboratory/],
+  'kit-spa':['桧木板、苔竹收边和透纸格，温泉与洗浴休息空间',/温泉|浴场|浴室|浴池|汤泉|汤屋|澡堂|竹庭|onsen|bathhouse|\bspa\b/],
+  'kit-stage':['暗酒红绒面、深胡桃木与米金线脚，演出空间',/戏院|戏剧|剧场|剧院|舞台|音乐厅|歌舞厅|theat(?:er|re)|stage|opera/],
+  'kit-foundry':['深蓝钢、琥珀黄条与外露梁，工业构件',/工厂|车间|铸造|货站|机械|车库|分拣|快递|工业|厂房|仓储|factory|garage/],
+  'kit-loft':['深栗木、暖色木肋，木构与生活空间',/谷仓|木|农|营地|书|酒|修道|旅馆|戏院|剧院|修复|店|阁|山地|滑雪|山顶|theat(?:er|re)|lodge|barn/],
+  'kit-jade':['墨绿梁、朱漆与浅色木板，传统装饰',/茶|朱漆|古镇|国风|庭院|廊桥|榫卯|东方|teahouse/],
+  'kit-quay':['象牙白、藏青边与黄铜，滨水设施',/船|河岸|港|海|湖|滨水|航|潜水|水族馆|码头|marina|aquarium|pier/],
+  'kit-stone':['奶白石、浅金与酒红收边，明亮大厅',/医院|医务|诊所|展厅|宫殿|博物馆|馆藏|美术馆|画廊|石砌|clinic|hospital|gallery|museum/]
+};
+
+export function structureKitBrief(assets: readonly MapAsset[], theme = ''): string {
   const kits = structureKits(assets);
   if (!kits.length) return '没有完整建筑套装。保留可走的程序楼板和坡梯，勿捏造套装 ID。';
   return [
     '建筑套装 ID、示例与部件',
-    ...kits.slice(0,12).map(k => [k.id, k.parts.stairs!.name, k.parts.deck!.name, Object.keys(k.parts).join('/')].join(' ')),
-    '按主题选择一套。给首个 api.foundation 或 api.ramp 传 kit:"' + kits[0].id + '"（换成选中的 ID），后续自动沿用。楼梯自带侧栏时勿再叠加。架空板需要同套支承时传 posts:"corners"，默认不加柱。程序会避开梯口和路线尝试在长边局部配栏，勿重复铺满。'
+    ...kits.slice(0,12).map(k => [k.id, k.parts.stairs!.name, k.parts.deck!.name, finishes[k.id]?.[0] ?? '', Object.keys(k.parts).join('/')].join(' ')),
+    theme ? '依场景大面配色优先考虑 '+matchStructureKit(kits,theme)?.id+'。同时看板底、梁色和包边，避免将工厂警示条带进生活空间。' : '',
+    '在首块架空板的 api.foundation 传 kit 字段，值用上表选中的 ID，沿用到同一区楼板和楼梯。默认 posts:"none"，勿加脚手架。程序会在长边避开路线尝试配栏，无须重复铺满。'
   ].join('\n');
 }
 
 export function matchStructureKit(kits: readonly StructureKit[], theme: string) {
   const text = theme.toLowerCase();
+  const requested=kits.find(k=>text.split(/[^\w-]+/).includes(k.id));
+  if (requested) return requested;
   let best: StructureKit | undefined, score = -1;
   for (const kit of kits) {
     const words = new Set([kit.id.slice(4), ...Object.values(kit.parts).flatMap(asset =>
       [asset.name, ...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])])]);
-    let hits = 0;
+    // An exact authored kit/name wins; a contextual colour match resolves
+    // otherwise arbitrary first-row choices.
+    // A dedicated room kit takes precedence over a broader material cue
+    // such as "wood", unless the creator chose another kit by name.
+    const dedicated=['kit-day','kit-spa','kit-stage'].includes(kit.id);
+    let hits = finishes[kit.id]?.[1].test(text) ? (dedicated ? 4 : 1) : 0;
     for (const word of words) {
       if (/^(role-|kit-|slot:)/.test(word)) continue;
       if (word.length > 1 && text.includes(word.toLowerCase())) hits += word.length;

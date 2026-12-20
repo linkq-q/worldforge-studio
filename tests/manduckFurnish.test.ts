@@ -13,6 +13,33 @@ const items: Furnishing[] = [
   { assetId: 'cart', dimensions: [2.4, 1.4, 2] }
 ];
 
+it('uses explicitly offered compact stations when a booth is capped, never a loose stool or a crate', () => {
+  const size: [number,number,number] = [60,13.5,28.32];
+  const map = createEmptyMap('店堂','hall',size,'voxel','indoor',size);
+  const main: Furnishing = { assetId:'booth', role:'host', dimensions:[3.6,2,2.4], signature:true, remaining:2 };
+  const alternatives: Furnishing[] = [
+    { assetId:'bench', role:'seat', dimensions:[2.8,1,1.4] },
+    { assetId:'tea', role:'host', dimensions:[1.4,.85,.88] },
+    { assetId:'stool', role:'seat', dimensions:[.72,.7,.66] },
+    { assetId:'box', role:'prop', dimensions:[1.4,.85,.88] }
+  ];
+  function locate(small:number, offered=alternatives) {
+    const district: ManduckZone = { ...zone, target:[small,8,0] };
+    const space={zones:new Map([[zone.id,district]]),routeStarts:new Map(),links:[],notes:[],brief:''};
+    return furnishZone(map,district,[main,...offered],[],'stall',8,0,undefined,0,undefined,undefined,
+      {explicitCount:true,limitRepeats:true,space}).map(p=>p.assetId);
+  }
+  const ids=locate(10);
+  expect(ids.filter(id=>id==='booth')).toHaveLength(2);
+  expect(new Set(ids)).toEqual(new Set(['booth','tea','bench']));
+  expect(locate(0)).toEqual(['booth','booth']);
+  const table = {...alternatives[1], companion:true, hosts:['bench']};
+  const repeated=locate(12,[alternatives[0],table]);
+  expect(repeated.filter(id=>id==='bench').length).toBeLessThanOrEqual(3);
+  expect(repeated.filter(id=>id==='tea').length).toBeLessThanOrEqual(3);
+  expect(locate(1).filter(id=>id!=='booth')).toHaveLength(1);
+});
+
 function setting() {
   const map = createEmptyMap('巷口', 'lane', [60, 12, 40]);
   map.seed = 73;

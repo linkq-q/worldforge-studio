@@ -1,4 +1,37 @@
-import { furnishZone, type FloorBox } from './manduckFurnish';
+import { crossesFloorBox, furnishZone, type FloorBox } from './manduckFurnish';
+import { hasSportSurface } from './manduckTerrain';
+
+type PlayShape =
+  | {kind:'bowl'; center:[number,number]; size:[number,number]; y:number}
+  | {kind:'ridge'|'run'; points:[number,number,number][]; width:number};
+
+/** Called after manduckRelief has validated the forms. Reserve the entire bowl
+ * and the moving centre of each run, including bends. No changes to placed
+ * markers, authored guide endpoints, adjacent zones or the terrain itself. */
+export function activityGround(input:unknown, theme:string) {
+  const {baseY=.5,forms} = input as {baseY?:number;forms?:PlayShape[]};
+  if(!forms || !hasSportSurface(theme))
+    return;
+  const bowls=forms.filter((f):f is Extract<PlayShape,{kind:'bowl'}>=>f.kind==='bowl' && f.y < baseY);
+  const lanes=forms.flatMap(s=>s.kind!=='run' ? [] : s.points.slice(1).map(([x,,z],i)=>({
+    a:[s.points[i][0],s.points[i][2]] as [number,number],b:[x,z] as [number,number],
+    radius: Math.min(2.4, s.width*.27)
+  })));
+  if (!bowls.length && !lanes.length) return;
+  const ellipse=(b:typeof bowls[number],x:number,z:number,dx:number,dz:number) =>
+    (Math.max(0,Math.abs(b.center[0]-x)-dx)*2/b.size[0])**2+
+    (Math.max(0,Math.abs(b.center[1]-z)-dz)*2/b.size[1])**2;
+  return {
+    bowls:/滑板|轮滑|小轮车|skate|bmx/i.test(theme) && !/不要标线|不画线|无标线|不要涂装|保留原色|no (?:lines|markings|paint)/i.test(theme) ? bowls : [],
+    reserveSurface: (x:number,z:number,dx:number,dz:number) =>
+      bowls.some(b=>ellipse(b,x,z,dx,dz)<.94**2) ||
+      lanes.some(l=>crossesFloorBox(x,z,dx+l.radius,dz+l.radius,l.a,l.b)),
+    // Only a district centred in its play bowl may use that bowl's apron.
+    // A high gallery, nearby alley or other district keeps its authored level.
+    apron: ({x,z,y}:{x:number;z:number;y:number}) =>
+      bowls.some(b=>Math.abs(b.y-y)<.6 && ellipse(b,x,z,0,0)<1) ? baseY : undefined
+  };
+}
 
 type Site = ReturnType<typeof furnishZone>[number];
 

@@ -35,9 +35,9 @@ export function manduckRoomFinish(input: InteriorArtDirectionInput) {
 }
 
 function roomTheme(text: string): ManduckIndoorPreset | undefined {
-  if (/医院|诊所|诊疗|医务|医疗|药房|疗养|实验室|洁净|卫生站|勘探舱|研究舱|水族馆|潜水|科研舱|转运站|中转站|车库|研究基地|行李转盘|aquarium|clinic|hospital|laboratory|infirmary/i.test(text)) return 'clean-daylight';
-  if (/博物馆|展厅|展馆|美术馆|画廊|展览|艺术馆|古物|文物|戏院|剧院|音乐厅|图书馆|书庭|天文馆|演出|stage|theatre|theater|library|gallery|museum|exhibition/i.test(text)) return 'gallery';
-  if (/工坊|工房|工匠|酿酒|修道院|酒窖|木工|茶楼|茶馆|修复|锻造|炼金|陶艺|浴场|旅馆|织染|菜场|厂房|花艺|餐厅|面包|工厂|车间|workshop|brewery|monastery|\bforge\b|tea ?house/i.test(text)) return 'warm-workshop';
+  if (/医院|诊所|诊疗|医务|医疗|药房|疗养|实验室|洁净|卫生站|勘探舱|研究舱|水族馆|潜水|科研舱|转运站|中转站|车库|研究基地|行李转盘|检修|维修库|机库|车辆段|火车总站|装配线|maintenance|hangar|service bay|aquarium|clinic|hospital|laboratory|infirmary/i.test(text)) return 'clean-daylight';
+  if (/博物馆|展厅|展馆|美术馆|画廊|展览|艺术馆|古物|文物|戏院|剧院|音乐厅|排演|排练|剧场|图书馆|书庭|天文馆|演出|stage|theatre|theater|library|gallery|museum|exhibition/i.test(text)) return 'gallery';
+  if (/工坊|工房|工匠|酿酒|修道院|酒窖|木工|茶楼|茶馆|修复|锻造|炼金|陶艺|浴场|旅馆|织染|菜场|厂房|印刷厂|制版|作坊|花艺|餐厅|面包|工厂|车间|workshop|brewery|monastery|\bforge\b|tea ?house/i.test(text)) return 'warm-workshop';
 }
 
 /** Local finishes and light placement only. A confirmed render scheme remains
@@ -46,22 +46,22 @@ function roomTheme(text: string): ManduckIndoorPreset | undefined {
 function roomFinishes(theme: ManduckIndoorPreset, description: string) {
   const warm = theme === 'warm-workshop', clean = theme === 'clean-daylight';
   const floor: Partial<SurfaceFinishRecipe> = clean
-    ? {recipe:'tile.ceramic', palette:['#c4cbbc','#819b94','#b0c5be'], scale:.94, jointWidth:.014, roughness:.58}
+    ? {recipe:'tile.ceramic', palette:['#73998f','#537770','#80a599'], scale:1.18, jointWidth:.013, roughness:.58}
     : {recipe:'wood.plank', materialId:warm ? 'mandala-alchemy-floorboards-stained' : 'mandala-alchemy-floorboards',
        palette:warm ? ['#8e7863','#705c46','#a08b70'] : ['#bb8659','#865b41','#dcc193'], roughness:warm ? .89 : .62};
   const ceiling: Partial<SurfaceFinishRecipe> = warm
     ? {recipe:'wood.plank',materialId:'mandala-alchemy-roof-boards-stained',palette:['#624231','#916d50'],roughness:.92}
-    : clean ? {recipe:'paint.solid',materialId:'mandala-room-day-ceiling',palette:['#f3f0ea','#e8e7df']}
+    : clean ? {recipe:'ceiling.panel',palette:['#c8d6d0','#91a69e'],scale:2.3,jointWidth:.015,roughness:.8}
     : {recipe:'ceiling.panel',palette:['#ede2c8','#bbad91'],scale:1.8,jointWidth:.022};
   const north: Partial<SurfaceFinishRecipe> = warm
     ? {recipe:'wallpaper.geometric',materialId:'mandala-alchemy-element-paper',palette:['#84583c','#c09968','#95714e']}
     : clean ? {recipe:'wallpaper.geometric',materialId:'mandala-room-day-clover',palette:['#8dbfa2','#86b69b']}
     : {recipe:'wallpaper.geometric',palette:['#536d68','#6a8078','#bac1a2'],scale:1.3,jointWidth:.014};
   const wall: Partial<SurfaceFinishRecipe> = {recipe:'plaster.soft', variation:.1,
-    palette: warm ? ['#d4b687','#b79268','#eed8b6'] : clean ? ['#b5c9bd','#8eafa7','#ccdbd2'] : ['#e6d2af','#bfa582','#f1e0c5']};
+    palette: warm ? ['#d4b687','#b79268','#eed8b6'] : clean ? ['#9cb5a7','#699183','#acc6b5'] : ['#e6d2af','#bfa582','#f1e0c5']};
   // Technical work bays use the same daylight rig as clean rooms. Keep
   // the pale equipment legible against a darker enamel shell.
-  if (clean && /勘探舱|研究舱|科研舱|工程舱|潜艇|潜水舱|水族馆|aquarium|空间站|潜水实验室|research pod|submarine|dive lab/i.test(description)) {
+  if (clean && /勘探舱|研究舱|科研舱|工程舱|潜艇|潜水舱|水族馆|aquarium|空间站|潜水实验室|检修|维修库|机库|车辆段|装配线|maintenance|hangar|service bay|research pod|submarine|dive lab/i.test(description)) {
     floor.palette=['#91b3b7','#42666f','#7dabae'];
     floor.scale=1.35;
     wall.palette=['#427385','#295365','#90c3c8'];

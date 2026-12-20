@@ -16,15 +16,15 @@ interface LightProfile {
 export const indoorLightProfiles: Record<ManduckIndoorPreset, LightProfile> = {
   'warm-workshop': {
     focus:/工作台|炉|酿|缸|茶灶|长桌|案|工台|counter|bench|kettle/i,
-    bounce:'#ffdfba', lift:.54, point:'#ffbd75', intensity:42, height:2.85, fill:'#9dcced'
+    bounce:'#ffdfba', lift:.33, point:'#ffbd75', intensity:42, height:2.85, fill:'#9dcced'
   },
   'clean-daylight': {
     focus:/诊|观察|化验|护理|候|接待|泊座|器械|柜|reception|exam|lab/i,
-    bounce:'#f5fbff', lift:.68, point:'#fff3da', intensity:39, height:3.9, fill:'#c0e5ff'
+    bounce:'#f5fbff', lift:.36, point:'#fff3da', intensity:39, height:3.9, fill:'#c0e5ff'
   },
   gallery: {
     focus:/展台|陈列|标本|雕|石像|画框|展柜|博物|鉴定|plinth|exhibit|sculpture/i,
-    bounce:'#fff1d7', lift:.48, point:'#ffe2b5', intensity:35, height:3.55, fill:'#ffdfa3'
+    bounce:'#fff1d7', lift:.36, point:'#ffe2b5', intensity:35, height:3.55, fill:'#ffdfa3'
   }
 };
 

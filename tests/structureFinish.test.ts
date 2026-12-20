@@ -29,6 +29,23 @@ describe('coherent new structure surfaces',()=>{
     expect(grain.get('panel')!.r).toBeLessThan(.45);
     expect(structurePigments(honey,'slope').get('panel')!.getHex()).toBe(0xffcf44);
   });
+  it('borrows the indoor palette on ceramic kits and quiets repeating seams without staining the railing',()=>{
+    const panel={nodes:[
+      part('tile',0xf3efe5,0,1,0,3.8,.2,2.9),part('seam',0x173b39,1.95,1,0,.1,.2,2.9),
+      part('trim',0xa53329,1.96,.75,0,.08,.17,2.94),part('bottom',0xf2e8d4,0,.7,0,3.7,.05,2.74)
+    ]};
+    const legacy=structurePigments(panel,'level',panel);
+    const colors=structurePigments(panel,'level',panel,undefined,'stone','#73998f');
+    const top=colors.get('tile')!, line=colors.get('seam')!;
+    expect(top.g-top.r).toBeGreaterThan(.05);
+    expect(Math.abs(top.g-line.g)).toBeLessThan(.085);
+    expect(colors.get('trim')!.getHex()).toBe(0xa53329);
+    expect(colors.get('bottom')!.getHex()).not.toBe(0xf2e8d4);
+    expect(legacy.get('bottom')!.getHex()).toBe(0xf2e8d4);
+    const flight=structurePigments(stair,'steps',panel,undefined,'stone','#73998f');
+    expect(Math.abs(flight.get('tread')!.g-top.g)).toBeLessThan(.08);
+    expect(flight.get('post')!.getHex()).toBe(0x244355);
+  });
   it('opts into pigments only for a new kit',()=>{
     const f={shape:'polygon',points:[[0,0],[3,0],[2,3]],kit:'kit-oak'};
     expect(normalizeMapFoundation(f)).not.toHaveProperty('kitFinish');

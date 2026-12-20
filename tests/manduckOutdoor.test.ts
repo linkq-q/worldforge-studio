@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createEmptyMap } from '../src/shared/map';
 import type { ManduckZone } from '../src/shared/manduckPlan';
-import { furnishZone, type Furnishing, type FloorBox } from '../src/server/manduckFurnish';
+import { crossesFloorBox, furnishZone, type Furnishing, type FloorBox } from '../src/server/manduckFurnish';
 import { furnishOutdoorZone } from '../src/server/manduckOutdoor';
 
 const zone: ManduckZone = {
@@ -97,5 +97,38 @@ it('counts a cabinet and its frontage together when checking for crowded stall d
     const near = sites.filter(o=>o!==s && Math.hypot(s.position[0]-o.position[0],s.position[1]-o.position[1])<5.4);
     if (near.some(o=>o.backing) && near.filter(o=>!o.companion).length>=2)
       expect(near.some(o=>o.companion)).toBe(false);
+  }
+});
+it('keeps the first few metres ahead of an authored arrival clear of automatically furnished carts',()=>{
+  const stock:Furnishing[]=[{assetId:'van',dimensions:[3.2,2.55,2.4]},{assetId:'stall',dimensions:[2.8,1.9,2.2]},crate];
+  const origin:[number,number]=[0,0];
+  for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2,.61]){
+    const boxes:FloorBox[]=[];
+    const end:[number,number]=[-Math.sin(yaw)*3.6,-Math.cos(yaw)*3.6];
+    const sites=furnishOutdoorZone(outside(),zone,stock,boxes,'yard',12,0,origin,0,undefined,undefined,
+      {explicitCount:true,limitRepeats:true,arrivalYaw:yaw});
+    expect(sites.filter(s=>!s.companion).length).toBeGreaterThanOrEqual(10);
+    expect(boxes.filter(b=>crossesFloorBox(b.x,b.z,b.dx+.8,b.dz+.8,origin,end))).toEqual([]);
+  }
+});
+
+it('prefers a clear sightline beyond the entry, preserving low benches and the sole legal work site', () => {
+  const origin: [number, number] = [0, 0];
+  const strip = {...zone, x: 0, z: -6, depth: 4, width: 20};
+  const solve = (height: number, width: number, yaw?: number, seed = 13, rack = false) => {
+    const boxes: FloorBox[] = [];
+    const sites = furnishOutdoorZone({...outside(), seed}, {...strip, width, depth:rack ? 3.4 : 4},
+      [{assetId: 'shed', dimensions: rack ? [3.8, height, 2.1] : [2.6, height, 2.2]}], boxes, 'yard',
+      1, 0, origin, 0, undefined, undefined, {explicitCount:true, limitRepeats:true, arrivalYaw:yaw});
+    expect(sites).toHaveLength(1);
+    const {x,z,dx,dz} = boxes[0];
+    return crossesFloorBox(x,z,dx,dz,origin,[0,-6]);
+  };
+  expect(solve(2.4, 3.5, 0)).toBe(true);
+  expect(solve(1.05, 20, 0)).toBe(solve(1.05, 20));
+  for (let i = 0; i < 24; i++) {
+    expect(solve(2.4, 20, 0, i)).toBe(false);
+    // A narrow yard can leave only the fine, axis-aligned fallback search.
+    expect(solve(2.4, 18, 0, i, true)).toBe(false);
   }
 });

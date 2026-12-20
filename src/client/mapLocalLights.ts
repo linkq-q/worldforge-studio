@@ -88,7 +88,35 @@ export function buildMapLocalLights(
   const pointCandidates = candidates.filter((candidate) => candidate.kind === 'point');
   const spotCandidates = candidates.filter((candidate) => candidate.kind === 'spot');
   const stablePointLights = Number.isFinite(map.lighting.pointLightBudget);
-  const pointLights = Array.from({ length: Math.min(mapPointLightBudget(map), pointCandidates.length) }, () => {
+  const budget = mapPointLightBudget(map);
+  const spare = Math.max(0, budget - pointCandidates.length);
+  const preset = map.lighting.indoorPreset;
+  const shared = map.sceneMode === 'indoor' && map.room && preset && preset !== 'workshop';
+  const authored = pointCandidates.filter(c => c.authored).length;
+  // Keep an ordinary slot for solo inspection even with a tiny custom budget.
+  const reserve = shared ? Math.min(2, budget - Math.max(1, authored)) : 0;
+  const workshop = workshopLighting(map, Math.max(spare, reserve), Math.max(0, MAX_VISIBLE_MAP_SPOT_LIGHTS - spotCandidates.length));
+  const fills = workshop?.children.filter((o): o is THREE.PointLight => o instanceof THREE.PointLight) ?? [];
+  let available = budget - fills.length;
+  if (fills.length > spare) {
+    const occupied = pointCandidates.map(c => c.group.localToWorld(new THREE.Vector3(...c.offset)));
+    for (const [index, fill] of fills.entries()) {
+      if (index >= spare) {
+        // Only borrowed slots get broad, low-power bounce. A full bulb just
+        // above a cabinet would concentrate its energy on the top panel.
+        if (occupied.some(p => p.distanceToSquared(fill.position) < 1.5 ** 2)) {
+          fill.removeFromParent();
+          available++;
+          continue;
+        }
+        fill.intensity = 1.7;
+        fill.distance = 6;
+        fill.decay = 0.25;
+      }
+      occupied.push(fill.position);
+    }
+  }
+  const pointLights = Array.from({ length: Math.min(available, pointCandidates.length) }, () => {
     const light = new THREE.PointLight(0xffc46b, 0, MAP_LOCAL_LIGHT_DISTANCE, 2);
     light.decay = LOCAL_LIGHT_DECAY;
     light.castShadow = false;
@@ -109,7 +137,6 @@ export function buildMapLocalLights(
     group.add(light);
     return light;
   });
-  const workshop=workshopLighting(map,mapPointLightBudget(map)-pointLights.length,MAX_VISIBLE_MAP_SPOT_LIGHTS-spotLights.length);
   if(workshop) group.add(workshop);
   const windowLights = buildWindowLights(map);
   group.add(windowLights.group);
@@ -153,6 +180,10 @@ export function buildMapLocalLights(
         ))
         : visibleCandidates;
       const selectedPoints = selectedCandidates.filter((entry) => entry.candidate.kind === 'point');
+      if (shared && authored && selectedPoints.length > pointLights.length) {
+        // Stable sort retains the current role and camera/ID ordering within each group.
+        selectedPoints.sort((a, b) => Number(b.candidate.authored) - Number(a.candidate.authored));
+      }
       const selectedSpots = selectedCandidates.filter((entry) => entry.candidate.kind === 'spot').slice(0, spotLights.length);
       const shadowSpotIndex = selectedSpots.findIndex((entry) => entry.candidate.castShadow);
       const windowOwnsKeyShadow = map.sceneMode === 'indoor'

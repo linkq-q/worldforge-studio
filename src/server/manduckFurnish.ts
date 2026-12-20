@@ -1,24 +1,34 @@
 import { getSpawnPoints, sampleTerrainHeight, type EditableMap } from '../shared/map';
+import { pointInPolygon } from '../shared/mapLayout';
 import { roomContainsPoint } from '../shared/roomOutline';
 import { mapGuidePolyline } from '../shared/mapGuide';
+import { MANDUCK_STANDING } from '../shared/manduckGameplay';
 import { footprintClass } from '../shared/assetPlacementSize';
 import { manduckWaterTest, mediumRange, type ManduckZone } from '../shared/manduckPlan';
 import type { Vec3 } from '../shared/protocol';
-import { groundPortalLine, openingsFor, preserveRoomAccess, type ManduckSpace } from './manduckSpace';
+import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type ManduckSpace } from './manduckSpace';
 
 type Point = [number, number];
 interface PlacementChecks {
+  face?: Point;
+  arrivalYaw?: number;
+  reserveSurface?: (x:number,z:number,dx:number,dz:number)=>boolean;
+  /** Actual horizontal deck outlines at this zone's exact elevation. */
+  upperDecks?: Point[][];
   explicitCount: boolean;
+  large?: number;
+  limitRepeats?: boolean;
   space?: ManduckSpace;
   physical?: FloorBox[];
   workAreas?: FloorBox[];
 }
 export interface FurnishInput {
   zone: string;
+  face?: string;
   pattern?: 'stall' | 'aisle' | 'yard' | 'island' | 'wall';
   companions?: string[];
   items?: string[];
-  sets?: { host: string; companions?: string[]; backs?: string[] }[];
+  sets?: { host: string; companions?: string[]; backs?: string[]; goods?: string[] }[];
   signature?: string;
   goods?: string[];
   backs?: string[];
@@ -34,8 +44,11 @@ export interface Furnishing {
   detail?: number;
   remaining?: number;
   priorUses?: number;
+  spacing?: number;
+  neighbors?: Point[];
   signature?: boolean;
   portalOnly?: boolean;
+  planting?: boolean;
   role?: string;
   fixed?: boolean;
   companion?: boolean;
@@ -67,6 +80,14 @@ export function crossesFloorBox(x: number, z: number, dx: number, dz: number, a:
     Math.abs(oz) < dz + Math.abs(v) &&
     Math.abs(ox * v - oz * u) <= dx * Math.abs(v) + dz * Math.abs(u)
   );
+}
+
+// A corner test alone misses a reentrant cut through the middle of a desk.
+// Require one continuous deck under the entire footprint, including the
+// operator's work strip. Never span two separated plates over an atrium.
+function onDeck(decks:Point[][], x:number, z:number, dx:number, dz:number) {
+  return decks.some(points=>pointInPolygon(x,z,points) &&
+    !points.some((a,i)=>crossesFloorBox(x,z,dx+.12,dz+.12,a,points[(i+1)%points.length])));
 }
 
 /** A moved prop must still obey the same room envelope as its host group. */
@@ -138,7 +159,10 @@ export function furnishZone(
   options?: PlacementChecks
 ) {
   const max = mediumRange(zone.target[1]).mediumMax;
-  const footprint = options?.space?.zones.get(zone.id) ?? zone;
+  const area = options?.space?.zones.get(zone.id) ?? zone;
+  // A sport district can use the lip of its own bowl for furniture. Keep
+  // its compiled horizontal boundaries without resetting that local level.
+  const footprint = options?.reserveSurface && area.y!==zone.y ? {...area,y:zone.y} : area;
   // Only reconcile a conflict between two explicit intents: the requested
   // number of primary pieces and the floor coverage. Never invent a group.
   if (options?.explicitCount && map.sceneMode === 'indoor' && map.room &&
@@ -196,14 +220,37 @@ function solveZone(
   const sides = valid.filter(c => !c.portalOnly && c.companion && footprintClass(c.dimensions[0],c.dimensions[2]) === 'small');
   const fronts = valid.filter(c => !c.portalOnly && !c.backing && !c.companion && c.role !== 'detail' && c.role !== 'seat');
   const dedicatedPattern = pattern === 'island' || pattern === 'wall';
+  // One common viewing axis for the group. Local +Z is the model front.
+  // The row coordinate runs perpendicular to it and the sign points back.
+  const target = checks?.face;
+  const tx = target ? target[0]-zone.x : 0, tz = target ? target[1]-zone.z : 0;
+  if (!Number.isFinite(tx) || !Number.isFinite(tz)) {
+    report?.(zone.name+' 朝向目标无有效坐标，已跳过该组。');
+    return output;
+  }
+  const rowX = tx===0 && tz===0 ? zone.depth>=zone.width : Math.abs(tz)>=Math.abs(tx);
+  const toward = rowX ? tz : tx;
+  const directed = target ? { rowX, toward, sign:toward<0 ? 1 : -1 } : undefined;
+  const decks = checks?.upperDecks;
   const orderedRoom = map.sceneMode === 'indoor' && map.room && checks?.space &&
-    Math.abs(zone.y - map.room.position[1]) < .5 && pattern !== 'wall';
-  if (orderedRoom && pattern === 'aisle') {
+    (decks || Math.abs(zone.y - map.room.position[1]) < .5) && pattern !== 'wall';
+  const plannedRoom=!!orderedRoom && !!checks?.limitRepeats;
+  if (orderedRoom && pattern === 'aisle' || directed && pattern !== 'wall') {
     // Benches explicitly included as fronts can form a waiting row. A single
     // loose chair still stays a companion and never takes a cabinet's place.
     fronts.push(...valid.filter(c => !c.backing && !c.companion && c.role === 'seat' && c.dimensions[0] >= 1.6));
   }
   let items = fronts.filter(({ dimensions:[w,,d] }) => footprintClass(w,d) === 'medium');
+  // An explicitly budgeted large station must not be silently filtered out
+  // just because it is a little over the 25 m² medium denominator.
+  const feature = zone.target[2] > (checks?.large ?? 0) ? fronts.find(c => c.signature &&
+    footprintClass(c.dimensions[0],c.dimensions[2]) === 'large' && (c.remaining ?? 1)>0) : undefined;
+  // Other large stations are eligible only when explicitly offered for a
+  // planned indoor group. Each consumes a real large slot, never a medium one.
+  const large=plannedRoom ? fronts.filter(c=>(c.signature || c.role==='host') &&
+    footprintClass(c.dimensions[0],c.dimensions[2])==='large' && (c.remaining ?? 1)>0) : feature ? [feature] : [];
+  const largeLimit=Math.min(large.length,Math.max(0,zone.target[2]-(checks?.large ?? 0)));
+  if (largeLimit) items.unshift(...large);
   const shallowRow = !items.length && (pattern === 'aisle' || pattern === 'stall');
   if (shallowRow) {
     // A run of upright cabinets or work surfaces can form a usable edge even if
@@ -221,12 +268,37 @@ function solveZone(
   const stations = orderedRoom && zone.target[0] ? fronts.filter(item => {
     const [w,h,d] = item.dimensions;
     if (items.includes(item) || w*d >= 4 || h < .55) return false;
+    // A full-height locker can make a small workstation when the generated
+    // design offered it as a host. Never promote loose boxes or accessories.
+    if (plannedRoom && item.role==='screen' && h>=1.4 && w>=1 && d>=.45) return true;
     return item.signature ? w*d >= .32 : item.role === 'seat' || w*d >= 1.5 && (w >= 1.6 || item.role === 'host');
   }) : [];
+  // Limited signatures can exhaust every large worktop in the offer. Only
+  // expand to explicitly offered seating groups or compact desks in that case.
+  const short = plannedRoom && zone.target[0] && items.length &&
+    items.reduce((n,c)=>n+(c.remaining ?? Infinity),0)<Math.min(requested,mediumCap-existing);
+  if (short) for (const c of valid) {
+    const [w,h,d]=c.dimensions;
+    if (c.backing || c.companion || c.portalOnly || items.includes(c) || stations.includes(c) ||
+        w*d<1 || w*d>=4 || d<.5 || h<.55) continue;
+    if ((c.role==='seat' && w>=1.6) || (c.role==='host' && w>=1.2 && h>=.65)) {
+      stations.push({...c, remaining:Math.min(c.remaining ?? Infinity, 3)});
+    }
+  }
   if (!items.length && stations.length) items = stations.splice(0);
+  // Compact, explicitly offered worktops can replace the fourth identical
+  // bulky display. Keep them in their own physical class and below its budget.
+  const compact = map.sceneMode==='outdoor' && checks?.limitRepeats && zone.target[0] && items.length && !shallowRow
+    ? fronts.filter(c=>{
+      const [w,h,d]=c.dimensions;
+      return !items.includes(c) && w*d>=1.5 && w*d<4 && h>=.65 && Math.min(w,d)>=.55 &&
+        (c.role==='host' || h>=1.4 && c.role==='screen');
+    }) : [];
+  items.push(...compact);
   // Spend the small-item allowance only when the row has no real medium fronts.
   const compactRow = shallowRow && items.length > 0;
-  const limit = Math.min(64, requested, compactRow ? zone.target[0] : mediumCap - existing);
+  const ordinary = compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
+  const limit = Math.min(64, requested, ordinary + largeLimit);
   if (limit <= 0) {
     if (requested > 0) report?.(zone.name + (compactRow ? ' 未规划小件位置，未追加浅柜。' : ' 已达中型物件上限，未追加主件。'));
     return output;
@@ -246,11 +318,20 @@ function solveZone(
     return output;
   }
   const room = map.sceneMode === 'indoor' ? map.room : null;
-  const floor = (x:number, z:number) => room ? room.position[1] : sampleTerrainHeight(map, x, z);
+  const floor = (x:number, z:number) => room ? decks ? zone.y : room.position[1] : sampleTerrainHeight(map, x, z);
   const indoors = room ? indoorFurnitureClearance(room) : undefined;
   const { boundaries, wet } = manduckWaterTest(map);
   const lanes = map.guides.map((g) => ({ line: mapGuidePolyline(g, 48), radius: Math.max(g.width / 2, 0.75) }));
   const starts: Point[] = spawn ? [spawn] : getSpawnPoints(map).map(([x, , z]): Point => [x, z]);
+  // Reserve two body lengths at the start before packing furniture. A later
+  // view check cannot turn out of an alcove boxed in by delivery vehicles.
+  const yaw = checks?.arrivalYaw;
+  const entry: Point | undefined = spawn && yaw !== undefined && Number.isFinite(yaw)
+    ? [spawn[0]-Math.sin(yaw)*3.6, spawn[1]-Math.cos(yaw)*3.6] : undefined;
+  const sight = entry && spawn && !room ? {
+    end: [spawn[0] + (entry[0] - spawn[0]) * 6 / 3.6, spawn[1] + (entry[1] - spawn[1]) * 6 / 3.6] as Point,
+    eye: floor(...spawn) + MANDUCK_STANDING.eyeHeight
+  } : undefined;
   const portalLanes = room && checks?.space && checks.physical
     ? lanes.map((lane,i) => ({
       ...lane, line: groundPortalLine(checks.space!, map.guides[i].id, lane.line, checks.physical!, room.position[1])
@@ -264,6 +345,7 @@ function solveZone(
     : undefined;
   let rejected = 0;
   function admit(bodies:FloorBox[], work?:FloorBox[]) {
+    if (decks && work?.some(b=>!onDeck(decks,b.x,b.z,b.dx,b.dz))) return false;
     if (!keepAccess || keepAccess(bodies,work)) return true;
     rejected++;
     return false;
@@ -280,7 +362,24 @@ function solveZone(
     }
     if (levels.every(y => y > zone.y + .65)) groundY = levels.sort((a, b) => a - b)[12];
   }
-  const alongX = pattern === 'aisle' && !orderedRoom ? width < depth : width >= depth;
+  const plannedGround = map.sceneMode === 'outdoor' && !!checks?.limitRepeats;
+  const centreY = plannedGround ? floor(zone.x, zone.z) : groundY;
+  // The plan describes one height for a whole district. A gentle rise to a
+  // second flat strip is still ground. Never bridge a cliff or a missing deck.
+  const contiguousGround = (x:number, z:number, y:number) => {
+    if (!plannedGround || Math.abs(centreY-zone.y)>1.25 || Math.abs(y-centreY)>1.25) return false;
+    const length = Math.hypot(x-zone.x,z-zone.z), steps = Math.ceil(length*2);
+    if (steps > 64 || wet(zone.x,zone.z)) return false;
+    let prev = centreY;
+    for (let i=1; i<=steps; i++) {
+      const u = zone.x + (x-zone.x)*i/steps, v = zone.z + (z-zone.z)*i/steps;
+      const level = floor(u,v);
+      if (Math.abs(level-prev)>.32*length/steps || wet(u,v)) return false;
+      prev = level;
+    }
+    return true;
+  };
+  const alongX = directed?.rowX ?? (pattern === 'aisle' && !orderedRoom ? width < depth : width >= depth);
   const corridor = pattern === 'aisle' || pattern === 'stall';
   const workspaces: FloorBox[] = [...passage];
   // Share each opening with later calls (including loose ground items) once.
@@ -290,6 +389,7 @@ function solveZone(
   }
   const clear = (x: number, z: number, dx: number, dz: number, height: number,
     use: 'normal' | 'approach' | 'singleRow' | 'portal' = 'normal', joined?:FloorBox) => {
+    if (checks?.reserveSurface?.(x,z,dx,dz)) return false;
     if (use === 'normal' && !orderedRoom && corridor && (alongX ? Math.abs(z - zone.z) < dz + 1 : Math.abs(x - zone.x) < dx + 1))
       return false;
     if (
@@ -305,10 +405,11 @@ function solveZone(
         (b) =>
           b !== joined && Math.abs(x - b.x) < dx + b.dx + 0.18 &&
           Math.abs(z - b.z) < dz + b.dz + 0.18 &&
-          (b.ceiling === undefined || y + height + 0.15 > b.ceiling)
+          (b.ceiling === undefined || y + Math.max(decks ? 1.8 : 0,height) + 0.15 > b.ceiling)
       )
     )
       return false;
+    if (entry && spawn && use !== 'approach' && crossesFloorBox(x,z,dx+.8,dz+.8,spawn,entry)) return false;
     if (starts.some((p) => Math.abs(p[0] - x) < dx + 1 && Math.abs(p[1] - z) < dz + 1)) return false;
     if (workspaces.some(b => Math.abs(x - b.x) < dx + b.dx && Math.abs(z - b.z) < dz + b.dz))
       return false;
@@ -318,8 +419,11 @@ function solveZone(
       )
     )
       return false;
-    if (Math.abs(y - groundY) > 1.25) return false;
-    if (indoors) return indoors(x,z,dx,dz,height);
+    if (Math.abs(y - groundY) > 1.25 && !contiguousGround(x,z,y)) return false;
+    if (indoors && room) {
+      if (decks && !onDeck(decks,x,z,dx,dz)) return false;
+      return indoors(x,z,dx,dz,Math.max(decks ? 1.8 : 0,height)+y-room.position[1]);
+    }
     if (boundaries.some(line => line.some((p,i) =>
       crossesFloorBox(x,z,dx,dz,line[(i || line.length)-1],p)))) return false;
     for (const u of [-dx, 0, dx])
@@ -343,16 +447,37 @@ function solveZone(
   // Periodic unranked trials still let a smaller or fixed-orientation model fit.
   const preference = (item: Furnishing) => usageOf(item) + Math.min(2, item.priorUses ?? 0);
   const hasPrior = valid.some(item => item.priorUses);
+  const avoidRepeat = (item:Furnishing,x:number,z:number) => {
+    const r=item.spacing ?? 0;
+    if (!r) return false;
+    const close=([u,v]:Point)=>Math.hypot(x-u,z-v)<r;
+    return item.neighbors?.some(close) || output.some(s=>s.assetId===item.assetId && close(s.position)) ||
+      companions.some(s=>s.assetId===item.assetId && close(s.position)) ||
+      backs.some(s=>s.assetId===item.assetId && close(s.position));
+  };
   const pick = (pool: Furnishing[], index: number, trial: number) => {
     const base = pool[index % pool.length];
+    if (checks?.limitRepeats && trial%5 !== 4) {
+      const rank=(item:Furnishing)=>preference(item)+(compact.includes(item)&&!item.signature?1.5:0)-
+        (item.signature && !usageOf(item)?6:0);
+      return pool.reduce((best,item)=>usageOf(item)<(item.remaining??Infinity) &&
+        (usageOf(best)>=(best.remaining??Infinity) || rank(item)<rank(best)) ? item : best,base);
+    }
     if (!hasPrior || trial % 5 === 4) return base;
     return pool.reduce((best, item) =>
       item.role === base.role && usageOf(item) < (item.remaining ?? Infinity) &&
       preference(item) < preference(best) ? item : best, base);
   };
   const repeatsDetail = (item: Furnishing, x: number, z: number) => {
+    if (!plannedRoom && feature && (item===feature ? usageOf(item)>0 : output.length-usageOf(feature)>=ordinary)) return true;
+    if (plannedRoom && largeLimit && !item.portalOnly && !item.backing) {
+      const used=output.filter(s=>large.some(a=>a.assetId===s.assetId)).length;
+      if (large.includes(item) ? usageOf(item)>0 || used>=largeLimit : output.length-used>=ordinary) return true;
+    }
     if (usageOf(item) >= (item.remaining ?? Infinity)) return true;
-    if ((!item.detail && !shelves.length) || families <= 1) return false;
+    if (compact.includes(item) && compact.reduce((n,f)=>n+usageOf(f),0)>=Math.min(zone.target[0],Math.ceil(limit*.4))) return true;
+    if (avoidRepeat(item,x,z)) return true;
+    if (item.spacing===0 || (!item.detail && !shelves.length) || families <= 1) return false;
     if (usageOf(item) >= maxCopies) return true;
     // Worktops already show many small pieces from above at detail 0.25–0.5.
     return (item.detail ?? 0) >= .25 && output.some(o => o.assetId === item.assetId &&
@@ -370,6 +495,11 @@ function solveZone(
       output.push(site);
     }
   };
+  const available = (item:Furnishing) => usageOf(item)<(item.remaining ?? Infinity);
+  const candidateOrder = (a:Furnishing,b:Furnishing) =>
+    Number(!!b.signature && !usageOf(b))-Number(!!a.signature && !usageOf(a)) ||
+    Number(!available(a))-Number(!available(b)) ||
+    Number(!!usageOf(a))-Number(!!usageOf(b)) || preference(a)-preference(b);
   // A model's front is local +Z. Face the aisle or the nearest point on a real guide.
   const facing = (x: number, z: number) => {
     if (corridor) return alongX ? Math.atan2(0, zone.z - z) : Math.atan2(zone.x - x, 0);
@@ -392,6 +522,13 @@ function solveZone(
   const wantsSide = (host:string) => candidates.some(c=>c.companion && compatible(c,host) && c.assetId!==host);
   const sideCount = pattern === 'island' ? 2 : 1;
   const finish = () => {
+    if (short) {
+      const count=output.filter(s=>stations.some(c=>c.assetId===s.assetId)).length;
+      if (count) notes.push('中型款式不足，安排了 '+count+' 件小型家具，按真实占地统计');
+    }
+    if (directed && !toward) notes.push('朝向目标位于分区中心，沿长轴从一侧布置');
+    if (directed && output.length<requested) notes.push('保留指定朝向和工作位，未转向补位');
+    if (checks?.limitRepeats && output.length<requested && valid.some(c=>c.spacing)) notes.push('已为同款保留间隔');
     if (output.length < requested) notes.push('主件 ' + output.length + '/' + requested +
       (output.length === limit ? '，已达区域上限' : '，同区可用位置或净空不足'));
     const expected = output.filter(s=>wantsSide(s.assetId)).length * sideCount;
@@ -435,7 +572,7 @@ function solveZone(
         if (horizontal ? dz > host.dz : dx > host.dx) continue;
         const x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
         const z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
-        if (!clear(x,z,dx,dz,h) || Math.abs(floor(x,z)-floor(host.x,host.z)) > .25) continue;
+        if (avoidRepeat(item,x,z) || !clear(x,z,dx,dz,h) || Math.abs(floor(x,z)-floor(host.x,host.z)) > .25) continue;
         slots.push({item, box:{x,z,dx,dz},angle});
         break;
       }
@@ -464,8 +601,12 @@ function solveZone(
           if (!item.portalOnly && (item.backing ? backs.length >= maxBackings : output.length >= limit)) continue;
           if (item.fixed && yaw !== 0) continue;
           const [w,h,d] = item.dimensions;
+          // On short links spend less on the decorative reveal. Neither the
+          // planned aperture nor any actual route may become narrower.
+          const reveal = plannedRoom && link.edge==='door'
+            ? Math.min(.24,Math.max(.04,(end-start)/2-radius-w-.08)) : .24;
           for (const offset of [0,.4,.8,1.2,1.6,2,2.4]) {
-            const u = center + side*(radius + .24 + offset + w/2);
+            const u = center + side*(radius + reveal + offset + w/2);
             if (u-w/2 < start || u+w/2 > end) break;
             for (const inset of [.1,.55]) {
               const v = link.axis - facing*(link.gap/2 + d/2 + inset);
@@ -488,7 +629,7 @@ function solveZone(
       if (placed<flanks.length) notes.push('通往 '+link.b+' 的隔断实放 '+placed+'/'+flanks.length+'，缺少适配的屏风或安全位置');
     }
   };
-  if (orderedRoom) {
+  if (orderedRoom || directed && pattern !== 'wall') {
     // A partition offered for this doorway is not another wall of cabinets.
     // Explicit pairs can still ask for this part as their working backdrop.
     const backRow = shelves.filter(c=>c.hosts || !valid.some(j=>j.portalOnly && j.assetId===c.assetId));
@@ -497,9 +638,26 @@ function solveZone(
     // Try whole stations before falling back to hosts with fewer accessories.
     const island = pattern === 'island';
     const pool = [...items,...stations];
+    const upright = (item:Furnishing) => {
+      const [w,h,d] = item.dimensions;
+      return plannedRoom && corridor && h>=1.7 && w>=1.4 && d<=1.9;
+    };
+    // A shallow divider may be offered both as a primary and as the back
+    // of a desk. Count the actual pieces across both roles in this district.
+    const sharedScreens = new Set(stations.filter(c=>upright(c) && backRow.some(b=>b.assetId===c.assetId))
+      .map(c=>c.assetId));
+    const repeatedPanel = (item:Furnishing,b:FloorBox) => {
+      if (!upright(item) || item.spacing===0 || item.signature) return false;
+      if (sharedScreens.has(item.assetId) && usageOf(item)>=Math.max(3,Math.ceil(limit/6))) return true;
+      if (!item.backing && !stations.includes(item) && pool.length<3) return false;
+      const near = (s:Site) => s.assetId===item.assetId && Math.hypot(s.position[0]-b.x,s.position[1]-b.z)<5.4;
+      return backs.some(near) || output.some(near);
+    };
+    const lead = pool.find(c=>c.signature);
     const metric = (i:number) => items.map(c=>c.dimensions[i]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
     const pitch = metric(0) + (island ? 1.55 : .95);
     const rowDepth = metric(2);
+    const frontage = plannedRoom && room ? indoorFrontage(room) : undefined;
     const placeRows = (axis:boolean, coarse:boolean, primary?:Furnishing) => {
       const U = (axis ? width : depth)/2, V = (axis ? depth : width)/2;
       const at = (u:number, v:number, w:number, d:number):FloorBox => axis
@@ -507,6 +665,20 @@ function solveZone(
         : {x:zone.x+v,z:zone.z+u,dx:d/2,dz:w/2};
       const offset = Math.min(V-rowDepth/2-.38, Math.max(rowDepth/2+1.12,V*(corridor ? .35 : .48)));
       const lines = [offset,-offset,0];
+      if (plannedRoom && coarse) {
+        // The generic row pitch knows nothing about the depth of this kit.
+        // Try aligning its back to the outer edge while drawing the front in.
+        const addLine=(v:number)=>{
+          if (v>.01 && !lines.some(t=>Math.abs(t-v)<.05)) lines.push(v,-v);
+        };
+        for (const host of primary ? [primary] : pool) {
+          if (lines.length>=17) break;
+          if (large.includes(host)) addLine(V-host.dimensions[2]/2-.4);
+          if (corridor && backs.length<maxBackings) for (const back of backRow) {
+            if (compatible(back,host.assetId)) addLine(V-host.dimensions[2]/2-1.35-back.dimensions[2]-.4);
+          }
+        }
+      }
       for (let v=V-rowDepth/2-.34; v>.3; v-=coarse ? rowDepth+1.8 : .7) {
         if (!lines.some(t=>Math.abs(t-v)<.22)) lines.push(v,-v);
       }
@@ -526,26 +698,32 @@ function solveZone(
           rows.unshift({v,columns:[u,u-du,u+du]},{v:v-dv,columns:[u]},{v:v+dv,columns:[u]});
         }
       }
+      // Compare only a bounded set of complete stations. A trial has no
+      // side effects until the selected group passes the reachability check.
+      const proposals:{score:number;commit:()=>boolean}[]=[];
       let tested = 0;
-      for (const {v,columns:positionsInRow} of rows) {
-        const sign = v > 0 ? 1 : -1;
+      search: for (const {v,columns:positionsInRow} of rows) {
+        const sign = directed?.sign ?? (v > 0 ? 1 : -1);
         const yaw = axis ? (sign>0 ? Math.PI : 0) : -sign*Math.PI/2;
         positions: for (const u of positionsInRow) {
-          if (output.length >= limit || ++tested>1600) return;
+          if (output.length >= limit || ++tested>1600) break search;
           // A compact worktop can break a run of identical medium fronts.
           // Keep the medium preference until the alternatives have been used.
           const rank = (c:Furnishing) => (stations.includes(c) ? 1.75 : 0) + preference(c) + (c.detail ?? 0);
           for (const item of primary ? [primary] : pool.sort((a,b)=>rank(a)-rank(b))) {
             if (stations.includes(item) && !item.signature) {
+              if (short && stations.reduce((n,c)=>n+usageOf(c),0)>=zone.target[0]) continue;
               if (coarse && items.some(c=>usageOf(c)<Math.min(2,c.remaining ?? Infinity))) continue;
               if (usageOf(item)>=Math.max(2,Math.ceil(limit/2)) ||
                 (item.priorUses ?? 0) >= 3 && usageOf(item) >= 2) continue;
             }
             const [w,h,d] = item.dimensions;
             if (item.fixed && yaw!==0 || Math.abs(u)+w/2>U || Math.abs(v)+d/2>V) continue;
+            if (directed && (v-directed.toward)*sign < d/2+1.22) continue;
             const host = at(u,v,w,d);
-            if (repeatsDetail(item,host.x,host.z) || !clear(host.x,host.z,host.dx,host.dz,h)) continue;
-            const usable = (b:FloorBox) => clear(b.x,b.z,b.dx,b.dz,1.8,'approach');
+            if (repeatsDetail(item,host.x,host.z) || repeatedPanel(item,host) || !clear(host.x,host.z,host.dx,host.dz,h)) continue;
+            const level = (b:FloorBox) => !directed || !!room || Math.abs(floor(b.x,b.z)-floor(host.x,host.z))<=.25;
+            const usable = (b:FloorBox) => level(b) && clear(b.x,b.z,b.dx,b.dz,1.8,'approach');
             let shelf: {item:Furnishing; box:FloorBox} | undefined;
             let work: FloorBox | undefined;
             if (corridor && backs.length < maxBackings) {
@@ -554,7 +732,10 @@ function solveZone(
                     usageOf(second)>=(second.remaining ?? Infinity)) continue;
                 const [sw,sh,sd] = second.dimensions;
                 const back = at(u,v+sign*(d/2+1.35+sd/2),sw,sd);
-                if (!clear(back.x,back.z,back.dx,back.dz,sh)) continue;
+                // Two floor-to-head-height cases make a double wall. Keep
+                // the front station and its approach, omit the optional back.
+                if ((upright(item) && upright(second)) || repeatedPanel(second,back)) continue;
+                if (!level(back) || avoidRepeat(second,back.x,back.z) || !clear(back.x,back.z,back.dx,back.dz,sh)) continue;
                 const gap = at(u,v+sign*(d/2+.675),Math.min(w,sw),1.35);
                 if (!usable(gap)) continue;
                 shelf = {item:second,box:back};
@@ -563,9 +744,10 @@ function solveZone(
               }
             }
             if (!work) {
-              const front = at(u,v-sign*(d/2+.62),Math.min(1.6,w),1.2);
+              const front = at(u,v-sign*(d/2+.62),directed ? w : Math.min(1.6,w),1.2);
               const ends = [1,-1].map(end=>at(u+end*(w/2+.62),v,1.2,Math.min(d,1.6)));
-              work = (island ? [...ends,front] : [front,...ends]).find(usable);
+              const chairs = plannedRoom && sides.some(c=>c.role==='seat' && compatible(c,item.assetId));
+              work = (directed ? [front] : island || chairs ? [...ends,front] : [front,...ends]).find(usable);
             }
             if (!work) continue;
             const outside = (a:FloorBox,b:FloorBox) => Math.abs(a.x-b.x)>=a.dx+b.dx || Math.abs(a.z-b.z)>=a.dz+b.dz;
@@ -573,35 +755,66 @@ function solveZone(
               .filter(s=>outside(s.box,work!) && (!shelf || outside(s.box,shelf.box)) &&
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
             let slots = slotsAt(yaw);
-            if (!slots.length && !island) slots = slotsAt(yaw+Math.PI/2);
+            if (!slots.length && (!island || plannedRoom || directed)) slots = slotsAt(yaw+Math.PI/2);
             const bodies = shelf ? [host,shelf.box] : [host];
-            if (!admit([...bodies,...slots.map(s=>s.box)],[work])) {
-              if (!slots.length || !admit(bodies,[work])) continue;
-              slots.length=0;
+            const approach=work;
+            const commit=()=>{
+              if (!admit([...bodies,...slots.map(s=>s.box)],[approach])) {
+                if (!slots.length || !admit(bodies,[approach])) return false;
+                slots.length=0;
+              }
+              add(item,host,yaw);
+              if (shelf) add(shelf.item,shelf.box,yaw);
+              workspaces.push(approach);
+              reserveWork?.({...approach});
+              for (const slot of slots) add(slot.item,slot.box,slot.angle);
+              return true;
+            };
+            if (frontage && coarse) {
+              const mass=large.includes(item) ? 10 : w*d>=4 ? 4 : 0;
+              let gap=3;
+              for (const b of occupied) if (b.ceiling===undefined) {
+                gap=Math.min(gap,Math.hypot(Math.max(0,Math.abs(host.x-b.x)-host.dx-b.dx),
+                  Math.max(0,Math.abs(host.z-b.z)-host.dz-b.dz)));
+              }
+              // Align occupied frontages into legible short runs. Keep each
+              // row's profile close to the original primary where possible.
+              const aligned = corridor && output.some(({position:[x,z],rotationY})=>Math.abs(rotationY-yaw)<.01 &&
+                Math.abs(axis ? z-host.z : x-host.x)<.24 && Math.abs(axis ? x-host.x : z-host.z)<pitch*1.3);
+              const sameScale = lead && item.role===lead.role &&
+                Math.abs(h-lead.dimensions[1])<.55 && d>=.8*lead.dimensions[2];
+              const grouping = corridor
+                ? (aligned ? 1.4 : 0) + (sameScale ? .95 : 0) - (usageOf(item) ? 1.4 : 0) +
+                  (shelf ? 1.4 : 0) + slots.length - rank(item)*1.25
+                : (shelf?3:0) + slots.length*1.25 - rank(item)*.64;
+              const score=mass + grouping +
+                frontage(host,h) + gap*.43 - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
+              proposals.push({score,commit});
+              if (proposals.length>=80) break search;
+            } else if (commit()) {
+              if (primary) return;
+              continue positions;
             }
-            add(item,host,yaw);
-            if (shelf) add(shelf.item,shelf.box,yaw);
-            workspaces.push(work);
-            reserveWork?.({...work});
-            for (const slot of slots) add(slot.item,slot.box,slot.angle);
-            if (primary) return;
-            continue positions;
           }
         }
       }
+      // Recompute after a successful admission. No stale candidate may reuse
+      // its floor cells, a limited asset, or an already assigned work area.
+      return proposals.sort((a,b)=>b.score-a.score).slice(0,12).some(p=>p.commit());
     };
     // Search the whole legal row set before spending the only free position
     // on a substitute or a visual partition. Passage reservations already apply.
-    const primary = pool.find(c=>c.signature);
-    if (primary) {
-      placeRows(alongX,true,primary);
-      if (!output.length) placeRows(alongX,false,primary);
-      if (!output.length) placeRows(!alongX,false,primary);
+    if (lead) {
+      placeRows(alongX,true,lead);
+      if (!output.length) placeRows(alongX,false,lead);
+      if (!directed && !output.length) placeRows(!alongX,false,lead);
     }
     placePortals();
-    placeRows(alongX,true);
+    do {
+      if (!placeRows(alongX,true)) break;
+    } while(output.length<limit);
     if (output.length<limit) placeRows(alongX,false);
-    if (output.length<limit) placeRows(!alongX,false);
+    if (!directed && output.length<limit) placeRows(!alongX,false);
     return finish();
   }
   placePortals();
@@ -621,18 +834,18 @@ function solveZone(
     // Advance each frontage separately. Give other available walls a turn after
     // two units. The later scattered trials can still reach past a doorway.
     const cursor = [starts[0], starts[1], starts[0], starts[1]];
-    for (let trial = 0; trial < 640 && output.length < limit; trial++) {
-      const item = pick(ordered, output.length + Math.floor(trial/8), trial);
+    const tryStation = (item:Furnishing,trial:number, point?:Point,axis?:number) => {
       const [w,h,d] = item.dimensions;
       const n = seed%8191 + trial;
       const inRow = wall && trial < 80 && limit > 1;
-      const side = item.fixed ? 0 : (inRow ? Math.floor(trial / 2) : trial) % 4;
+      const side = item.fixed ? 0 : (axis ?? (inRow ? Math.floor(trial / 2) : trial) % 4);
       const along = side%2===0;
       const yaw = [0,Math.PI/2,Math.PI,-Math.PI/2][side];
       const sign = side < 2 ? -1 : 1;
+      if (directed && (along!==directed.rowX || sign!==directed.sign)) return;
       const dx = (along?w:d)/2, dz = (along?d:w)/2;
-      let x = zone.x + (fraction(n*.754877666)-.5) * (width-2*dx);
-      let z = zone.z + (fraction(n*.569840291)-.5) * (depth-2*dz);
+      let x = point?.[0] ?? zone.x + (fraction(n*.754877666)-.5) * (width-2*dx);
+      let z = point?.[1] ?? zone.z + (fraction(n*.569840291)-.5) * (depth-2*dz);
       if (inRow) {
         if (along) x = cursor[side] + dx;
         else z = cursor[side] + dz;
@@ -642,10 +855,11 @@ function solveZone(
         if (along) z = cz+sign*(wallSize[2]/2-dz-inset);
         else x = cx+sign*(wallSize[0]/2-dx-inset);
       }
-      if (repeatsDetail(item,x,z) || !clear(x,z,dx,dz,h)) continue;
+      if (directed && ((along ? z-zone.z : x-zone.x)-directed.toward)*sign < d/2+1.2) return;
+      if (repeatsDetail(item,x,z) || !clear(x,z,dx,dz,h)) return;
       const host = {x,z,dx,dz};
       const slots = wall ? [] : sideSlots(host,item.assetId,yaw,sideCount);
-      if (!wall && wantsSide(item.assetId) && slots.length < (trial<96 ? 2 : 1) && trial<224) continue;
+      if (!wall && wantsSide(item.assetId) && slots.length < (trial<96 ? 2 : 1) && trial<224) return;
       // Islands get a 1.2 m side approach. A wall cabinet needs a clear strip in front.
       const across = wall ? !along : along;
       const offset = (across ? dx : dz) + .6;
@@ -655,15 +869,35 @@ function solveZone(
         dx:across ? .6 : dx, dz:across ? dz : .6
       })).find(b => clear(b.x,b.z,b.dx,b.dz,1.8,'approach') &&
         Math.abs(floor(b.x,b.z)-floor(x,z)) <= .25);
-      if (!work) continue;
+      if (!work) return;
       if (!admit([host,...slots.map(s=>s.box)],[work])) {
-        if (!slots.length || !admit([host],[work])) continue;
+        if (!slots.length || !admit([host],[work])) return;
         slots.length=0;
       }
       add(item, host, yaw);
       workspaces.push(work);
       reserveWork?.({...work});
       for (const slot of slots) add(slot.item, slot.box, slot.angle);
+    };
+    for (let trial = 0; trial < 640 && output.length < limit; trial++)
+      tryStation(pick(ordered,output.length+Math.floor(trial/8),trial),trial);
+    if (plannedGround && !wall && output.length < limit) {
+      // Probe the centre and nearby metre points for the unused primary options.
+      // The full station, including its work side, must still pass tryStation.
+      const pool = ordered.filter(item=>available(item) && item.dimensions[0]*item.dimensions[2]>=4)
+        .sort(candidateOrder).slice(0,4);
+      const rx = Math.min(10, Math.floor(width/2)-1), rz = Math.min(10, Math.floor(depth/2)-1);
+      const offset = (i:number) => Math.ceil(i/2)*(i%2?1:-1);
+      for (const item of pool) {
+        for (let i=0; i<=2*rx && output.length<limit && available(item); i++) {
+          for (let j=0; j<=2*rz && output.length<limit && available(item); j++) {
+            const point:Point = [zone.x+offset(i),zone.z+offset(j)];
+            const before=output.length;
+            tryStation(item,640,point,0);
+            if (output.length===before && !item.fixed) tryStation(item,640,point,1);
+          }
+        }
+      }
     }
     // Place accessories only at the free ends of the finished row. Never use
     // the cabinet fronts or consume frontage still needed by a primary unit.
@@ -700,7 +934,7 @@ function solveZone(
         const [sw, sh, sd] = shelf.dimensions;
         const back = box(u, line + Math.sign(line) * (d / 2 + gap + sd / 2), sw, sd);
         const work = box(u, line + Math.sign(line) * (d + gap) / 2, Math.min(w, sw), gap);
-        if (!usable(back, sh) || !clear(work.x, work.z, work.dx, work.dz, 1.8, 'approach') ||
+        if (avoidRepeat(shelf,back.x,back.z) || !usable(back, sh) || !clear(work.x, work.z, work.dx, work.dz, 1.8, 'approach') ||
             Math.abs(level(host) - level(back)) > .25 || Math.abs(level(host) - level(work)) > .25) continue;
         return { item, host, shelf, back, work, width: Math.max(w, sw) };
       }
@@ -737,6 +971,46 @@ function solveZone(
       }
     }
   }
+  const plantings = plannedGround && (pattern === 'aisle' || pattern === 'yard')
+    ? items.filter(item=>item.planting && item.dimensions[0]*item.dimensions[2]>=4) : [];
+  // Anchor the second planting to the first across the short axis. Both
+  // keep their real footprint, rotation constraints, stock and terrain test.
+  const addGround = (item:Furnishing, host:FloorBox, yaw:number) => {
+    add(item,host,yaw);
+    if (!plantings.includes(item) || output.length>=limit) return;
+    const turned = Math.abs(Math.sin(yaw)) > Math.SQRT1_2;
+    const across = host.dx <= host.dz;
+    for (const next of plantings.filter(available).sort(candidateOrder)) {
+      if (next.fixed && yaw!==0) continue;
+      const [w,h,d] = next.dimensions;
+      const dx = (turned?d:w)/2, dz = (turned?w:d)/2;
+      for (const sign of [1,-1]) {
+        const x=host.x+(across?sign*(dx+host.dx+.35):0);
+        const z=host.z+(across?0:sign*(dz+host.dz+.35));
+        if (repeatsDetail(next,x,z) || !clear(x,z,dx,dz,h) ||
+            Math.abs(floor(host.x,host.z)-floor(x,z))>.32) continue;
+        add(next,{x,z,dx,dz},yaw);
+        return;
+      }
+    }
+  };
+  // Reserve every unobstructed option before filling the sightline. The grid
+  // and last orthogonal pass must follow the same rule as the group trials.
+  const deferred: Array<{item:Furnishing; box:FloorBox; angle:number}> = [];
+  const seatGround = (item:Furnishing, box:FloorBox, angle:number) => {
+    const {x,z,dx,dz} = box;
+    if (sight && spawn && Math.min(dx,dz) >= .5 &&
+        crossesFloorBox(x,z,dx+.35,dz+.35,spawn,sight.end)) {
+      const base = floor(x,z);
+      if (base < sight.eye && base + item.dimensions[1] > sight.eye) {
+        if (deferred.length < 96) deferred.push({item,box,angle});
+        return false;
+      }
+    }
+    if (!admit([box])) return false;
+    addGround(item,box,angle);
+    return true;
+  };
   const groupGap = Math.min(6, .32 * Math.sqrt((width * depth) / (Math.ceil(limit / 3) + 1)));
   for (let trial = 0; trial < 288 && output.length < limit; trial++) {
     const item = pick(items, seed + output.length + Math.floor(trial / 7), trial);
@@ -755,9 +1029,12 @@ function solveZone(
       ) < gap)) continue;
     }
     const face = facing(anchor?.x ?? x, anchor?.z ?? z);
-    const angle = trial >= 192 && trial % 2
+    let angle = trial >= 192 && trial % 2
       ? Math.round(face / (Math.PI / 2)) * (Math.PI / 2)
       : face + (fraction(n * .414213562) - .5) * (pattern === 'aisle' ? .24 : .62);
+    if (plantings.includes(item)) angle = pattern==='aisle' ? 0 : Math.round(face/(Math.PI/2))*(Math.PI/2);
+    // An angled signature can be too wide for a strip along an aisle.
+    if (plannedGround && corridor && item.signature && !output.length && trial>=128) angle = face;
     const yaw = item.fixed ? 0 : Math.atan2(Math.sin(angle), Math.cos(angle));
     const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
     const dx = (w * c + d * s) / 2, dz = (w * s + d * c) / 2;
@@ -771,13 +1048,18 @@ function solveZone(
     if (trial < 128 && (Math.abs(x - zone.x) + dx > width / 2 - 1 || Math.abs(z - zone.z) + dz > depth / 2 - 1))
       continue;
     if (repeatsDetail(item, x, z) || !clear(x, z, dx, dz, h)) continue;
-    if (admit([{x,z,dx,dz}])) add(item, { x, z, dx, dz }, yaw);
+    seatGround(item, { x, z, dx, dz }, yaw);
   }
   // Find interior pockets missed by group trials. Rank actual metre-scale sites by free
   // space, then test the full footprint against all reservations, including earlier picks.
   if (output.length < limit) {
     const sites: Array<{ x: number; z: number; clearance: number }> = [];
-    const columns = Math.min(40, Math.ceil(width)), rows = Math.min(40, Math.ceil(depth));
+    // Refine this search once, not the whole terrain. A half-metre cell
+    // can catch a legal frontage between a route and an uneven bank.
+    const refine = plannedGround && output.length*2 < limit &&
+      items.some(item=>available(item) && item.dimensions[0]*item.dimensions[2]>=4);
+    const cells = (span:number) => refine ? Math.min(48,Math.ceil(span*2)) : Math.min(40,Math.ceil(span));
+    const columns = cells(width), rows = cells(depth);
     const minHalf = Math.min(...items.map(({ dimensions: [w, , d] }) => Math.min(w, d))) / 2;
     for (let i = 0; i < columns; i++) for (let j = 0; j < rows; j++) {
       const x = zone.x + ((i + .5) / columns - .5) * width;
@@ -796,11 +1078,13 @@ function solveZone(
     const compact = items.reduce((a, b) =>
       a.dimensions[0] * a.dimensions[2] <= b.dimensions[0] * b.dimensions[2] ? a : b
     );
+    const originalOptions = plannedGround ? items.filter(item=>available(item) &&
+      item.dimensions[0]*item.dimensions[2]>=4).sort(candidateOrder) : [];
     nextSite: for (const [i, site] of sites.sort((a, b) => b.clearance - a.clearance).entries()) {
       if (output.length >= limit) break;
       const { x, z } = site;
       const first = pick(items, i + seed, i);
-      for (const item of first === compact ? [first] : [first, compact]) {
+      for (const item of new Set([first,...originalOptions.slice(0,4),compact])) {
         if (repeatsDetail(item, x, z)) continue;
         const [w, h, d] = item.dimensions;
         for (const along of [alongX, !alongX]) {
@@ -809,8 +1093,8 @@ function solveZone(
           if (!clear(x, z, dx, dz, h)) continue;
           const face = facing(x, z);
           const rotationY = along ? (Math.cos(face) < 0 ? Math.PI : 0) : (Math.sin(face) < 0 ? -1 : 1) * Math.PI / 2;
-          if (!admit([{x,z,dx,dz}])) continue;
-          add(item, { x, z, dx, dz }, item.fixed ? 0 : rotationY);
+          if (!seatGround(item, { x, z, dx, dz }, item.fixed ? 0 : rotationY)) continue;
+          originalOptions.sort(candidateOrder);
           continue nextSite;
         }
       }
@@ -838,8 +1122,13 @@ function solveZone(
       z = zone.z + (axis ? across : along);
     if (repeatsDetail(item, x, z) || !clear(x, z, dx, dz, h)) continue;
     if (item.fixed && (!axis || side > 0)) continue;
-    if (!admit([{x,z,dx,dz}])) continue;
-    add(item, { x, z, dx, dz }, axis ? (side === 1 ? Math.PI : 0) : (-Math.PI / 2) * side);
+    seatGround(item, { x, z, dx, dz }, axis ? (side === 1 ? Math.PI : 0) : (-Math.PI / 2) * side);
+  }
+  for (const { item, box, angle } of deferred) {
+    if (output.length >= limit) break;
+    const { x, z, dx, dz } = box;
+    if (!repeatsDetail(item,x,z) && clear(x,z,dx,dz,item.dimensions[1]) && admit([box]))
+      addGround(item,box,angle);
   }
   // A centred 2 m corridor can leave neither side deep enough for one cabinet.
   // Shift only this synthetic corridor. Every authored guide still excludes solids.

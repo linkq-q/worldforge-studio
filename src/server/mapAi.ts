@@ -97,6 +97,7 @@ export interface MapAiOptions {
   sceneAgent?: boolean;
   /** Optional user-authored preference for focal assets. */
   focusPrompt?: string;
+  uniqueObjects?: string[];
   /** Select the standard planner contract or the outdoor 12-API minimal contract. */
   codePromptMode?: MapCodePromptMode;
   gameplayProfile?: 'manduck' | 'generic';
@@ -115,6 +116,8 @@ export interface MapAiOptions {
 }
 
 export interface AssetGenerationRequest {
+  /** Initial Manduck generation only, never resize library or mounted assets. */
+  plannedDimensions?: readonly number[];
   /** Existing asset to decorate through Studio's existing /api/mount endpoint. */
   mountOnAssetId?: string;
   name: string;

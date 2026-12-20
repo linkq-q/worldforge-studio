@@ -1,23 +1,38 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { EditableMap, MapAsset } from '../shared/map';
 import type { ModelProvider, AgentProgressEvent } from '../shared/protocol';
 import type { ColorPalette } from '../shared/colorPalette';
 import { applyPaletteToModelJson, paletteGenerationBrief } from '../shared/colorPalette';
 import { materialCatalogBrief } from '../shared/mandalaMaterials';
-import { generateModel, mountModel, replayModel } from './modelApi';
+import { generateModel, isConnectionFailure, mountModel, replayModel } from './modelApi';
 import { generateMapAssetWithRetry } from './mapAssetGenerationRetry';
 import { recordGenerationTrace } from './generationTrace';
+import { guardManduckModel } from './manduckModelEnvelope';
 import type { MapStore } from './mapStore';
 import type { MapAgentOptions } from './mapAi';
 
-export function createMapAssetGenerator(store: MapStore, planningMap: EditableMap, assets: readonly MapAsset[], modelProvider: ModelProvider, colorPalette: ColorPalette | null, signal: AbortSignal): MapAgentOptions['createAsset'] {
+export function createMapAssetGenerator(store: MapStore, planningMap: EditableMap, assets: readonly MapAsset[], modelProvider: ModelProvider, colorPalette: ColorPalette | null, signal: AbortSignal, retryConnectionOnly = false): MapAgentOptions['createAsset'] {
   const seededModelSources = new Map<string, Promise<unknown>>();
   return async (request, report) => {
     recordGenerationTrace('asset.request', request);
     const generationPrompt = colorPalette
       ? `${request.prompt}\nChoose matching finishes for ${colorPalette.name}. ${paletteGenerationBrief(colorPalette, request.prompt)}`
       : request.prompt;
+    // Retry only the transport, never the whole model job or a consumed SSE stream.
+    const fetchImpl: typeof fetch | undefined = retryConnectionOnly ? async (url, init) => {
+      try {
+        return await fetch(url,init);
+      } catch (error) {
+        const requestSignal = init?.signal ?? signal;
+        if (requestSignal.aborted || !isConnectionFailure(error)) throw error;
+        recordGenerationTrace('asset.connection.retry', { name:request.name, attempt:2, error });
+        report({status:'retrying', detail:'模型服务连接失败，重试一次'});
+        await delay(300, undefined, {signal:requestSignal});
+        return fetch(url,init);
+      }
+    } : undefined;
     const retryOptions = {
-      attempts: 3,
+      attempts: retryConnectionOnly ? 1 : 3,
       signal,
       onProgress: (event: AgentProgressEvent) => report({
         status: event.phase === 'asset-retrying' ? 'retrying' as const : 'running' as const,
@@ -34,14 +49,14 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
       recordGenerationTrace('asset.mount.request', { sourceAssetId: primary.id, name: request.name });
       const accessory = `${generationPrompt}\nWhile building the accessory, put a catalog-material tag with the matching ID on each applicable part. Omit unmatched finishes. ${materialCatalogBrief}`;
       generatedModelJson = await mountModel(primary.modelJson, accessory, request.prompt, {
-        providers: [modelProvider], signal
+        providers: [modelProvider], fetchImpl, signal
       });
     } else if (seededFamily) {
       let source = seededModelSources.get(request.seedFamilyKey!);
       if (!source) {
         source = generateMapAssetWithRetry(request.name, () => generateModel(generationPrompt, {
           mode: request.mode,
-          providers: [modelProvider],
+          providers: [modelProvider], fetchImpl,
           seeded: true,
           seed: mapAssetVariantSeed(planningMap.seed, request.seedFamilyKey!, 0),
           signal,
@@ -56,17 +71,25 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
             async () => replayModel(
               await source,
               mapAssetVariantSeed(planningMap.seed, request.seedFamilyKey!, variantIndex),
-              { signal }
+              { signal, fetchImpl }
             ),
             retryOptions
           );
     } else {
       generatedModelJson = await generateMapAssetWithRetry(request.name, () => generateModel(generationPrompt, {
         mode: request.mode,
-        providers: [modelProvider],
+        providers: [modelProvider], fetchImpl,
         signal,
         onStage: (stage) => report({ status: 'running', detail: stage.stage })
       }), retryOptions);
+    }
+    if (request.plannedDimensions && !request.mountOnAssetId) {
+      const checked = guardManduckModel(generatedModelJson, request.plannedDimensions);
+      if (checked.omitted.length) {
+        generatedModelJson = checked.modelJson;
+        recordGenerationTrace('asset.invalid-boxes', { name: request.name, omitted: checked.omitted });
+        report({ status: 'running', detail: '主体尺寸正常，已隔离异常装饰 ' + checked.omitted.join('、') });
+      }
     }
     const modelJson = colorPalette
       ? applyPaletteToModelJson(generatedModelJson, colorPalette)

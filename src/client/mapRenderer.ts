@@ -280,7 +280,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   root.add(terrain);
   pickables.push(terrain);
   let snowLayer = buildTerrainSnowLayer(map, sandFlow.snowSurface, terrain.material as THREE.MeshStandardMaterial,
-    terrain.geometry.getAttribute('position').array);
+    terrain.geometry.getAttribute('position').array, terrain.geometry.getIndex()?.array);
   if (snowLayer) root.add(snowLayer);
   const disposeSnowLayer = (): void => {
     snowLayer?.removeFromParent();
@@ -362,12 +362,18 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   }
   modelsRoot.updateMatrixWorld(true);
   const primitiveBatchStartedAt = performance.now();
+  // An isolated room has no exterior for the original refractive glass to sample.
+  // Only the new room presets opt into luminous glazing on actual window objects.
+  const litWindows = new Set(map.sceneMode==='indoor' && map.lighting.indoorPreset &&
+    map.lighting.indoorPreset!=='workshop' && !map.renderSchemeId
+    ? map.room?.openings.filter(o=>o.kind==='window').map(o=>o.id) : []);
   const instancing = await buildMapPrimitiveBatches(map.objects.flatMap((object) => {
     const asset = object.visible && object.assetId ? assets.get(object.assetId) : undefined;
     const objectGroup = objectGroups.get(object.id);
     // Foundation skins are stretched to their slot in populateObjectVisuals, not batched at the raw asset size.
     return asset && objectGroup && !object.behavior?.animation && !object.foundation
-      ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset) }]
+      ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset),
+        litWindow: !!object.roomOpeningId && litWindows.has(object.roomOpeningId) }]
       : [];
   }), {
     scene: options.scene ?? new THREE.Scene(),
@@ -538,7 +544,11 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       roomShell?.setDisplayMode(mode, camera);
       cutaway?.update(mode === 'cutaway');
     },
-    setLightingTimeOfDay: (value) => { artTimeOfDay = value; localLights.setTimeOfDay(value); },
+    setLightingTimeOfDay: (value) => {
+      artTimeOfDay = value;
+      localLights.setTimeOfDay(value);
+      instancing.setWindowLight(value==='night' ? .06 : value==='evening' ? .22 : value==='morning' ? .34 : .42);
+    },
     setLightingQuality: (value) => {
       artQuality = value;
       localLights.setQuality(value);
@@ -577,7 +587,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       sandFlow.mapSize.set(next.box.size[0], next.box.size[2]);
       updateTerrainSandZones(sandFlow, next);
       disposeSnowLayer();
-      snowLayer = buildTerrainSnowLayer(next, sandFlow.snowSurface, material, terrain.geometry.getAttribute('position').array);
+      snowLayer = buildTerrainSnowLayer(next, sandFlow.snowSurface, material,
+        terrain.geometry.getAttribute('position').array, terrain.geometry.getIndex()?.array);
       if (snowLayer) root.add(snowLayer);
       rebuildRoadMaterials(next);
       // Blades sample terrain height, so they have to follow the new surface.
@@ -2402,7 +2413,10 @@ async function populateObjectVisuals(
     if (asset) group.userData.assetTags = deriveAssetTags(asset);
     const skin = object.foundation && asset?.modelJson ? foundationVisualSkinBox(object.foundation, asset.modelJson) : undefined;
     const visual = skin && asset
-      ? await buildFoundationSkin(asset, skin, templates, object.foundation!, kitBoards.get(object.foundation!.kit ?? ''), map.interiorArtDirection?.surfaces.floor?.materialId)
+      ? await buildFoundationSkin(asset, skin, templates, object.foundation!, kitBoards.get(object.foundation!.kit ?? ''),
+          map.interiorArtDirection?.surfaces.floor?.materialId,
+          object.foundation?.kitFinish==='surface' && map.lighting.indoorPreset && map.sceneMode==='indoor'
+            ? map.interiorArtDirection?.surfaces.floor?.palette?.[0] : undefined)
       : object.foundation
       ? buildFoundationObject(map, object, surfaces)
       : asset?.modelJson
@@ -2458,14 +2472,15 @@ async function buildFoundationSkin(
   templates: Map<string, { group: THREE.Group; used: boolean }>,
   foundation: MapFoundation,
   board?: unknown,
-  floorId?: string
+  floorId?: string,
+  roomTint?: string
 ): Promise<THREE.Group> {
   const bounds = calculateModelVisualBounds(asset.modelJson);
   const panels = foundationDeckPanels(foundation, bounds);
   const coordinated = foundation.kit && foundation.kitFinish && assetKit(asset) === foundation.kit;
   const template = await takeAssetVisual(coordinated ? {...asset,id:'kit:'+asset.id} : asset, templates);
   if (coordinated) applyStructurePigments(template, structurePigments(asset.modelJson, foundation.top, board, floorId,
-    foundation.kitFinish==='surface' ? foundation.material : undefined));
+    foundation.kitFinish==='surface' ? foundation.material : undefined, roomTint));
   const group = new THREE.Group();
   group.name = 'foundation-skin';
   for (const panel of panels ?? [{box:skin}]) {
@@ -3376,8 +3391,57 @@ function streamedSoilOverlayOwnsPaint(zone: SceneVisualZone): boolean {
 
 const authoredTerrainCoverage = new WeakMap<HTMLCanvasElement, ImageData>();
 
+/** Paint the coping outside the union so joined bowls do not acquire a
+ * false dividing wall. The base texture and player paint remain editable. */
+function drawBowlMarkings(ctx: CanvasRenderingContext2D, map: EditableMap, size: number) {
+  const bowls = map.visualSemantics.zones.filter(z => z.marking === 'skate-bowl' && z.intensity > 0);
+  if (!bowls.length) return;
+  const ppm = size / Math.max(map.box.size[0], map.box.size[2]);
+  let left = size, top = size, right = 0, bottom = 0;
+  ctx.save();
+  ctx.beginPath();
+  // Overlapping bowls form one skate surface. Clip a single painted stripe to the union.
+  for (const { region } of bowls) {
+    if (region?.kind !== 'polygon') continue;
+    region.points.forEach((point, i) => {
+      const [x, y] = surfaceCanvasPoint(map, point, size, size);
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+  }
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1.12 * ppm;
+  ctx.strokeStyle = '#234e63';
+  ctx.stroke();
+  ctx.lineWidth = .72 * ppm;
+  ctx.strokeStyle = '#ff844a';
+  ctx.stroke();
+  ctx.fillStyle = '#497c95';
+  ctx.fill();
+  ctx.clip();
+  const dx = right - left, dy = bottom - top;
+  ctx.beginPath();
+  ctx.moveTo(left - dx * .12, top + dy * .89);
+  ctx.lineTo(left + dx * .61, top + dy * .34);
+  ctx.lineTo(left + dx * .4, top + dy * .66);
+  ctx.lineTo(right + dx * .12, top + dy * .11);
+  ctx.lineJoin = 'miter';
+  ctx.lineWidth = .122 * Math.min(dx, dy);
+  ctx.strokeStyle = '#ffe6b1';
+  ctx.stroke();
+  ctx.lineWidth = .079 * Math.min(dx, dy);
+  ctx.strokeStyle = '#ef5a36';
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: EditableMap, size: number): void {
-  const first = map.visualSemantics.zones.findIndex(z => z.materialId);
+  const first = map.visualSemantics.zones.findIndex(z => z.materialId || z.marking);
   if (first < 0) return;
   const layer = document.createElement('canvas'), mask = document.createElement('canvas');
   for (const canvas of [layer, mask]) canvas.width = canvas.height = size;
@@ -3397,6 +3461,9 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
     composite.globalCompositeOperation = pattern ? 'source-over' : 'destination-out';
     composite.drawImage(mask, 0, 0);
   }
+  // The last paving mask may leave the canvas in erase mode.
+  composite.globalCompositeOperation = 'source-over';
+  drawBowlMarkings(composite, map, size);
   ctx.drawImage(layer, 0, 0);
   // A catalog tile has its own albedo. Neutralize the native terrain tint under the same painted mask.
   mask.width = mask.height = Math.min(256, size);

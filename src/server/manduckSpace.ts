@@ -148,6 +148,25 @@ export function openingsFor(space: ManduckSpace, zone: ManduckZone, lanes:{line:
   });
 }
 
+/** Compare placements that already passed collision and door clearance. A tall
+ * cabinet in front of a low window loses daylight. A low stool can stay there. */
+export function indoorFrontage(room:Room) {
+  const [x,,z]=room.position, [width,,depth]=room.size;
+  const windows=room.openings.filter(o=>o.kind==='window').map(o=>{
+    const along=o.wall==='north'||o.wall==='south';
+    const dir=o.wall==='north'||o.wall==='west'?-1:1;
+    return {
+      x:x+(along ? o.offset : dir*width/2), z:z+(along ? dir*depth/2 : o.offset),
+      dx:along ? o.width/2 : 1.5, dz:along ? 1.5 : o.width/2, sill:o.bottom
+    };
+  });
+  return (b:FloorBox,height:number)=>{
+    const wall=Math.min(width/2-Math.abs(x-b.x)-b.dx,depth/2-Math.abs(z-b.z)-b.dz);
+    const shades=windows.some(w=>height>w.sill+.15 && Math.abs(w.x-b.x)<b.dx+w.dx && Math.abs(w.z-b.z)<b.dz+w.dz);
+    return Math.min(0,wall-1.6)*1.5-(shades ? 4 : 0);
+  };
+}
+
 /** Incremental floor-level check. Keep previously connected entrances and
  * access points reachable. Rejected groups leave the flood grid unchanged. */
 export function preserveRoomAccess(room:Room, physical:FloorBox[], anchors:Point[], work:FloorBox[]) {

@@ -1,3 +1,4 @@
+import { normalizeUniqueObjects } from '../shared/manduckUnique';
 import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
 import { structureKits } from '../shared/structureKit';
 import { architecturePrompt } from '../shared/architecturePrompt';
@@ -764,6 +765,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
       levelDesign?: string;
       sceneAgent?: boolean;
       focusPrompt?: string;
+      uniqueObjects?: string[];
       paletteId?: string;
       codePromptMode?: MapCodePromptMode;
       codeRevisionMode?: MapCodeRevisionMode;
@@ -884,6 +886,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
             minNewAssets: body.minNewAssets,
             maxNewAssets: body.maxNewAssets,
             focusPrompt: body.focusPrompt,
+            uniqueObjects: normalizeUniqueObjects(body.uniqueObjects),
             codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
             gameplayProfile: body.gameplayProfile,
             objectsPer100m2: body.objectsPer100m2,
@@ -948,6 +951,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
           levelDesign: typeof body.levelDesign === 'string' ? body.levelDesign : undefined,
           sceneAgent: body.sceneAgent === true,
           focusPrompt: body.focusPrompt,
+          uniqueObjects: parts[4] === 'generate' ? normalizeUniqueObjects(body.uniqueObjects) : undefined,
           codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
           objectsPer100m2: body.objectsPer100m2,
           codeRevisionMode: body.codeRevisionMode === 'first-pass' || body.codeRevisionMode === 'repair' ? body.codeRevisionMode : undefined,
@@ -960,7 +964,10 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
           onPreview,
           onPlanPreview,
           onAssetReady,
-          createAsset: createMapAssetGenerator(store, planningMap, assets, modelProvider, colorPalette, controller.signal)
+          createAsset: createMapAssetGenerator(store, planningMap, assets, modelProvider, colorPalette, controller.signal,
+            parts[4] === 'generate' && body.gameplayProfile === 'manduck' && normalizeMapCodePromptMode(body.codePromptMode) === 'main'
+            && !planningMap.world && !body.baseTerrainOnly && (planningMap.sceneMode === 'indoor' ||
+              (planningMap.sceneMode === 'outdoor' && body.sceneAgent === true)))
         });
       suggestion.generationTraceId = generationTraceId();
       recordGenerationTrace('generation.result', { suggestion });

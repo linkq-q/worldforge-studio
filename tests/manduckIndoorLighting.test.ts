@@ -13,7 +13,22 @@ function hall(name: string) {
   return map;
 }
 
+it('keeps white equipment legible against the daylight floor and distinguishes the wall from it',()=>{
+  const map=hall('诊疗医院');
+  const out=applyMapOperations(map,manduckIndoorLighting(map,map.name,[]));
+  const {floor,west,ceiling}=out.interiorArtDirection!.surfaces;
+  const y=(color:string)=>{const c=new THREE.Color(color);return .2126*c.r+.7152*c.g+.0722*c.b};
+  expect(y(floor.palette[0])).toBeLessThan(.38);
+  expect(y(west.palette[0])).toBeGreaterThan(y(floor.palette[0])+.09);
+  expect(ceiling.recipe).toBe('ceiling.panel');
+  expect(floor.recipe).toBe('tile.ceramic');
+  expect(out.renderSchemeId).toBeNull();
+});
+
 const themes = [
+  ['机车检修库','clean-daylight','tile.ceramic',undefined,undefined],
+  ['邮票印刷厂','warm-workshop','wood.plank','mandala-alchemy-floorboards-stained','mandala-alchemy-element-paper'],
+  ['幕布和排演厅','gallery','wood.plank','mandala-alchemy-floorboards',undefined],
   ['雨夜旧戏院','gallery','wood.plank','mandala-alchemy-floorboards',undefined],
   ['水族馆维修日','clean-daylight','tile.ceramic',undefined,undefined],
   ['酿酒修道院','warm-workshop','wood.plank','mandala-alchemy-floorboards-stained','mandala-alchemy-element-paper'],
@@ -23,6 +38,7 @@ const themes = [
 
 it.each(themes)('persists and renders the %s preset in the common viewer', (name,id,recipe,material,wall) => {
   const map=hall(name);
+  map.room!.openings=[{id:'high',kind:'window',wall:'north',offset:0,width:3,height:2,bottom:3}];
   const station=createMapObject('修复展台');
   station.transform.position=[-5,0,4];
   const initial:MapOperation[]=[{type:'object.add',object:station}];
@@ -43,6 +59,7 @@ it.each(themes)('persists and renders the %s preset in the common viewer', (name
   expect(points.every(p=>p.position.y>0 && p.position.y<8)).toBe(true);
   const probe=lights.group.getObjectByName('mapInteriorLightProbe') as THREE.LightProbe;
   expect(probe.intensity).toBeGreaterThan(.4);
+  expect(probe.intensity).toBeLessThan(.85);
   lights.setSoloObjectId('solo');
   expect(rig.visible).toBe(false);
   lights.setSoloObjectId(null);

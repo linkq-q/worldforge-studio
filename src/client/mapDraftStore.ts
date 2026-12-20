@@ -24,6 +24,7 @@ export interface BrowserMapPlan {
   preview: CodePlanPreviewPayload | null;
   options: {
     focusPrompt: string;
+    uniqueObjects?: string[];
     minNewAssets: number;
     maxNewAssets: number;
     reuseExistingAssets: boolean;

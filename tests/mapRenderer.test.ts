@@ -69,6 +69,31 @@ function terrainBoundaryPoints(geometry: THREE.BufferGeometry): THREE.Vector3[] 
 }
 
 describe('terrain normal generation', () => {
+  it('paints a bowl over its paving mask rather than erasing its markings', async () => {
+    const map = createEmptyMap('skate park');
+    map.visualSemantics.zones.push({
+      id: 'activity', tags: ['paving'], center: [0, 0], radius: 3, intensity: 1,
+      marking: 'skate-bowl', region: {kind: 'polygon', points: [[-3,-3],[3,-3],[3,3],[-3,3]]}
+    });
+    const marks: string[] = [];
+    vi.stubGlobal('document', {createElement() {
+      const canvas = {width: 0, height: 0, getContext: () => ctx};
+      const ctx: CanvasRenderingContext2D = new Proxy({
+        canvas, globalCompositeOperation: 'source-over',
+        clip() { marks.push(ctx.globalCompositeOperation); },
+        getImageData: (_x: number, _y: number, width: number, height: number) =>
+          ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+      } as unknown as CanvasRenderingContext2D, {
+        get: (o, k) => Reflect.get(o, k) ?? (() => undefined)
+      });
+      return canvas;
+    }});
+    const rendered = await buildEditableMapGroup(map, { terrainTextureSize: 32 });
+    try {
+      expect(marks).toContain('source-over');
+      expect(marks).not.toContain('destination-out');
+    } finally { rendered.dispose(); }
+  });
   it('applies a catalog tile after the actual terrain shader and restores it after a rejected edit', async () => {
     const map = createEmptyMap('terrain material');
     const rendered = await buildEditableMapGroup(map, { terrainTextureSize: 32 });
@@ -160,6 +185,38 @@ describe('terrain normal generation', () => {
     expect(terrainDetailPixelSpan(0.04, streamedPixelsPerMetre)).toBe(0.75);
     expect(terrainDetailPixelSpan(0.4, streamedPixelsPerMetre)).toBe(0.75);
     expect(terrainDetailPixelSpan(0.4, 4)).toBeCloseTo(1.6);
+  });
+
+  it('uses a separate luminous pane only inside a bound window of a new lit room', async()=>{
+    const map=createEmptyMap('茶室','tea-window',[24,10,20],'voxel','indoor',[24,10,20]);
+    map.room!.openings=[{id:'north1',kind:'window',wall:'north',offset:0,bottom:3,width:3,height:2}];
+    map.lighting.indoorPreset='warm-workshop';
+    map.assets=[{id:'frame',name:'窗格',tags:[],prompt:'',mode:'voxel',createdAt:0,updatedAt:0,
+      colliderPlan:{version:1,boxes:[],sourceMeshCount:2,candidateCount:2,fallbackUsed:false},
+      modelJson:{nodes:[
+        {id:'pane',tags:[{tag:'base',value:'glass'}],mesh:{type:'box',params:{width:2.8,height:1.9,depth:.04},
+          material:{materialId:'mandala-room-glass'},color:0xcef0fe}},
+        {id:'sash',mesh:{type:'box',params:{width:.2,height:2,depth:.1},color:0x4b2211}}
+      ]}}];
+    map.objects=[{...createTestObject('window','frame'),roomOpeningId:'north1'},createTestObject('cabinet','frame')];
+    const raw=JSON.stringify(map.assets);
+    const lit=await buildEditableMapGroup(map);
+    const materials=lit.getRuntimeBatchMeshes().map(m=>(m as THREE.Mesh).material as THREE.MeshStandardMaterial);
+    const pane=materials.filter(m=>m.userData.manduckWindow);
+    expect(pane).toHaveLength(1);
+    const day=pane[0].emissiveIntensity;
+    expect(day).toBeGreaterThan(.1);
+    lit.setLightingTimeOfDay('night');
+    expect(pane[0].emissiveIntensity).toBeLessThan(day);
+    lit.setLightingTimeOfDay('noon');
+    expect(pane[0].emissiveIntensity).toBe(day);
+    expect(JSON.stringify(map.assets)).toBe(raw);
+    expect(materials.every(m=>!m.userData.manduckWindow || !m.userData.worldforgeBaseMaterialTagRecipe?.materialId)).toBe(true);
+    lit.dispose();
+    map.lighting.indoorPreset='workshop';
+    const old=await buildEditableMapGroup(map);
+    expect(old.getRuntimeBatchMeshes().some(m=>((m as THREE.Mesh).material as THREE.Material).userData.manduckWindow)).toBe(false);
+    old.dispose();
   });
 
   it('refreshes and disposes the snow mask without adding terrain vertices or objects', async () => {

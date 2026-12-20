@@ -26,6 +26,7 @@ export interface MapPrimitiveBatchInput {
   objectGroup: THREE.Group;
   asset: MapAsset;
   assetTags: string[];
+  litWindow?: boolean;
 }
 
 export interface MapPrimitiveBatchOptions {
@@ -41,6 +42,7 @@ export interface MapPrimitiveBatchResult {
   root: THREE.Group;
   runtimeIndex: RuntimeIndex;
   handledObjectIds: Set<string>;
+  setWindowLight: (intensity:number)=>void;
   pickables: THREE.Object3D[];
   syncObjectTransform: (objectId: string) => void;
   updateCulling: (camera: THREE.Camera, maxDistance: number) => MapObjectCullingStats;
@@ -137,6 +139,7 @@ export async function buildMapPrimitiveBatches(
   let cullingStats: MapObjectCullingStats = { tested: 0, culled: 0 };
   const surfaceBindings: Array<{ material: THREE.Material; binding: Record<string, unknown> }> = [];
   const effectRuntime = createEffectRuntime().runtime;
+  const panes=new Set<THREE.MeshStandardMaterial>();
   const batcher = new AIPrimitiveBatcher({
     runtimeIndex,
     celBatchable: true,
@@ -145,6 +148,12 @@ export async function buildMapPrimitiveBatches(
       applyCoplanarDepthLayer(material, source);
       applyBaseRecipe(material, baseRecipe, mesh, effectRuntime, surfaceBindings);
       applyAuthoredMaterial(material, baseRecipe?.materialId);
+      if (typeof baseRecipe?.windowGlass==='number' && material instanceof THREE.MeshStandardMaterial) {
+        material.emissive.setHex(baseRecipe.windowGlass);
+        material.emissiveIntensity=.42;
+        material.userData.manduckWindow=true;
+        panes.add(material);
+      }
     }
   });
   batcher.resetScene(root);
@@ -173,7 +182,7 @@ export async function buildMapPrimitiveBatches(
 
   for (const input of inputs) {
     objectGroups.set(input.objectId, input.objectGroup);
-    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded);
+    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow);
     await yieldIfNeeded();
     preparedTemplates.add(template);
     const batchableNodeIds = new Set<string>();
@@ -229,6 +238,7 @@ export async function buildMapPrimitiveBatches(
     root,
     runtimeIndex,
     handledObjectIds,
+    setWindowLight: intensity=>{ for(const material of panes) material.emissiveIntensity=intensity; },
     pickables,
     syncObjectTransform: (objectId) => {
       const changed = objectGroups.get(objectId);
@@ -310,12 +320,14 @@ async function takeTemplate(
   asset: MapAsset,
   templates: Map<string, Promise<PreparedTemplate>>,
   materialTagPolicy: MapMaterialTagPolicy,
-  yieldIfNeeded: () => Promise<void>
+  yieldIfNeeded: () => Promise<void>,
+  litWindow=false
 ): Promise<PreparedTemplate> {
-  let template = templates.get(asset.id);
+  const key=litWindow ? asset.id+':window' : asset.id;
+  let template = templates.get(key);
   if (!template) {
-    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded);
-    templates.set(asset.id, template);
+    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow);
+    templates.set(key, template);
   }
   return template;
 }
@@ -323,7 +335,8 @@ async function takeTemplate(
 async function prepareTemplate(
   asset: MapAsset,
   materialTagPolicy: MapMaterialTagPolicy,
-  yieldIfNeeded: () => Promise<void>
+  yieldIfNeeded: () => Promise<void>,
+  litWindow:boolean
 ): Promise<PreparedTemplate> {
   const modelJson = enforceReadableFoliageColors(asset.modelJson);
   const nodes = readNodes(modelJson);
@@ -342,6 +355,19 @@ async function prepareTemplate(
     else delete part.materialTagRequiresRuntimeStandalone;
   }
   for (const part of parts) {
+    // Keep the frame, untagged panes and all standalone glass on their normal
+    // recipes. Tint stained glass by the model's own colour, even when the
+    // catalogue finish normally reads as a dark reflective object.
+    const mat=part.mesh?.material;
+    if (litWindow && mat && typeof mat.materialId==='string' && /^mandala-[\w-]+-glass(?:-|$)/.test(mat.materialId)) {
+      const tint=mat.materialId==='mandala-room-glass' ? 0xb7dff2 : typeof mat.color==='number' ? mat.color : 0xf1dcb7;
+      mat.color=new THREE.Color(tint).multiplyScalar(.3).getHex();
+      delete mat.materialId;
+      part.tags=[];
+      delete part.materialTagRequiresRuntimeStandalone;
+      part.materialTagBaseRecipe={key:'manduck:window:'+tint,windowGlass:tint};
+      continue;
+    }
     const finish = getMandalaMaterial(part.mesh?.material.materialId);
     if (finish) {
       const recipe = part.materialTagBaseRecipe ?? {};

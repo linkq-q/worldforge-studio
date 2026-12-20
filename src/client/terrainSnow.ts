@@ -50,12 +50,63 @@ export function createTerrainSnowTexture(map: EditableMap): THREE.DataTexture {
 // Props and players stand on the original terrain. Leave low ski gear visible above the dusting.
 export const SNOW_LAYER_THICKNESS = 1 / 32;
 
+// Snow is a separate, vertex-coloured mesh. Use metre-scale relief on the
+// underlying field, not the sharp outline of every terrace or a route mask.
+function shadeManduckSnow(map: EditableMap, positions: number[], colors: number[]) {
+  if (map.world || !map.visualSemantics.zones.some(z => z.id === 'manduck:ground-base' && z.tags.includes('snow'))) return;
+  let low = Infinity, high = -Infinity;
+  for (const height of map.terrain.heights) {
+    low = Math.min(low, height);
+    high = Math.max(high, height);
+  }
+  const strength = THREE.MathUtils.smoothstep(high - low, .3, 3);
+  if (!strength) return;
+  const field = { ...map, terrain: { ...map.terrain, style: undefined } };
+  const height = (x: number, z: number) => sampleTerrainHeight(field, x, z);
+  const radius = THREE.MathUtils.clamp(Math.min(map.box.size[0], map.box.size[2]) * .08, 2.5, 5);
+  const inner = radius / 3;
+  // Filter the broad shading independently from the high-frequency wind relief.
+  // A one-cell terrace or a small footprint should not stamp a dark rim in the snow.
+  const [width, , depth] = map.box.size;
+  const nx = Math.min(96, Math.ceil(width / 2)), nz = Math.min(96, Math.ceil(depth / 2));
+  // Broad authored snow surfaces describe packed snow. Navigation guides are
+  // diagnostic overlays and must not paint lines on the ground.
+  const packed = map.visualSemantics.zones.filter(z => z.tags.includes('snow') &&
+    z.region?.kind === 'path' && z.region.width >= 5 && !z.id.startsWith('code:route:'));
+  const samples: number[] = [];
+  for (let j = 0; j <= nz; j++) for (let k = 0; k <= nx; k++) {
+    const x = (k / nx - .5) * width, z = (j / nz - .5) * depth;
+    const mid = (4 * height(x, z) + height(x - inner, z) + height(x + inner, z) +
+      height(x, z - inner) + height(x, z + inner)) / 8;
+    const w = height(x - radius, z), e = height(x + radius, z);
+    const n = height(x, z - radius), s = height(x, z + radius);
+    const valley = 1 - THREE.MathUtils.smoothstep(mid, low, high);
+    const grade = THREE.MathUtils.smoothstep(Math.hypot(e - w, s - n) / (2 * radius), .06, .45);
+    const hollow = THREE.MathUtils.clamp(((w + e + n + s) / 4 - mid) / (radius * .18), -1, 1);
+    let compression = 0;
+    for (const zone of packed) compression = Math.max(compression, visualZoneWeight(zone, x, z, 2));
+    const shade = THREE.MathUtils.clamp(.38 * valley + .34 * grade + .5 * hollow, 0, 1);
+    samples.push(strength * (shade + (.88 - .54 * shade) * compression));
+  }
+  const light = { ...map, terrain: { resolutionX: nx + 1, resolutionZ: nz + 1, heights: samples } };
+  const dx = width / (2 * nx), dz = depth / (2 * nz);
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], z = positions[i + 2];
+    const shade = (sampleTerrainHeight(light, x - dx, z - dz) + sampleTerrainHeight(light, x + dx, z - dz) +
+      sampleTerrainHeight(light, x - dx, z + dz) + sampleTerrainHeight(light, x + dx, z + dz)) / 4;
+    colors[i] *= 1 - .66 * shade;
+    colors[i + 1] *= 1 - .52 * shade;
+    colors[i + 2] *= 1 - .31 * shade;
+  }
+}
+
 /** One continuous skin with shared top vertices and side faces only at its boundary. */
 export function buildTerrainSnowLayer(
   map: EditableMap,
   field: THREE.DataTexture,
   terrainMaterial: THREE.MeshStandardMaterial,
-  terrainPositions?: ArrayLike<number>
+  terrainPositions?: ArrayLike<number>,
+  terrainIndices?: ArrayLike<number>
 ): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null {
   if (field.image.width === 1 || map.sceneMode === 'indoor') return null;
   const textureSize = field.image.width;
@@ -63,12 +114,12 @@ export function buildTerrainSnowLayer(
   const nx = Math.min(256, Math.ceil(map.box.size[0] / 0.5));
   const nz = Math.min(256, Math.ceil(map.box.size[2] / 0.5));
   const terrace = isTerraceTerrain(map);
-  type Point = { x: number; z: number; mask: number; relief: number };
-  const sample = (x: number, z: number): Point => {
+  type Point = { x: number; z: number; mask: number; relief: number; y?: number };
+  const sample = (x: number, z: number, y?: number): Point => {
     const col = Math.max(0, Math.min(textureSize - 1, Math.floor((x / map.box.size[0] + 0.5) * textureSize)));
     const row = Math.max(0, Math.min(textureSize - 1, Math.floor((z / map.box.size[2] + 0.5) * textureSize)));
     const offset = (row * textureSize + col) * 4;
-    return { x, z, mask: terrace || isPointInsidePlayableArea(map.layout, map.box.size, x, z) ? data[offset] / 255 : 0,
+    return { x, z, y, mask: terrace || isPointInsidePlayableArea(map.layout, map.box.size, x, z) ? data[offset] / 255 : 0,
       relief: data[offset + 1] / 255 };
   };
   const positions: number[] = [], colors: number[] = [], uvs: number[] = [], indices: number[] = [];
@@ -80,7 +131,7 @@ export function buildTerrainSnowLayer(
     if (known !== undefined) return known;
     const id = positions.length / 3;
     vertexIds.set(key, id);
-    positions.push(point.x, (level ?? sampleTerrainHeight(map, point.x, point.z)) + SNOW_LAYER_THICKNESS, point.z);
+    positions.push(point.x, (level ?? point.y ?? sampleTerrainHeight(map, point.x, point.z)) + SNOW_LAYER_THICKNESS, point.z);
     colors.push(0.76 + point.relief * 0.17, 0.84 + point.relief * 0.12, 0.92 + point.relief * 0.07);
     uvs.push(point.x / map.box.size[0] + 0.5, point.z / map.box.size[2] + 0.5);
     return id;
@@ -93,6 +144,7 @@ export function buildTerrainSnowLayer(
       if ((a.mask >= 0.5) !== (b.mask >= 0.5)) {
         const t = (0.5 - a.mask) / (b.mask - a.mask);
         clipped.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t,
+          y: a.y !== undefined && b.y !== undefined ? a.y + (b.y - a.y) * t : undefined,
           mask: 0.5, relief: a.relief + (b.relief - a.relief) * t });
       }
     }
@@ -107,14 +159,17 @@ export function buildTerrainSnowLayer(
       else edges.set(key, { a, b, count: 1 });
     }
   };
-  if (terrace) {
-    // Reuse the renderer's flat top triangles. A cliff has two heights at the same x,z.
-    const tops = terrainPositions ?? buildTerraceMesh(map,
-      (x, z) => isPointInsidePlayableArea(map.layout, map.box.size, x, z)).tops;
-    const pitch = Math.max(0.5, map.box.size[0] / nx, map.box.size[2] / nz);
-    const mid = (a: Point, b: Point) => sample((a.x + b.x) / 2, (a.z + b.z) / 2);
+  // A separate bilinear grid can cut through the renderer's alternating
+  // diagonals on steep runs. Interpolate on the actual triangles, including
+  // vertices introduced by mask clipping. Retain the previous grid on old maps.
+  const indexed = !terrace && terrainPositions && terrainIndices && !map.world &&
+    map.visualSemantics.zones.some(z => z.id === 'manduck:ground-base' && z.tags.includes('snow'));
+  if (terrace || indexed) {
+    const pitch = Math.max(terrace ? .5 : .65, map.box.size[0] / nx, map.box.size[2] / nz);
+    const mid = (a: Point, b: Point) => sample((a.x + b.x) / 2, (a.z + b.z) / 2,
+      a.y !== undefined && b.y !== undefined ? (a.y + b.y) / 2 : undefined);
     // Keep openings for paths narrower than a terrain cell.
-    const cover = (a: Point, b: Point, c: Point, y: number): void => {
+    const cover = (a: Point, b: Point, c: Point, y?: number): void => {
       const width = Math.max(a.x, b.x, c.x) - Math.min(a.x, b.x, c.x);
       const depth = Math.max(a.z, b.z, c.z) - Math.min(a.z, b.z, c.z);
       if (Math.max(width, depth) <= pitch + 1e-5) return triangle([a, b, c], y);
@@ -124,9 +179,18 @@ export function buildTerrainSnowLayer(
       cover(ca, bc, c, y);
       cover(ab, bc, ca, y);
     };
-    for (let i = 0; i < tops.length; i += 9) {
-      cover(sample(tops[i], tops[i + 2]), sample(tops[i + 3], tops[i + 5]),
-        sample(tops[i + 6], tops[i + 8]), tops[i + 1]);
+    if (indexed && terrainPositions && terrainIndices) {
+      const at = (i: number) => sample(terrainPositions[i*3], terrainPositions[i*3+2], terrainPositions[i*3+1]);
+      for (let i=0; i<terrainIndices.length; i+=3)
+        cover(at(terrainIndices[i]), at(terrainIndices[i+1]), at(terrainIndices[i+2]));
+    } else {
+      // A cliff has two heights at the same x,z.
+      const tops = terrainPositions ?? buildTerraceMesh(map,
+        (x, z) => isPointInsidePlayableArea(map.layout, map.box.size, x, z)).tops;
+      for (let i = 0; i < tops.length; i += 9) {
+        cover(sample(tops[i], tops[i + 2]), sample(tops[i + 3], tops[i + 5]),
+          sample(tops[i + 6], tops[i + 8]), tops[i + 1]);
+      }
     }
   } else {
     const grid: Point[] = [];
@@ -150,6 +214,7 @@ export function buildTerrainSnowLayer(
     }
     indices.push(start, start + 2, start + 1, start + 1, start + 2, start + 3);
   }
+  shadeManduckSnow(map, positions, colors);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));

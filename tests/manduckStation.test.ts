@@ -138,3 +138,15 @@ it('uses alternatives or leaves space instead of cloning a tiny high-detail prop
   expect(result.filter(s=>s.assetId==='desk')).toHaveLength(8);
   expect(result.filter(s=>s.assetId==='stand').length).toBeLessThanOrEqual(4);
 });
+
+it('seats the declared large signature at full scale as its own category, without spending a medium slot',()=>{
+  const long:Furnishing={...desk,assetId:'tasting',dimensions:[6.4,1.12,4.05],signature:true};
+  const area={...zone,cover:.09,target:[0,1,1] as [number,number,number]};
+  const floor:FloorBox[]=[];
+  const placed=furnishZone(room,area,[long,desk],floor,'island',3,0,[-16,0],0,undefined,undefined,checks(area));
+  expect(placed.filter(s=>s.assetId==='tasting')).toHaveLength(1);
+  expect(placed.filter(s=>s.assetId==='desk')).toHaveLength(1);
+  expect(floor.some(b=>Math.abs(4*b.dx*b.dz-6.4*4.05)<.001)).toBe(true);
+  expect(furnishZone(room,area,[long],[],'aisle',1,1,[-16,0],0,undefined,undefined,checks(area))).toHaveLength(1);
+  expect(furnishZone(room,zone,[long],[],'aisle',1,1,[-16,0],0,undefined,undefined,checks())).toHaveLength(0);
+});

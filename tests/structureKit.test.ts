@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyMap, normalizeMap, type MapAsset } from '../src/shared/map';
-import { changeStructureKit, structureKits, structureKitBrief } from '../src/shared/structureKit';
+import { changeStructureKit, structureKits, structureKitBrief, matchStructureKit } from '../src/shared/structureKit';
 import { renderFoundationAppearance } from '../src/client/mapEditor';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { assetSlots, withAssetSlots } from '../src/shared/mapAssetMetadata';
@@ -33,6 +33,39 @@ function plan(code=deck+stair, legacyApis=false, library=assets) {
   return normalizeMap(applyMapOperations(map,suggestion.operations));
 }
 describe('structure kits',()=>{
+  it('prefers dedicated finish sets only when both the scene and the complete kit match',()=>{
+    const library=[...family('stone','石宫'),...family('loft','谷仓'),...family('day','薄荷白瓷'),
+      ...family('spa','汤泉竹庭'),...family('stage','绛绒剧院')];
+    const choose=(theme:string)=>matchStructureKit(structureKits(library),theme)?.id;
+    expect(choose('小小宠物医院，有木质接待台')).toBe('kit-day');
+    expect(choose('温泉旅馆浴场')).toBe('kit-spa');
+    expect(choose('雨夜旧戏院')).toBe('kit-stage');
+    expect(choose('小小宠物医院，指定 kit-stone')).toBe('kit-stone');
+    expect(choose('酿酒修道院')).toBe('kit-loft');
+    expect(choose('古典博物馆')).toBe('kit-stone');
+    expect(matchStructureKit(structureKits(library.filter(a=>a.id!=='asset-day-1')),'诊所')?.id).toBe('kit-stone');
+  });
+
+  it('chooses the room palette before the first library row and treats script posts as optional',()=>{
+    const library=[...family('foundry','铸造厂'),...family('stone','石宫'),...family('loft','谷仓')];
+    const run=(manduckIntent:string,name='旧戏院')=>{
+      const map=createEmptyMap(name,'t',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+      map.assets=library;
+      const result=executeMapCodePlan('function plan(api){'+deck+'}',map,library,
+        {scope:'scene',promptMode:'main',legacyApis:false,manduckIntent});
+      return applyMapOperations(map,result.operations);
+    };
+    const theatre=run('红绒舞台和包厢');
+    expect(theatre.objects.find(o=>o.foundation)?.foundation?.kit).toBe('kit-loft');
+    expect(theatre.objects.some(o=>o.assetId?.endsWith('-3'))).toBe(false);
+    expect(run('请给夹层加四根柱子').objects.some(o=>o.assetId?.endsWith('-3'))).toBe(true);
+    expect(run('请不要立柱','宠物医院').objects.find(o=>o.foundation)?.foundation?.kit).toBe('kit-stone');
+    const brief=structureKitBrief(library,'宠物医院');
+    expect(brief).toContain('深蓝钢');
+    expect(brief).not.toContain('kit:"kit-foundry"');
+    expect(brief).not.toContain('posts:"corners"');
+  });
+
   it('keeps the author’s kit and accessory slot during semantic retagging',()=>{
     expect(withAssetSlots(iron[2],['rail','kit-wrong'])).toEqual(['role-structure','slot:rail','kit-iron','rail']);
     expect(assetSlots(iron[3])).toEqual(['post']);

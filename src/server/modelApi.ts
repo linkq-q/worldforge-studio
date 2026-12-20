@@ -60,6 +60,7 @@ export interface ChatApiOptions {
   reasoningLogPath?: string | false;
   traceStage?: string;
   maxAttempts?: 1 | 2 | 3;
+  retryConnectionOnly?: boolean;
 }
 
 /** A failed chat transport that still delivered model output to the caller. */
@@ -287,6 +288,18 @@ export async function refineModel(modelJson: unknown, description: string, optio
   throw new Error(errors.join(' | ') || '所有 refine provider 均失败');
 }
 
+// Only use this at the fetch boundary, before receiving a Response. A plain
+// "fetch failed", a reset or a backend's 5xx can follow a billable generation.
+const connectCodes = new Set(['ECONNREFUSED','ENETUNREACH','EHOSTUNREACH','ENOTFOUND','EAI_AGAIN','UND_ERR_CONNECT_TIMEOUT']);
+export function isConnectionFailure(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || isAbortError(error) || error instanceof ChatPartialResponseError) return false;
+  const cause = ('cause' in error && error.cause) || error;
+  if (cause instanceof AggregateError) return cause.errors.length > 0 && cause.errors.every(isConnectionFailure);
+  if (!cause || typeof cause !== 'object' || !('code' in cause)) return false;
+  return connectCodes.has(String(cause.code)) ||
+    (cause.code === 'ETIMEDOUT' && 'syscall' in cause && cause.syscall === 'connect');
+}
+
 export async function llmChat(messages: readonly ChatMessage[], options: ChatApiOptions = {}): Promise<string> {
   if (currentCodexRun()) {
     const stage = options.traceStage ?? 'chat';
@@ -322,7 +335,7 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
   });
   trace('chat.request', { startedAt, body: JSON.parse(String(init.body)) });
   let lastError: unknown;
-  const maxAttempts = options.maxAttempts ?? 3;
+  const maxAttempts = Math.min(options.maxAttempts ?? 3, options.retryConnectionOnly ? 2 : 3);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     options.signal?.throwIfAborted();
     const attemptStartedAt = Date.now();
@@ -333,9 +346,11 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
       detail: `请求 ${attempt}/${maxAttempts}`
     });
     let response: Response;
+    let receivedHeaders = false;
     let data: ChatApiResponse;
     try {
       response = await fetcher(url, init);
+      receivedHeaders = true;
       const streaming = String(response.headers.get('content-type')).includes('text/event-stream');
       trace('chat.headers', { attempt, status: response.status, contentType: response.headers.get('content-type'), elapsedMs: Date.now() - attemptStartedAt });
       if (response.ok) options.onProgress?.({
@@ -371,7 +386,8 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
     } catch (error) {
       trace('chat.attempt.error', { attempt, elapsedMs: Date.now() - attemptStartedAt, error, cancelled: options.signal?.aborted || isAbortError(error) });
       if (options.signal?.aborted || isAbortError(error)) throw error;
-      if (attempt === maxAttempts) {
+      if (options.retryConnectionOnly && receivedHeaders) throw error;
+      if (attempt === maxAttempts || (options.retryConnectionOnly && !isConnectionFailure(error))) {
         if (error instanceof ChatPartialResponseError) throw error;
         throw new Error('chat_service_unreachable');
       }
@@ -388,7 +404,7 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
       ? new ChatPartialResponseError(message, data.content)
       : new Error(message);
     trace('chat.attempt.rejected', { attempt, error });
-    if (!isRetryableChatResponse(data, response.status) || attempt === maxAttempts) throw error;
+    if (options.retryConnectionOnly || !isRetryableChatResponse(data, response.status) || attempt === maxAttempts) throw error;
     lastError = error;
     await abortableDelay(/overload|rate.?limit|server busy/i.test(data.error ?? '') ? attempt * 1000 : 300, options.signal);
   }

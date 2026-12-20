@@ -1496,6 +1496,20 @@ describe('map code planner', () => {
     expect(grouped.diagnostics).toEqual(expect.arrayContaining([
       expect.objectContaining({ code:'scene.program-incomplete', message:expect.stringContaining('重复族') })
     ]));
+    const hide = executeMapCodePlan(`function plan(api) {
+      for (let i = 0; i < 4; i++) {
+        api.place({assetId:'asset-core-'+i, position:[i*3-5,i%2?3:-3], groupId:'yard', layer:2});
+      }
+    }`, createEmptyMap(), assets, {
+      scope:'scene', promptMode:'main', requestMode:'generate', legacyApis:false, manduckIntent:'作业区',
+      levelDesign: JSON.stringify({
+        idea:'作业区分班', zones:[['yard','作业区',[0,0,18,18],0,[4,4,0],20],
+          ['bay','货台',[0,12,14,4],0,[1,2,0],14]],
+        routes:[['direct','fast','bay','yard',[]],['side','hide','bay','yard',[]]], watch:[0,0,0]
+      })
+    });
+    expect(hide.operations.filter(o => o.type === 'object.add' && o.object.designGroupId === 'yard')).toHaveLength(4);
+    expect(hide.diagnostics?.some(d => d.message.includes('重复族'))).toBe(false);
   });
 
   it('passes the optional user focal preference in the same Code request', async () => {

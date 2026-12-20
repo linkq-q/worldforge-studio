@@ -37,7 +37,7 @@ function deckColor(model: unknown) {
   return sum>0 ? mean.multiplyScalar(1/sum) : undefined;
 }
 
-export function structurePigments(model: unknown, top: MapFoundation['top'], board?: unknown, floorId?: string, surfaceId?: string) {
+export function structurePigments(model: unknown, top: MapFoundation['top'], board?: unknown, floorId?: string, surfaceId?: string, roomTint?: string) {
   const colors=paints(model);
   const {localBounds,parts}=inspectModelSpace(model);
   // A neutral grain image is a detail layer. Give it the same wood stain
@@ -49,9 +49,13 @@ export function structurePigments(model: unknown, top: MapFoundation['top'], boa
   // Outside, pale neutral steel easily clips under the game daylight preset.
   const floor=getMandalaMaterial(floorId);
   if (floor) base.lerp(new THREE.Color(floor.colors[0]),finish ? .22 : .44);
+  // Ceramic recipes can have a palette but no texture ID. Their upper
+  // storeys should not inherit the neutral, outdoor steel exposure limit.
+  const tint=roomTint && /^#[\da-f]{6}$/i.test(roomTint) ? new THREE.Color(roomTint) : undefined;
+  if (tint && !floor) base.lerp(tint, .9);
   const peak=Math.max(base.r,base.g,base.b);
   const neutral=peak-Math.min(base.r,base.g,base.b)<.13;
-  const ceiling=neutral ? (floor ? .24 : .095) : (floor ? .43 : .4);
+  const ceiling=tint && !floor ? .39 : neutral ? (floor ? .24 : .095) : (floor ? .43 : .4);
   if (peak>ceiling) base.multiplyScalar(ceiling/peak);
   for(const part of parts) {
     const color=part.nodeId && colors.get(part.nodeId);
@@ -60,7 +64,11 @@ export function structurePigments(model: unknown, top: MapFoundation['top'], boa
     if (top==='level') {
       // Tone down repeated inlays on tiled surfaces without repainting the side rails.
       if (part.max[1]>=localBounds.max[1]-.04) {
-        color.lerp(base,Math.min(width,depth)<.18 || (neutral && peak>.35) ? .8 : .63);
+        const seam=Math.min(width,depth)<.18;
+        color.lerp(base,tint ? (seam ? .96 : .9) : seam || (neutral && peak>.35) ? .8 : .63);
+      } else if (tint && width*depth>(localBounds.max[0]-localBounds.min[0])*(localBounds.max[2]-localBounds.min[2])*.3) {
+        // Only the broad soffit shares the stain. Keep trim, braces and hardware.
+        color.lerp(base,.64);
       }
     } else if (width>(localBounds.max[0]-localBounds.min[0])*.56 && depth>.13) {
       color.lerp(base,top==='slope' ? .99 : .94);

@@ -1,5 +1,6 @@
 import { TERRAIN_MIN_HEIGHT, type EditableMap } from '../shared/map';
 import { MANDUCK_STANDING } from '../shared/manduckGameplay';
+import { canShapeManduckGround, manduckTerrainForms } from './manduckTerrainForms';
 import type { MapOperation } from '../shared/mapOperations';
 import { normalizeTerrainRegion } from '../shared/terrainGeneration';
 import { isTerraceTerrain } from '../shared/terrainTerrace';
@@ -8,8 +9,14 @@ import { MAX_VISUAL_ZONES, visualZoneWeight, type SceneVisualZone } from '../sha
 const underlayId = 'manduck:ground-base';
 const snow = /雪|冰川|极地|snow|glacier|ski\b/i;
 const sand = /沙漠|沙丘|沙滩|海滩|荒漠|desert|dune|beach/i;
+const eroded = /红岩|赤岩|风蚀|戈壁|红土|砂岩|badlands|sandstone|red rock/i;
+const green = /草地|草原|草坪|树林|森林|绿洲|茶园|grass|forest|meadow/i;
 const hardscape = /滑板|船坞|厂区|机场|街区|车站|港口|赛车场|工业|skate|dock|factory|airport/i;
 const mountain = /山地|高山|山顶|山坡|山脊|高原|峡谷|山谷|梯田|悬崖|滑雪|峭壁|alpine|mountain|valley|canyon|ski\b/i;
+export function hasSportSurface(theme: string) {
+  return /滑雪|雪场|滑板|滑道|轮滑|滑行|雪橇|自行车|速降|跑酷|赛道|极限运动|skate|ski\b|bmx|downhill|snowboard/i.test(theme);
+}
+
 const flat = /平地|全平|平坦|无高差|不要高差|flat (?:ground|terrain)/i;
 
 // These are suggestions for a brief, not changes to authored zone elevations.
@@ -18,26 +25,38 @@ export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan
   const [w,h,d] = map.box.size;
   const intent = theme || map.name;
   const limit = Math.floor(Math.min(h-MANDUCK_STANDING.height-1.5, Math.max(w,d)/6));
-  const target = Math.min(limit, mountain.test(intent) ? 6 : hardscape.test(intent) ? 3 : 4);
+  const target = Math.min(limit, mountain.test(intent) ? 10 : hardscape.test(intent) ? 3 : 4);
   const terrace = isTerraceTerrain(map);
+  const top = Math.floor(h-MANDUCK_STANDING.height-.5)+.5;
+  const natural = !flat.test(intent) && canShapeManduckGround(map, intent);
   const dx = +(w/(map.terrain.resolutionX-1)).toFixed(3);
   const dz = +(d/(map.terrain.resolutionZ-1)).toFixed(3);
   const advice = flat.test(intent) || target < 2 ? '尊重平地或小场地的尺度，不强制做山。'
-    : `因题选择地形。建议可用低区与高区相差 ${target-1}–${target} 米，明确的用户要求优先。高、低地各留一片能追逐的活动面，避免用尖峰或屋顶凑高差。沿地势错开坡脚、半坡、顶端，坡道每升 1 米留约 2.5 米水平长度，并预留上下平台。主通道能步行，另一路借高低差改变视线或截击时机。`;
-  if (stage==='plan') return advice+(terrace?' 地标地面标高取 n+0.5，n 为非负整数。高差较大时分段落到中间活动区。':'');
+    : `因题选择地形。建议可用低区与高区相差 ${target-1}–${target} 米，明确的用户要求优先。高、低地各留一片能追逐的活动面，避免用尖峰或屋顶凑高差。沿地势错开山脚、中段与峰顶，留不同方向的落脚区，借高低差改变视线和截击时机。坡面融入地形，别在山体外贴机械斜板。`;
+  const service = natural && hasSportSurface(intent);
+  if (stage==='plan') return advice + (service
+    ? ' 主滑行面要连贯，经过服务区一侧，留出能并排放下主楼和一组相关设施的整块缓台。别让多条滑道、缆车和分区通道一起切碎它。'
+    : '') + (natural ? ' 以弯曲主轴组织山脊、坡谷或碗池，活动面错开，给建筑留整片缓顶。' : '') + (terrace?` 地标地面标高取 n+0.5，n 为非负整数，最高 ${top} 米。高差较大时分段落到中间活动区。`:'');
   return [
     advice,
-    terrace ? `地表标高是 n+0.5 米，n 可超过 2。用 api.relief({baseY:0.5,shelves:[{y:2.5,region:{kind:"polygon",points:[[x,z],...]}}]}) 在铺地和放置之前一次定义多块绝对标高的台地，后者覆盖前者。相邻台地宜每段升 1–2 米。采样格从地图最小 X/Z 起，间距 ${dx}/${dz} 米。坡顶对齐相邻采样点中点以避开竖壁，使用 api.environmentSample 实测坡口。` : '',
+    natural ? '连续地形在空白场地先调一次 api.relief({baseY:1.5,forms:[{kind:"ridge",points:[[-20,10.5,-21],[0,10.5,-22],[19,9,-16]],width:36},{kind:"run",points:[[0,10.5,-22],[12,5.5,-4],[21,1.5,18]],width:8}]})，与 shelves 二选一，先造地再铺装和布置。按场地改坐标，forms 最多 12 项，山脊与坡道合计最多 132 段，轴点 [x,绝对标高,z]，相邻点水平间距至少 1m。山脊中间四成为宽顶，站房沿等高段，测四角落地。雪道沿山势弯降，width 是净宽，纵坡每升降 1m 水平留 3m 以上。碗池用 {kind:"bowl",center:[x,z],size:[宽,深],y:池底标高}，baseY 高于池底，可交叠成双池。运动场地的自动组团避开池底和滑道中线；区域给池缘和两侧留足平地。旗门用分立旗杆各自落地，护网用沿等高线的短段，索道不用另加独立塔。按主题选形，别用横贯全图的层层台地代替。' : '',
+    terrace ? `台阶地表标高是 n+0.5 米，n 可超过 2。baseY 和每个 shelf.y 上限 ${top} 米，最外沿装饰山峰也必须留 1.8 米净空。用 api.relief({baseY:0.5,shelves:[{y:2.5,region:{kind:"polygon",points:[[x,z],...]}}]}) 在铺地和放置之前一次定义多块绝对标高的台地，后者覆盖前者。按用途交替宽窄落脚面和陡壁。采样格从地图最小 X/Z 起，间距 ${dx}/${dz} 米。使用 api.environmentSample 实测起跳与落脚处。` : '',
+    service ? '先按主建筑地基外沿与整组设施实际占地留平地，滑行面和进出通道贴侧边。空间窄时选同用途的小车、窄台，按真实尺度配组。' : '',
     hardscape.test(intent) ? '运动面宜用原生 concrete。mandala-alchemy-stone 是深绿色样，不适合灰色混凝土。' : '',
-    '底色由本地补齐。用有重叠的地表形状衔接坡脚、岸边与活动区，不照搬分区矩形；专项铺装和道路在上层。'
+    '底色由本地补齐。只给局部功能面、坡脚、岸边和道路铺装，随地形收放、相互搭接，不照搬分区矩形或整幅平行色带。'
   ].filter(Boolean).join(' ');
 }
 
 // The same absolute elevations are used by the brief and script. A terrace
 // stores the integer below its walking surface. Its renderer handles the rim.
-export function manduckRelief(map: EditableMap, input: unknown): Extract<MapOperation,{type:'terrain.set'}> {
+export function manduckRelief(map: EditableMap, input: unknown, prompt?: string): Extract<MapOperation,{type:'terrain.set'}> {
+  const form = input as { baseY?: unknown; shelves?: unknown; forms?: unknown };
+  if (form?.forms !== undefined) {
+    if (prompt === undefined || form.shelves !== undefined || !canShapeManduckGround(map, prompt))
+      throw new Error('relief_forms_require_new_empty_ground');
+    return { type: 'terrain.set', terrain: manduckTerrainForms(map, form) };
+  }
   if (map.sceneMode !== 'outdoor' || !isTerraceTerrain(map)) throw new Error('relief_requires_outdoor_terraces');
-  const form = input as { baseY?: unknown; shelves?: unknown };
   if (!Array.isArray(form?.shelves) || form.shelves.length<1 || form.shelves.length>32)
     throw new Error('relief_requires_1_to_32_shelves');
   const [width,height,depth] = map.box.size;
@@ -48,6 +67,7 @@ export function manduckRelief(map: EditableMap, input: unknown): Extract<MapOper
   };
   const { resolutionX:nx, resolutionZ:nz } = map.terrain;
   const heights=map.terrain.heights.slice();
+  const closeEdges = prompt !== undefined && canShapeManduckGround(map, prompt);
   if (form.baseY!==undefined) heights.fill(level(form.baseY));
   for (const shelf of form.shelves) {
     const y=level(shelf?.y);
@@ -56,7 +76,11 @@ export function manduckRelief(map: EditableMap, input: unknown): Extract<MapOper
     let written=0;
     for (let j=0;j<nz;j++) for (let i=0;i<nx;i++) {
       const x=(i/(nx-1)-.5)*width, z=(j/(nz-1)-.5)*depth;
-      if (visualZoneWeight(mask,x,z,.001)<=0) continue;
+      // Polygon masks fade to zero exactly at an edge. A shelf drawn to the
+      // map boundary must not leave a one-vertex trench around the scene.
+      const rim = closeEdges && region.kind === 'polygon' && (i===0 || j===0 || i===nx-1 || j===nz-1);
+      const inset = rim ? 1 - 1e-6 : 1;
+      if (visualZoneWeight(mask,x*inset,z*inset,.001)<=0) continue;
       heights[j*nx+i]=y;
       written++;
     }
@@ -84,12 +108,15 @@ function substrate(map: EditableMap, intent: string): { floor: string; zone: Pic
     return {floor:'#cbb684',zone:{tags:['sand']}};
   if (hardscape.test(intent) || dominant('paving'))
     return {floor:'#96948b',zone:{tags:['rocky'],materialId:'mandala-alchemy-stone-marble'}};
+  if (eroded.test(intent) && !green.test(intent))
+    return {floor:'#c3845c',zone:{tags:['sand']}};
   return {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}};
 }
 
 // Only append to the completed first-generation operation list. Prepending a
 // zone in the visual data lets later authored finishes mask it in draw order.
-export function manduckGroundBase(map: EditableMap, theme: string): MapOperation[] {
+export function manduckGroundBase(map: EditableMap, theme: string,
+  bowls:readonly {center:[number,number];size:[number,number]}[]=[]): MapOperation[] {
   const {zones}=map.visualSemantics;
   if (map.sceneMode!=='outdoor' || map.box.colors.floor.toLowerCase()!=='#3b4741' || zones.some(z=>z.id===underlayId))
     return [];
@@ -98,8 +125,20 @@ export function manduckGroundBase(map: EditableMap, theme: string): MapOperation
   const ground: SceneVisualZone={
     id:underlayId,center:[0,0],radius:Math.max(w,d),intensity:.82,...zone
   };
+  const layers=[ground,...zones];
+  if (!map.paintStrokes.length && !map.waterBodies.length && !map.renderSchemeId) {
+    for (const [i,{center,size}] of bowls.entries()) {
+      if (layers.length>=MAX_VISUAL_ZONES) break;
+      if (Math.min(...size)<5 || Math.abs(center[0])+size[0]/2>w/2 || Math.abs(center[1])+size[1]/2>d/2) continue;
+      const points=Array.from({length:48},(_,j):[number,number]=>[
+        center[0]+size[0]*.5*Math.cos(j*Math.PI/24),center[1]+size[1]*.5*Math.sin(j*Math.PI/24)
+      ]);
+      layers.push({id:'manduck:bowl-'+i,marking:'skate-bowl',center,radius:Math.max(...size)/2,
+        region:{kind:'polygon',points},intensity:1,tags:['paving']});
+    }
+  }
   return [{
     type:'map.update', colors:{floor},
-    ...(zones.length<MAX_VISUAL_ZONES ? {visualSemantics:{...map.visualSemantics,zones:[ground,...zones]}} : {})
+    ...(zones.length<MAX_VISUAL_ZONES ? {visualSemantics:{...map.visualSemantics,zones:layers}} : {})
   }];
 }

@@ -39,6 +39,17 @@ it('preserves unselected ground, rejects invalid levels and does not grade indoo
   expect(()=>manduckRelief(m,{shelves:[{y:3.5,region:upland}]})).toThrow();
 });
 
+it('distinguishes eroded dry land from a green valley or an explicit grass floor',()=>{
+  for(const theme of ['红岩峡谷','红土采石营','风蚀观星营','戈壁前哨','赤色砂岩大峡谷']){
+    const m=plain(),next=applyMapOperations(m,manduckGroundBase(m,theme));
+    expect(next.visualSemantics.zones[0].tags,theme).toEqual(['sand']);
+  }
+  for(const theme of ['峡谷森林','峡谷茶园','红岩峡谷，底色用草坪','山谷公园']){
+    const m=plain(),next=applyMapOperations(m,manduckGroundBase(m,theme));
+    expect(next.visualSemantics.zones[0].tags,theme).toEqual(['grass']);
+  }
+});
+
 it('inserts a theme underlay below existing finishes, even without relief, and keeps walk geometry',()=>{
   const m=applyMapOperations(plain(),[{type:'terrain.surface',surface:'soil',materialId:'mandala-farm-earth',
     zoneId:'yard', region:{kind:'circle',x:1,z:1,radius:5}}]);
@@ -81,6 +92,16 @@ it('keeps layout tool syntax separate from the plan and avoids green hardware on
   expect(manduckTerrainBrief(m,'滑雪站')).toContain('api.relief');
   const next=applyMapOperations(m,manduckGroundBase(m,'街头滑板公园'));
   expect(next.visualSemantics.zones[0].materialId).not.toBe('mandala-alchemy-stone');
+});
+
+it('allocates space for each service group before routing the run, without imposing snow or sport on another scene', () => {
+  const map = plain();
+  for (const theme of ['山顶滑雪节','街头滑板公园','林间山地自行车赛']) {
+    expect(manduckTerrainBrief(map,theme,'plan')).toContain('服务区一侧');
+    expect(manduckTerrainBrief(map,theme)).toContain('地基外沿');
+  }
+  expect(manduckTerrainBrief(map,'麦田农庄','plan')).not.toContain('服务区一侧');
+  expect(manduckTerrainBrief(map,'必须平坦的滑板场')).not.toContain('地基外沿');
 });
 
 it('does not spread a small local patch of snow across a whole garden',()=>{

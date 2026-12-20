@@ -20,7 +20,7 @@ function fixture(){
     modelJson:{nodes:[{id:'panel',mesh:{type:'box',params:{width:1,height:1,depth:1},color:0x996633}}]},
     colliderPlan:{version:1,boxes:[],sourceMeshCount:1,candidateCount:1,fallbackUsed:false}
   };
-  map.assets=[one];
+  map.assets=[one,{...one,id:'lit',light:{kind:'point',color:'#ffd59a',intensity:9,range:17,offset:[0,.55,0]}}];
   const at=(id:string,name:string,position:Vec3,size:Vec3,yaw:number,roomOpeningId?:string):MapObject=>({
     id,name,parentId:null,assetId:'solid',heightMode:'fixed',visible:true,locked:false,
     roomOpeningId,transform:{position,scale:[1,1,1],size,rotation:[0,yaw,0]}
@@ -31,6 +31,15 @@ function fixture(){
     at('door','entry',[7.92,0,0],[3,3,.3],-Math.PI/2,'exit'),
     at('plate','科室灯牌',[3,4.25,5.8],[2.55,1.35,.18],Math.PI),
     at('ring','救生圈',[7.8,1.45,3],[.86,.86,.17],-Math.PI/2),
+    at('banner','葡萄挂旗',[-2,5,5.76],[1.3,2.5,.2],Math.PI),
+    at('clock','总站大钟',[7.72,5,-3],[3.1,3.1,.38],-Math.PI/2),
+    at('lamp','吊灯',[0,7,1],[1.3,1.84,1.3],0),
+    at('beam','墨绿通梁',[0,8,-1],[14,.8,.4],0),
+    {...at('bar','绿梁灯架',[0,6.79,-3],[11.2,2.05,.68],0),assetId:'lit'},
+    {...at('loose','绿梁灯架',[0,6.14,-4],[11.2,2.05,.68],0),assetId:'lit'},
+    at('prop','展示货架',[3,6.79,-1],[1,2.05,.68],0),
+    at('low','吊灯展品',[2,2,-2],[1.3,1.84,1.3],0),
+    at('free','挂旗',[0,5,2],[1.3,2.5,.2],Math.PI),
     at('cabinet','药柜',[5,0,5.5],[2,3,.67],Math.PI),
     at('thick','招牌柜',[5,3.8,5.48],[2,2,.72],Math.PI),
     at('freestanding','灯牌',[1,0,5.8],[2,1,.18],Math.PI),
@@ -56,8 +65,8 @@ it('cuts only the attachments of near walls, including instances sharing one bat
     camera.position.set(12,10,10);
     r.setRoomWallDisplayMode('cutaway',camera);
     expect(visible('__room__:south')).toBe(false);
-    for(const id of ['A','door','plate','ring'])expect(visible(id),id).toBe(false);
-    for(const id of ['B','cabinet','thick','freestanding','away','side'])expect(visible(id),id).toBe(true);
+    for(const id of ['A','door','plate','ring','banner','clock','lamp','beam','bar'])expect(visible(id),id).toBe(false);
+    for(const id of ['B','cabinet','thick','freestanding','away','side','free','low','loose','prop'])expect(visible(id),id).toBe(true);
     r.update(.016,camera,100);
     expect(picks(r)).not.toContain('A');
     expect(picks(r)).toContain('B');
@@ -66,12 +75,17 @@ it('cuts only the attachments of near walls, including instances sharing one bat
     expect(visible('A')).toBe(true);
     expect(visible('B')).toBe(false);
     expect(visible('door')).toBe(true);
+    expect(visible('clock')).toBe(true);
+    expect(visible('lamp')).toBe(false);
     expect(picks(r)).toContain('A');
     expect(picks(r)).not.toContain('B');
     for(const mode of ['half','hidden','full'] as const){
       r.setRoomWallDisplayMode('cutaway',camera);
       r.setRoomWallDisplayMode(mode,camera);
       expect(visible('B')).toBe(true);
+      expect(visible('lamp')).toBe(true);
+      expect(visible('beam')).toBe(true);
+      expect(visible('bar')).toBe(true);
       expect(picks(r)).toContain('B');
     }
     expect(JSON.stringify(map)).toBe(before);

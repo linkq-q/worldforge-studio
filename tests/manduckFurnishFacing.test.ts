@@ -1,0 +1,90 @@
+import { expect, it } from 'vitest';
+import { createEmptyMap } from '../src/shared/map';
+import type { ManduckZone } from '../src/shared/manduckPlan';
+import { furnishZone, type FloorBox, type Furnishing, type FurnishInput } from '../src/server/manduckFurnish';
+import { compileManduckSpace } from '../src/server/manduckSpace';
+import { furnishOutdoorZone } from '../src/server/manduckOutdoor';
+
+const zone: ManduckZone = {
+  id:'hall',name:'大厅',x:0,z:0,width:28,depth:20,y:0,target:[18,14,0],cover:.3
+};
+const desk: Furnishing = {assetId:'counter',role:'host',dimensions:[3.2,1.1,1.8]};
+const seat: Furnishing = {assetId:'seat',companion:true,role:'seat',hosts:['counter'],dimensions:[.72,.95,.6]};
+const back: Furnishing = {assetId:'locker',backing:true,role:'screen',hosts:['counter'],dimensions:[2.6,2,.8]};
+type Point = [number,number];
+
+function solve(pattern:FurnishInput['pattern'],face:Point|undefined,items=[desk],outdoor=false,count=9) {
+  const room:[number,number,number]=pattern==='wall'?[28,8,20]:[36,8,26];
+  const mode=outdoor?'outdoor':'indoor';
+  const map=createEmptyMap('会场','test',room,'voxel',mode,outdoor?undefined:room);
+  map.seed=93;
+  const space=compileManduckSpace({idea:'hall',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},mode);
+  const boxes:FloorBox[]=[],work:FloorBox[]=[],notes:string[]=[];
+  const sites=(outdoor?furnishOutdoorZone:furnishZone)(map,zone,items,boxes,pattern,count,0,[-16,0],3,
+    b=>work.push(b),s=>notes.push(s),{space,physical:[],explicitCount:true,limitRepeats:true,face});
+  return {sites,hosts:sites.filter(s=>!s.companion&&!s.backing),boxes,work,notes};
+}
+
+it.each(['aisle','island'] as const)('orients every %s row across the common sightline, leaving the front approach clear', pattern => {
+  for (const [tx,tz,yaw] of [[21,1,Math.PI/2],[-21,0,-Math.PI/2],[2,-22,Math.PI],[1,22,0]]) {
+    const {hosts,boxes,work}=solve(pattern,[tx,tz]);
+    expect(hosts).toHaveLength(9);
+    const xAxis=Math.abs(tx)>Math.abs(tz);
+    const rows=new Set(hosts.map(s=>s.position[xAxis?0:1]));
+    expect(rows.size).toBeGreaterThan(1);
+    expect(rows.size).toBeLessThan(hosts.length);
+    for (const [i,s] of hosts.entries()) {
+      expect(s.rotationY).toBeCloseTo(yaw);
+      expect(boxes[i].dx).toBeCloseTo((xAxis?1.8:3.2)/2);
+      expect(boxes[i].dz).toBeCloseTo((xAxis?3.2:1.8)/2);
+      const [x,z]=s.position;
+      expect(work[i].x).toBeCloseTo(x+Math.sin(yaw)*1.52);
+      expect(work[i].z).toBeCloseTo(z+Math.cos(yaw)*1.52);
+    }
+    for (const b of boxes) for (const w of work)
+      expect(Math.abs(b.x-w.x)>=b.dx+w.dx-1e-6 || Math.abs(b.z-w.z)>=b.dz+w.dz-1e-6).toBe(true);
+  }
+});
+
+it('keeps backing behind the selected host and faces the seat toward the host', () => {
+  const {sites,hosts}=solve('stall',[-24,0],[desk,seat,back],false,5);
+  expect(sites.some(s=>s.backing)).toBe(true);
+  expect(sites.some(s=>s.companion)).toBe(true);
+  for (const s of sites.filter(s=>s.backing)) {
+    expect(s.rotationY).toBeCloseTo(-Math.PI/2);
+    expect(hosts.some(h=>h.position[1]===s.position[1] && h.position[0]<s.position[0])).toBe(true);
+  }
+  for (const s of sites.filter(s=>s.companion)) {
+    expect(hosts.some(h=>{
+      const dx=h.position[0]-s.position[0],dz=h.position[1]-s.position[1];
+      return Math.hypot(dx,dz)<2.5 && Math.abs(Math.sin(s.rotationY)*dx+Math.cos(s.rotationY)*dz-Math.hypot(dx,dz))<1e-5;
+    })).toBe(true);
+  }
+});
+
+it('does not turn a fixed front, reverse a second row, or fall back to the perpendicular axis', () => {
+  const fixed = [{...desk,fixed:true}];
+  const denied=solve('island',[21,0],fixed);
+  expect(denied.hosts).toHaveLength(0);
+  expect(denied.notes.join('')).toContain('朝向');
+  expect(solve('island',[0,23],fixed).hosts).toHaveLength(9);
+  const inner=solve('aisle',[4,0]);
+  expect(inner.hosts.length).toBeGreaterThan(1);
+  expect(inner.hosts.every(s=>s.rotationY===Math.PI/2 && s.position[0]+.9<=4)).toBe(true);
+});
+
+it('respects a shared direction outdoors and keeps an unrequested room free to face its own aisle', () => {
+  const {hosts,work}=solve('yard',[0,-20],[desk],true);
+  expect(hosts).toHaveLength(9);
+  expect(hosts.every(h=>h.rotationY===Math.PI)).toBe(true);
+  expect(work).toHaveLength(9);
+  const normal=solve('aisle',undefined);
+  expect(new Set(normal.hosts.map(h=>h.rotationY)).size).toBeGreaterThan(1);
+  expect(normal).toEqual(solve('aisle',undefined));
+});
+
+it('keeps a directional wall group on the matching wall', () => {
+  const {hosts}=solve('wall',[20,0],[desk],false,3);
+  expect(hosts).toHaveLength(3);
+  expect(hosts.every(h=>h.rotationY===Math.PI/2 && h.position[0]<0)).toBe(true);
+});

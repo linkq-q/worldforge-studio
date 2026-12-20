@@ -1,3 +1,4 @@
+import { normalizeUniqueObjects } from '../shared/manduckUnique';
 import type { MapCatalog } from '../shared/experiments';
 import { isPerimeterId, perimeterRequest, perimeterStyle, syncPerimeter } from '../shared/manduckPerimeter';
 import * as THREE from 'three';
@@ -508,6 +509,7 @@ class MapEditor {
   private developerRenderCategory: RenderInspectorCategoryId = 'lighting';
   private mapAiPrompt = '';
   private mapAiFocusPrompt = '';
+  private mapAiUniqueInput?: {mapId: string; text: string};
   private mapAiLastFailure: { detail: string; mode: 'generate' | 'refine'; retainedCandidate: boolean; replayAvailable?: boolean; quick?: boolean } | null = null;
   private mapAiReplayToken: string | null = null;
   private mapLayoutPrompt = '';
@@ -1477,6 +1479,7 @@ class MapEditor {
         if (plan && isBrowserMapPlanCurrent(savedMap, plan)) {
           this.mapAiPrompt = plan.prompt;
           this.mapAiFocusPrompt = plan.options.focusPrompt;
+          this.mapAiUniqueInput = {mapId: savedMap.id, text: normalizeUniqueObjects(plan.options.uniqueObjects).join('、')};
           this.mapAiMinNewAssets = plan.options.minNewAssets;
           this.mapAiMaxNewAssets = plan.options.maxNewAssets;
           this.mapAiDraftDensity = plan.suggestion.codePlan?.density?.per100m2 ?? DRAFT_DENSITY_PRESETS[0];
@@ -1887,6 +1890,12 @@ class MapEditor {
     if (map.sceneMode === 'indoor' || (map.sceneMode === 'outdoor' && this.mapAiUseSceneAgent)) return this.mapAiGameplayProfile;
   }
 
+  private uniqueObjectsFor(map: EditableMap): string[] | undefined {
+    if (this.gameplayProfile(map) !== 'manduck' || this.mapAiUniqueInput?.mapId !== map.id) return;
+    const items = normalizeUniqueObjects(this.mapAiUniqueInput.text);
+    return items.length ? items : undefined;
+  }
+
   private renderMapAiPanel(): void {
     const host = this.app.querySelector<HTMLElement>('#map-ai-panel');
     const layoutHost = this.app.querySelector<HTMLElement>('#map-layout-panel');
@@ -1939,6 +1948,11 @@ class MapEditor {
             </select>
           </label>
           <p class="empty inspector-note">${this.mapAiGameplayProfile === 'manduck' ? '生成单份方案，额外调用一次规划模型。' + (map.sceneMode === 'outdoor' && this.mapAiCodeRevisionMode !== 'first-pass' ? '确认后另生成一个主题围栏单体，整圈不计入密度。' : '') : '直接生成场景，无额外策划调用。'}</p>
+        ` : ''}
+        ${compositionAvailable && this.gameplayProfile(map) === 'manduck' ? `
+          <label for="map-ai-unique-objects">不希望重复的物件（选填）</label>
+          <textarea id="map-ai-unique-objects" rows="1" maxlength="300" placeholder="例如，钟楼、风车、售票亭" ${this.state.busy || this.pendingCodeSuggestion || suggestion ? 'disabled' : ''}>${escapeHtml(this.mapAiUniqueInput?.mapId === map.id ? this.mapAiUniqueInput.text : '')}</textarea>
+          <p class="empty inspector-note">用顿号、逗号或换行分隔。每类全图最多一件，同款变体合并计算。</p>
         ` : ''}
         ${this.mapAiDensityEnabled(map) && compositionAvailable ? `
           <label class="field compact"><span>初始物件密度</span>
@@ -2202,6 +2216,9 @@ class MapEditor {
       if (quickButton) quickButton.disabled = blocked || !hasRefinableMapContent(map);
       host.querySelectorAll<HTMLButtonElement>('#generate-world-ai, #generate-world-whitebox, #generate-terrain-program, #generate-terrain-recipe')
         .forEach(button => {button.disabled = blocked || Boolean(this.mapAiSuggestion) || (!map.world && !isCompositionEmptyMap(map));});
+    });
+    host.querySelector<HTMLTextAreaElement>('#map-ai-unique-objects')?.addEventListener('input', (event) => {
+      this.mapAiUniqueInput = {mapId: map.id, text: (event.target as HTMLTextAreaElement).value};
     });
     host.querySelector<HTMLInputElement>('#map-ai-focus-prompt')?.addEventListener('input', (event) => {
       this.mapAiFocusPrompt = (event.target as HTMLInputElement).value;
@@ -2930,6 +2947,7 @@ class MapEditor {
         preview: this.codePlanPreviewPayload,
         options: {
           focusPrompt: this.mapAiFocusPrompt,
+          uniqueObjects: this.uniqueObjectsFor(map),
           minNewAssets: this.mapAiMinNewAssets,
           maxNewAssets: this.mapAiMaxNewAssets,
           reuseExistingAssets: pending.reuseExistingAssets,
@@ -3208,6 +3226,7 @@ class MapEditor {
             codeSpatialPolicy: this.mapAiCodeSpatialPolicy,
             objectsPer100m2: this.mapAiDensityEnabled(map) ? this.mapAiDraftDensity : undefined,
             gameplayProfile: this.gameplayProfile(map),
+            uniqueObjects: this.uniqueObjectsFor(map),
             planOnly: true
           }),
           signal: controller.signal
@@ -3326,6 +3345,7 @@ class MapEditor {
             approvedCompositionPlan,
             approvedCode,
             gameplayProfile: mode === 'generate' ? this.gameplayProfile(map) : undefined,
+            uniqueObjects: mode === 'generate' ? this.uniqueObjectsFor(map) : undefined,
             levelDesign: approvedCode && this.gameplayProfile(map) === 'manduck' ? this.pendingCodeSuggestion?.codePlan?.levelDesign : undefined,
             objectsPer100m2: mode === 'generate' && this.mapAiDensityEnabled(map)
               ? (approvedCode ? this.pendingCodeSuggestion?.codePlan?.density?.per100m2 : this.mapAiDraftDensity)
