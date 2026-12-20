@@ -2217,6 +2217,7 @@ function executeMapCodePlanInternal(
   const isUpper = (y:number) => isManduckDraft && !!indoorRoom && y > indoorRoom.position[1]+.5;
   const furnished: FloorBox[] = [];
   const beside = new Map<string, Set<string>>();
+  type NestInput = Omit<NestRequest,'host'> & {host:string | string[]};
   const nests:NestRequest[]=[];
   const hanging:HangingRequest[]=[];
   const stationCounts=new Map<string,number>();
@@ -3856,14 +3857,18 @@ function executeMapCodePlanInternal(
       record('hang');
       hanging.push({zone:req.zone,wall:req.wall,assetId:libraryId(req.assetId),count:typeof req.count==='number'?req.count:1});
     },
-    nest(input:NestRequest | NestRequest[]) {
+    nest(input:NestInput | NestInput[]) {
       if(!isManduckDraft)return;
       record('nest');
       for(const req of (Array.isArray(input)?input:[input]).slice(0,32)){
         if(nests.length>=96)break;
-        if(!req||typeof req.host!=='string'||!req.host||!Array.isArray(req.items))continue;
-        const items = req.items.slice(0,8).filter(id=>typeof id==='string'&&!!id).map(libraryId);
-        nests.push({host:libraryId(req.host),items,at:req.at,zone:typeof req.zone==='string'?req.zone:undefined,decor:req.decor===true});
+        if(!req||!req.host||!Array.isArray(req.items))continue;
+        const items=req.items.slice(0,8).filter(id=>typeof id==='string'&&!!id).map(libraryId);
+        const hosts=Array.isArray(req.host)?req.host:[req.host];
+        for(const host of hosts.slice(0,12)){
+          if(typeof host!=='string'||!host||nests.length>=96)continue;
+          nests.push({host:libraryId(host),items,at:req.at,zone:typeof req.zone==='string'?req.zone:undefined,decor:req.decor===true});
+        }
       }
     },
     compose(groups: FurnishInput[]): string[] {

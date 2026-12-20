@@ -200,7 +200,7 @@ it('binds requests after all stations even when written first, and never sends a
     ]
   });
   const code = `function plan(api){
-  api.nest([{host:'work',items:['a','b','missing']},{host:'bench',at:'seat',items:['b']}]);
+  api.nest([{host:['work','bench'],items:['a','b','missing']},{host:'bench',at:'seat',items:['b']}]);
   api.compose([{zone:'g',pattern:'aisle',series:true,signature:'work',items:['work'],count:10}]);
  }`;
   const result = executeMapCodePlan(code, m, assets, {
@@ -364,4 +364,68 @@ it('builds only the chosen extras, preserving the intended seating axis when its
   expect(result.diagnostics?.some((d) => d.code === 'asset.generation-degraded' && /语法|解析/.test(d.message))).toBe(
     true
   );
+});
+
+it('gives usable broad counters variety while preserving blank carriers on every reshuffle', () => {
+  const m = hall('work', 8);
+  m.assets = [...assets, asset('new', [[0, 0, 0, 0.31, 0.32, 0.31]])];
+  const additions = fillSurfaces(m, [plan(m, 'top', ['a', 'b', 'new'])], 144, 40);
+  const hosts = new Set(additions.map((o) => o.parentId));
+  expect(additions.length).toBeGreaterThanOrEqual(10);
+  expect(hosts.size).toBeLessThan(8);
+  expect(new Set(additions.map((o) => [o.parentId, o.assetId].join())).size).toBe(additions.length);
+  m.objects.push(...additions);
+  for (const seed of [45, 246]) {
+    m.objects = shuffleDressing(m, seed);
+    expect(new Set(m.objects.filter(isAutomaticDetail).map((o) => o.parentId)).size).toBeLessThan(8);
+  }
+});
+
+it('shares a small allowance between activities before adding depth and keeps new storage out of routes', () => {
+  const m = hall('work', 2);
+  const groups = m.objects.map((o) => ({ ...plan(m), hosts: [o.id] }));
+  const first = fillSurfaces(m, groups, 3, 2);
+  expect(new Set(first.map((o) => o.parentId)).size).toBe(2);
+  const b = hall('bay');
+  b.guides = [
+    {
+      id: 'path',
+      name: 'passage',
+      width: 1.6,
+      points: [
+        [-23, 2],
+        [-23, 8]
+      ],
+      curve: 'polyline',
+      closed: false,
+      tags: ['route']
+    }
+  ];
+  const boxes = fillSurfaces(b, [plan(b, 'under')], 13, 8);
+  expect(boxes).toHaveLength(2);
+  expect(boxes.every((o) => o.transform.position[0] > 0.65)).toBe(true);
+});
+
+it('keeps a requested countertop on the rim and reserves the lower bowl for explicit contents', () => {
+  const basin = hall('bin');
+  const top = fillSurfaces(basin, [plan(basin, 'top')], 10, 3);
+  expect(top).toHaveLength(0);
+  expect(fillSurfaces(basin, [plan(basin, 'inside')], 10, 3).length).toBeGreaterThan(0);
+});
+
+it('budgets details by the usable horizontal patch, not the feet or arms of a narrow top', () => {
+  const m = hall('pedestal', 8);
+  m.assets = [
+    ...assets,
+    asset('pedestal', [
+      [0, 0, 0, 2.3, 0.14, 1.5],
+      [0, 0.14, 0, 0.9, 0.9, 0.85]
+    ])
+  ];
+  for (const seed of [10, 200, 399]) {
+    const items = fillSurfaces(m, [plan(m, 'top')], seed, 20);
+    expect(items.length).toBeGreaterThanOrEqual(3);
+    expect(items.length).toBeLessThanOrEqual(5);
+    expect(new Set(items.map((o) => o.parentId)).size).toBe(items.length);
+  }
 });

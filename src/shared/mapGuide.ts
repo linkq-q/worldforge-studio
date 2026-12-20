@@ -391,7 +391,7 @@ function pointOnSegment(x: number, z: number, start: [number, number], end: [num
     && z >= Math.min(start[1], end[1]) - 0.0001 && z <= Math.max(start[1], end[1]) + 0.0001;
 }
 
-function squaredDistanceToSegment(
+export function squaredDistanceToSegment(
   point: readonly [number, number],
   start: readonly [number, number],
   end: readonly [number, number]

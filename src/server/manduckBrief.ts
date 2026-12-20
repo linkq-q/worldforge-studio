@@ -102,6 +102,6 @@ export const moduleGuide = [
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
   '观众面向同一目标用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:20}。按规划件数与场地选短排模块（每段约宽3.2 × 深1.4米，前方+Z），同款多排多列，过半座位空着供变身，工具留通道。不要把整面看台做成一条长墙。',
   'pattern 可选 island 围合、wall 贴墙、stall 摊组、aisle 行列、yard 群落。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
-  '最后统一声明 api.nest([{host:桌资产ID,at:"top",items:[书ID,杯ID]},{host:座位资产ID,at:"seat",items:[零食ID]}])。host 和 items 都是资产ID，作用于已放同款，选填 zone 限区。at 为 top 台面、seat 座面、inside 凹槽内、under 棚下地面。按题意挑内容，2–4类载体各给合适选项。同款多件时，给几种不同的小物供程序挑，优先加入至少一种已有配件。挑过的棚也可用 under 给靠边货箱与工具，棚底要留过道。纯摆件可加 decor:true。程序看真实几何、部分随机填充并留空位。勿把内容物焊死在模型里。',
+  '家具定稿后统一 api.nest([{host:[桌ID,柜台ID],at:"top",items:[账本ID,杯ID,托盘ID]},{host:连座ID,at:"seat",items:[零食ID]}])。host 用同用途的一个或多个资产ID，选填 zone 限区。at 为 top 台面、seat 座面、inside 凹槽、under 棚下。按活动分配小物组合，优先已有模型。看每区的承载物，尤其别漏主角附近、空棚下和摊内。宽台给 3–5 种候选，商品各异但同类相聚。棚下用有分量的小货箱与器具。程序按真实可用面积分配并保留空位。纯摆件可加 decor:true，不要焊死在模型里。',
   '给新载体 tags 加 carry-top、carry-seat、carry-inside 或 carry-under，留相应的水平空面或敞开空间。小物宽深适配该处，座垫上的物品通常0.25–0.5米。座面或敞开的内槽若可承物，也可直接选作承载面，按题面决定内容。sets 的 goods:[商品ID,...] 可简写台面配套，不再重复 nest。不要把摆件放在车顶。'
 ].join('\n');

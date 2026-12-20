@@ -13,6 +13,7 @@ import {
   type WorldTransform
 } from './map';
 import { inspectModelSpace, type Aabb } from './modelBounds';
+import { mapGuidePolyline, squaredDistanceToSegment } from './mapGuide';
 import { isNearWater } from './mapWater';
 import { roomContainsPoint } from './roomOutline';
 import type { Vec3 } from './protocol';
@@ -65,7 +66,7 @@ const covers = (b: Aabb, x: number, z: number) => b.min[0] <= x && b.max[0] >= x
 
 // Require real raised edges on at least three sides of the low support.
 // Standing in front of a vertical back panel is not "inside".
-function recessed(g: Geometry, site: Site) {
+function recessed(g: Geometry, site: Site, fourSides = false) {
   const { x, y, z } = site;
   let edges = 0;
   for (const b of g.parts) {
@@ -78,7 +79,7 @@ function recessed(g: Geometry, site: Site) {
       if (b.min[2] >= z && b.min[2] - z < 1.5) edges |= 4;
       if (b.max[2] <= z && z - b.max[2] < 1.5) edges |= 8;
     }
-    if ([7, 11, 13, 14, 15].includes(edges)) return true;
+    if (edges === 15 || (!fourSides && [7, 11, 13, 14].includes(edges))) return true;
   }
   return false;
 }
@@ -159,7 +160,13 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
     if (at === 'inside') return y > 0.015 && y < height(bounds) * sy - 0.05;
     return y >= 0.28 && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
   });
-  const score = (p: Aabb) => Math.min(3, width(p) * depth(p)) + (at === 'top' ? Math.min(1, p.max[1]) * 0.4 : 0);
+  const score = (p: Aabb) => {
+    const y = p.max[1] * sy,
+      area = width(p) * sx * depth(p) * sz;
+    if (at === 'seat') return Math.min(0.9, area) - 2 * Math.abs(y - 0.5);
+    if (at === 'top') return Math.min(3, area) + Math.min(y, 1.12) * 0.7 - Math.max(0, y - 1.4);
+    return Math.min(3, area);
+  };
   const candidates = shuffle(options, draw).sort((a, b) => score(b) - score(a));
   for (const p of candidates.slice(0, 64)) {
     const u = (width(p) - w / sx) / 2,
@@ -182,6 +189,9 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
     for (const [i, j] of positions) {
       const site = { x: x0 + i * u, y: p.max[1], z: z0 + j * v };
       if (at === 'inside' && !recessed(g, site)) continue;
+      // A bowl has a horizontal bottom too. It is only a candidate for
+      // deliberate recess placement, not a spare stretch of countertop.
+      if (at === 'top' && recessed(g, site, true)) continue;
       yield site;
     }
   }
@@ -197,6 +207,9 @@ function solver(map: EditableMap, seed: number) {
   const worlds = getObjectWorldTransforms(map);
   const blockers = new Map(getMapObjectVisualAabbs(map).map((b) => [b.objectId, b]));
   const frame = getMapBounds(map);
+  const lanes = map.guides
+    .filter((g) => g.tags?.includes('route'))
+    .map((g) => ({ line: mapGuidePolyline(g), half: g.width / 2 }));
   const cache = new Map<string, Geometry>();
   const geometry = (asset: MapAsset) => {
     let result = cache.get(asset.id);
@@ -263,6 +276,16 @@ function solver(map: EditableMap, seed: number) {
         )
           continue;
         const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
+        if (info.at === 'under') {
+          const radius = Math.hypot(dx, dz);
+          if (
+            map.spawnPoints.some((p) => Math.abs(p[1] - y) < 1.8 && Math.hypot(x - p[0], z - p[2]) < radius + 1.1) ||
+            lanes.some(({ line, half }) =>
+              line.some((q, j) => j > 0 && squaredDistanceToSegment([x, z], line[j - 1], q) < (half + radius) ** 2)
+            )
+          )
+            continue;
+        }
         if (info.at === 'under' && s.y === 0) {
           if (Math.abs(ground - oy) > 0.16 || isNearWater(map, x, z, Math.hypot(dx, dz))) continue;
           y = ground;
@@ -323,39 +346,100 @@ function solver(map: EditableMap, seed: number) {
       }
     }
   }
-  return { draw, assets, objects, place };
+  const surfaceArea = (host: MapObject, at: Surface) => {
+    const model = host.assetId && assets.get(host.assetId),
+      world = worlds.get(host.id);
+    if (!model || !world) return 0;
+    const g = geometry(model),
+      b = g.localBounds;
+    if (!b) return 0;
+    const [sx, sy, sz] = world.scale;
+    if (at !== 'top') return width(b) * sx * depth(b) * sz;
+    // A pedestal or a sign can be wider than the shelf it carries.
+    const tops = g.parts.filter((p) => p.flatBoxTop && p.max[1] * sy >= 0.28 && p.max[1] * sy < 2.6);
+    return [...tops, ...joinedBoards(tops, world.scale, [0.16, 0.16, 0.16])].reduce(
+      (area, p) => Math.max(area, width(p) * sx * depth(p) * sz),
+      0
+    );
+  };
+  return { draw, assets, objects, place, surfaceArea };
 }
 
 export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: number, limit: number) {
   const result: MapObject[] = [];
-  const { draw, assets, objects, place } = solver(map, seed);
+  const { draw, assets, objects, place, surfaceArea } = solver(map, seed);
   const counts = new Map<string, number>();
-  for (const plan of plans) {
-    if (result.length >= limit) break;
+  // Give every selected area a first pass before adding depth to a large
+  // surface. In particular, a bank of counters must not spend the whole
+  // detail allowance before the other zones get a turn.
+  const groups = plans.map((plan) => {
     const hosts = [...new Set(plan.hosts)].slice(0, 64);
     const items = shuffle([...new Set(plan.items)].slice(0, 8), draw);
     const order = shuffle(hosts, draw);
-    // Vary both the occupied subset and the first item in each little display.
-    const active = order.length < 2 ? 1 : Math.max(1, Math.round(order.length * (0.48 + 0.18 * draw())));
-    let filled = 0;
-    for (const id of order) {
-      if (filled >= active || result.length >= limit) break;
-      const host = objects.get(id);
+    const areas = new Map(
+      hosts.map((id) => {
+        const host = objects.get(id);
+        return [id, host ? surfaceArea(host, plan.at) : 0] as const;
+      })
+    );
+    const spacious =
+      plan.at === 'under' ||
+      (plan.at === 'top' && hosts.filter((id) => areas.get(id)! >= 1.55).length > hosts.length / 2);
+    const ratio = (spacious ? 0.65 : 0.46) + 0.16 * draw();
+    const active =
+      hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
+    const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
+    return { order, items, info, active, areas, finished: 0 };
+  });
+  type Display = { host: MapObject; group: (typeof groups)[number]; placed: Set<string>; max: number };
+  const displays: Display[] = [];
+  const add = ({ host, group, placed }: Display) => {
+    const offered = shuffle(group.items, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
+    for (const itemId of offered) {
+      if (placed.has(itemId)) continue;
+      const item = assets.get(itemId);
+      if (!item || itemId === host.assetId || item.libraryMetadata?.enabled === false) continue;
+      const child = place(host, item, group.info);
+      if (!child) continue;
+      placed.add(itemId);
+      result.push(child);
+      counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
+      return true;
+    }
+    return false;
+  };
+  for (let i = 0; i < 64 && result.length < limit; i++) {
+    let pending = false;
+    for (const group of groups) {
+      if (group.finished >= group.active || i >= group.order.length || result.length >= limit) continue;
+      pending = true;
+      const host = objects.get(group.order[i]);
       if (!host) continue;
-      const before = result.length;
-      const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
-      const max = plan.at === 'under' ? 1 : hosts.length === 1 ? Math.min(3, items.length) : 1 + Number(draw() < 0.33);
-      const offered = shuffle(items, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
-      for (const itemId of offered) {
-        if (result.length >= limit || result.length - before >= max) break;
-        const item = assets.get(itemId);
-        if (!item || itemId === host.assetId || item.libraryMetadata?.enabled === false) continue;
-        const child = place(host, item, info);
-        if (!child) continue;
-        result.push(child);
-        counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
-      }
-      if (result.length > before) filled++;
+      const display = { host, group, placed: new Set<string>(), max: 1 };
+      if (!add(display)) continue;
+      group.finished++;
+      const area = group.areas.get(host.id) ?? 0;
+      const at = group.info.at;
+      if (at === 'under') {
+        display.max = area >= 36 ? 4 : area >= 14 ? 3 : area >= 6 ? 2 : 1;
+      } else if (at === 'top') {
+        display.max =
+          area >= 4
+            ? group.order.length === 1 || draw() < 0.52
+              ? 3
+              : 2
+            : area >= 1.55
+              ? 1 + Number(draw() < 0.75)
+              : 1;
+      } else if (at === 'seat' && area >= 1.5) display.max = 1 + Number(draw() < 0.22);
+      displays.push(display);
+    }
+    if (!pending) break;
+  }
+  for (let i = 1; i < 4 && result.length < limit; i++) {
+    for (const display of displays) {
+      if (result.length >= limit) break;
+      if (display.max > i && display.placed.size === i && i < display.group.items.length) add(display);
     }
   }
   return result;
@@ -367,12 +451,26 @@ export function shuffleDressing(map: EditableMap, seed: number) {
   const updates = new Map<string, MapObject>();
   const counts = new Map<string, number>();
   for (const o of map.objects) if (o.dressing && o.parentId) counts.set(o.parentId, (counts.get(o.parentId) ?? 0) + 1);
+  const groups = new Map<string, { hosts: string[]; used: Set<string> }>();
+  const key = (d: DetailPlacement) => [d.at, ...d.hosts].join('|');
+  for (const o of map.objects)
+    if (o.dressing && o.parentId) {
+      const k = key(o.dressing);
+      const g = groups.get(k) ?? { hosts: o.dressing.hosts, used: new Set<string>() };
+      g.used.add(o.parentId);
+      groups.set(k, g);
+    }
+  // Keep an empty subset on a redraw. If the sampled carriers cannot fit
+  // an item, preserve the existing placement instead of scattering it.
+  for (const g of groups.values()) g.hosts = shuffle(g.hosts, draw).slice(0, g.used.size);
   for (const o of shuffle(map.objects.filter(isAutomaticDetail), draw)) {
     const prev = objects.get(o.parentId!),
       item = assets.get(o.assetId!);
     if (!prev || !prev.visible || !item || parents.has(o.id)) continue;
     const info = o.dressing!;
-    const order = shuffle(info.hosts, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
+    const order = shuffle(groups.get(key(info))?.hosts ?? info.hosts, draw).sort(
+      (a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0)
+    );
     for (const id of order) {
       const host = objects.get(id);
       if (!host || host.assetId !== prev.assetId || host.designGroupId !== prev.designGroupId) continue;
