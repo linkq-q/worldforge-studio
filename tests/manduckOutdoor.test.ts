@@ -132,3 +132,22 @@ it('prefers a clear sightline beyond the entry, preserving low benches and the s
     expect(solve(2.4, 18, 0, i, true)).toBe(false);
   }
 });
+
+it('frames an automatic arrival between repeated tall stands, including thin ones beyond the first few steps', () => {
+  const origin: [number, number] = [0, 26];
+  const end: [number, number] = [0, 16];
+  const gate = { ...zone, x: 0, z: 21, width: 48, depth: 14 };
+  for (const pattern of ['stall', 'yard'] as const) {
+    for (const dimensions of [[2.8,1.65,.85], [3.5,1.95,1.85]] as const) {
+      const boxes: FloorBox[] = [];
+      const scene = createEmptyMap('露天集会','custom',[60,12,60],'voxel','outdoor');
+      scene.seed = 13;
+      const sites = furnishOutdoorZone(scene, gate, [{
+        assetId: 'rack', role: 'screen', signature: true, series: true, dimensions: [...dimensions]
+      }], boxes, pattern, 10, 0, origin, 0, undefined, undefined,
+      {explicitCount:true, limitRepeats:true, arrivalYaw: 0, cadence:true});
+      expect(sites.length).toBeGreaterThanOrEqual(4);
+      expect(boxes.filter(b => crossesFloorBox(b.x,b.z,b.dx+.75,b.dz+.75,origin,end))).toEqual([]);
+    }
+  }
+});

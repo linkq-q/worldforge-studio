@@ -450,3 +450,30 @@ it('uses the chosen small outdoor carrier for its actual floor area even when no
   expect(() => run({ pattern: 'yard', series: true, signature: 'tool', items: ['tool'], count: 6 }, true))
     .toThrow('empty_map_code_plan');
 });
+
+it('can use a repeated cabinet as an explicitly paired back in a different zone, never as a generic extra', () => {
+  const size: [number, number, number] = [60, 13.5, 28.32];
+  const m = createEmptyMap('场馆', 'spec', size, 'voxel', 'indoor', size);
+  const levelDesign = JSON.stringify({
+    idea: '两个服务区', zones: [
+      ['a', '西侧考场', [-14, 0, 24, 22], 0, [22, 14, 0], 22],
+      ['b', '另一侧寄存', [14, 0, 24, 22], 0, [22, 14, 0], 22]
+    ], clear: [], watch: [0, 0, 1], routes: [['a1', 'fast', 'a', 'b'], ['a2', 'hide', 'b', 'a']]
+  });
+  const use = (back: string, series: boolean, explicit: boolean) => {
+    const batch = [
+      { zone:'a', pattern:'stall', series:true, signature:'bar', count:3,
+        ...(explicit ? {sets:[{host:'bar',backs:[back]}]} : {items:['bar'],backs:[back]}) },
+      { zone:'b', pattern:'aisle', items:[back], count:2, series, signature:back }
+    ];
+    const { operations } = executeMapCodePlan('function plan(api){api.compose(' + JSON.stringify(batch) + ')}', m, stock,
+      {scope:'scene', promptMode:'main', legacyApis:false, requestMode:'generate', manduckIntent:'考场', levelDesign,
+       spatialPolicy:'diagnose'});
+    return applyMapOperations({ ...m, assets: stock }, operations).objects.filter(o => o.designGroupId === 'a' && o.assetId === back).length;
+  };
+  expect(use('sign',true,true)).toBeGreaterThan(0);
+  expect(use('sign',false,true)).toBe(0);
+  expect(use('sign',true,false)).toBe(0);
+  expect(use('rare',true,true)).toBe(0);
+  expect(use('car',true,true)).toBe(0);
+});

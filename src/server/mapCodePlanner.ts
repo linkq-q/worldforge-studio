@@ -3993,11 +3993,15 @@ function executeMapCodePlanInternal(
         const role=assetSpatialRole(source ?? asset ?? {});
         const label=source?.name??asset?.name??'';
         const tags=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]];
-        const series = isManduckDraft && selected===assetId && !companion && !backing && !rare &&
-          asset?.libraryMetadata?.repeatable!==false && !vehicle(label) && repeatedFront(input,role,label,tags);
-        // Both zones must name this reusable front. A common fallback list alone never releases an exclusive asset.
-        if (owner && owner!==zone.id && !(series && input.series===true && sharedSeries.has(assetId))) return [];
-        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial && !series) ? 2 : undefined;
+        const reusable = isManduckDraft && !rare && asset?.libraryMetadata?.repeatable!==false &&
+          !vehicle(label) && repeatedFront(input,role,label,tags);
+        const series = reusable && selected===assetId && !companion && !backing;
+        // A reusable cabinet can be a row in one activity and the named back
+        // of a counter in another. A loose list cannot claim that cabinet.
+        const sharedPartner = reusable && input.series===true && sharedSeries.has(assetId) &&
+          !!selected && !!hosts?.includes(selected);
+        if (owner && owner!==zone.id && !sharedPartner && !(series && input.series===true && sharedSeries.has(assetId))) return [];
+        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial && !series && !sharedPartner) ? 2 : undefined;
         let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         const plant = natural ? grovePlant(label,tags) : undefined;
         if (natural && (!plant || companion || backing)) return [];

@@ -393,6 +393,13 @@ function solveZone(
     end: [spawn[0] + (entry[0] - spawn[0]) * 6 / 3.6, spawn[1] + (entry[1] - spawn[1]) * 6 / 3.6] as Point,
     eye: floor(...spawn) + MANDUCK_STANDING.eyeHeight
   } : undefined;
+  // Clearing the first steps alone lets a bank of thin counters build
+  // a wall just beyond them. Only reserve the view at eye height in broad
+  // arrival zones; tables, seating, approaches and hand-placed props stay.
+  const arrival = paced && spawn && sight && yaw !== undefined
+    ? { end: [spawn[0] - Math.sin(yaw) * 10, spawn[1] - Math.cos(yaw) * 10] as Point,
+        span: zone.width * Math.abs(Math.cos(yaw)) + zone.depth * Math.abs(Math.sin(yaw)) }
+    : undefined;
   const portalLanes = room && checks?.space && checks.physical
     ? lanes.map((lane,i) => ({
       ...lane, line: groundPortalLine(checks.space!, map.guides[i].id, lane.line, checks.physical!, room.position[1])
@@ -478,6 +485,9 @@ function solveZone(
     )
       return false;
     if (entry && spawn && use !== 'approach' && crossesFloorBox(x,z,dx+.8,dz+.8,spawn,entry)) return false;
+    if (arrival && sight && spawn && use!=='approach' && arrival.span >= Math.max(dx,dz)*2 + 5 &&
+        y <= sight.eye && y + height >= sight.eye - .1 &&
+        crossesFloorBox(x,z,dx+.8,dz+.8,spawn,arrival.end)) return false;
     if (starts.some((p) => Math.abs(p[0] - x) < dx + 1 && Math.abs(p[1] - z) < dz + 1)) return false;
     if (workspaces.some(b => Math.abs(x - b.x) < dx + b.dx && Math.abs(z - b.z) < dz + b.dz))
       return false;
@@ -795,11 +805,22 @@ function solveZone(
     });
     const sorted=(axis:number)=>items.map(a=>a.dimensions[axis]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
     const pitch = Math.max(2.5, sorted(0) + .95), frontageDepth = sorted(2);
+    let staggered = false;
     function* rows() {
       yield* streetFronts(zone, axes, pitch, frontageDepth);
       // Shift a whole line towards its own pavement only when the original
       // setback fitted nothing. Never thread extra shops between existing ones.
       if (street && !output.length) yield* streetFronts(zone, axes, pitch, frontageDepth, true);
+      // A narrow shop can trade length for depth. Try a whole wider module
+      // with a portable cabinet just behind one end, never a shifted wall.
+      if (!street || output.length || items.length !== 1 || !items[0].series) return;
+      const movable = shelves.filter(p=>!p.fixed && p.role==='host' && p.hosts?.includes(items[0].assetId));
+      if (!movable.length) return;
+      staggered = true;
+      const extra = Math.max(...movable.map(p=>p.dimensions[0])) + .24;
+      for (const row of streetFronts(zone, axes, pitch + extra, frontageDepth, true)) {
+        yield {...row, x:row.x-Math.cos(row.yaw)*extra/2, z:row.z+Math.sin(row.yaw)*extra/2};
+      }
     }
     const candidatesFor = (part:'side'|'back',id:string) => candidates.some(v=>
       (part==='side'?v.companion:v.backing) && v.hosts?.includes(id));
@@ -817,16 +838,19 @@ function solveZone(
         const candidates=backs.length<maxBackings ? shelves.filter(s=>compatible(s,item.assetId)&&available(s)) : [];
         const backsAt=candidates.sort(candidateOrder).flatMap(p=>{
           if(p.fixed&&yaw!==0 || item.assetId===p.assetId)return [];
-          const d=(item.dimensions[2]+p.dimensions[2])/2+1.4;
-          const b=footprint(p,x-Math.sin(yaw)*d,z-Math.cos(yaw)*d);
+          if (staggered && (p.fixed || p.role!=='host' || !p.hosts?.includes(item.assetId))) return [];
+          const d=(item.dimensions[2]+p.dimensions[2])/2+(staggered ? -.24 : 1.4);
+          const offset=staggered ? (item.dimensions[0]+p.dimensions[0])/2+.24 : 0;
+          const b=footprint(p,x-Math.sin(yaw)*d+Math.cos(yaw)*offset,z-Math.cos(yaw)*d-Math.sin(yaw)*offset);
           if(Math.abs(b.x-x)<b.dx+host.dx && Math.abs(b.z-z)<b.dz+host.dz ||
             avoidRepeat(p,b.x,b.z) || Math.abs(floor(b.x,b.z)-floor(x,z))>.25 ||
             !clear(b.x,b.z,b.dx,b.dz,p.dimensions[1],'singleRow')) return [];
           return [{part:p,b}];
         });
-        const shelf=backsAt[0],partner=sideSlots(host,item.assetId,yaw+Math.PI/2,1,yaw)[0];
-        const slot=partner && (!shelf || Math.abs(partner.box.x-shelf.b.x)>=partner.box.dx+shelf.b.dx+.18 ||
-          Math.abs(partner.box.z-shelf.b.z)>=partner.box.dz+shelf.b.dz+.18) ? partner : undefined;
+        const shelf=backsAt[0];
+        const slot=sideSlots(host,item.assetId,yaw+Math.PI/2,staggered ? 2 : 1,yaw).find(partner=>
+          !shelf || Math.abs(partner.box.x-shelf.b.x)>=partner.box.dx+shelf.b.dx+.18 ||
+          Math.abs(partner.box.z-shelf.b.z)>=partner.box.dz+shelf.b.dz+.18);
         if ((!slot && candidatesFor('side',item.assetId)) || (!shelf && candidatesFor('back',item.assetId))) continue;
         // Leave a player-sized bay on the street-facing side, also on diagonal frontages.
         const distance = Math.min((host.dx+.66)/Math.max(s,.001),(host.dz+.66)/Math.max(c,.001));
@@ -844,6 +868,7 @@ function solveZone(
       }
     }
     if (street || output.length) {
+      if (staggered && output.length) notes.push('整排后柜错开半步放在摊位侧后方，保留街面和配件');
       if(output.length < requested) notes.push(axes.length ? '沿街门面或操作位不足，未拆散其余整组设施' : '找不到对应街段，未散放设施');
       return finish();
     }

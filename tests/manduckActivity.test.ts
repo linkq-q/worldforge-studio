@@ -211,3 +211,33 @@ it('can tighten a setback for a complete booth on a wide marked street while pre
   for (const site of all.filter(x => x.backing)) expect(site.position[0] - .375).toBeGreaterThanOrEqual(-30 + 1.65);
   expect(place(2)).toHaveLength(0);
 });
+
+it('steps a shared, portable supply cabinet behind a narrow booth at the side, keeping the entire set on the same street', () => {
+  const map = bazaar();
+  map.guides = [{...map.guides[0], points:[[-23,23],[-5,23]], width:3.4}];
+  const work: FloorBox[] = [];
+  const front: Furnishing = {...stall, dimensions:[3.65,2.65,1.81], series:true, signature:true};
+  const place = (storage: Furnishing) => furnishZone(map,
+    {...zone, x:0, z:24, width:60, depth:12},
+    [front, storage, seat], [], 'street', 4, 0, [0,26], 5, b=>work.push(b), undefined,
+    {...checks, along:'walkway'});
+  const cabinet: Furnishing = {...back, dimensions:[3.35,2.16,1.32], role:'host'};
+  expect(place({...cabinet, fixed:true})).toEqual([]);
+  expect(place({...cabinet, role:'screen'})).toEqual([]);
+  const sites = place(cabinet);
+  const fronts = sites.filter(s=>s.assetId==='host');
+  expect(fronts.length).toBeGreaterThan(0);
+  expect(sites.filter(s=>s.companion)).toHaveLength(fronts.length);
+  expect(sites.filter(s=>s.backing)).toHaveLength(fronts.length);
+  expect(work).toHaveLength(fronts.length);
+  for (const s of fronts) {
+    const [x,z] = s.position;
+    const c = sites.find(b=>b.backing && Math.abs(Math.abs(b.position[0]-x)-3.74)<0.01);
+    expect(c).toBeDefined();
+    expect(c!.rotationY).toBe(s.rotationY);
+    expect((z - c!.position[1]) * Math.cos(s.rotationY)).toBeGreaterThan(0.9);
+    expect(z).toBeGreaterThanOrEqual(18.905);
+    expect(z).toBeLessThanOrEqual(27.445);
+  }
+  expect(work.every(w=>Math.abs(w.z-23)-w.dz >= .99)).toBe(true);
+});
