@@ -266,3 +266,43 @@ it('preserves a distinct route when contiguous paved courts occupy most of a new
   m.visualSemantics.zones=[west,{...east,locks:{tags:true}},lane];
   expect(build()[1].materialId).toBe('mandala-farm-earth');
 });
+
+it('preserves markings and separates the centre of a joined court from its surrounding aprons', () => {
+  const m = plain();
+  const slab = (key: string, x: number, w: number) => ({
+    id: 'code:' + key, center: [x,0] as [number,number], radius: 25, tags: ['soil' as const], intensity: 1,
+    material: 'compacted-earth' as const,
+    region: {kind: 'polygon' as const, points: [[x-w,-25],[x+w,-25],[x+w,25],[x-w,25]] as [number,number][]}
+  });
+  const west = slab('west',-18,9), middle = slab('centre',0,9), east = slab('east',18,9);
+  const line = { ...middle, id: 'code:stripe', tags: ['paving' as const], material:'concrete' as const,
+    region: {kind:'path' as const, width:.45, points:[[0,-20],[0,20]] as [number,number][]} };
+  const run = (intent = '开阔活动场') => applyMapOperations(m, manduckGroundBase(m, intent, [], intent)).visualSemantics.zones;
+  m.visualSemantics.zones = [west,middle,east,line];
+  const [, l, mid, r, strip] = run();
+  expect(l.materialId).toBe(r.materialId);
+  expect(mid.materialId).not.toBe(l.materialId);
+  expect(strip.material).toBe('concrete');
+  expect(strip.materialId).toBeUndefined();
+  expect(strip.region).toEqual(line.region);
+  expect(run('整片都是黄土路和土场')[2].materialId).toBeUndefined();
+  m.visualSemantics.zones = [west,middle,{...east, locks:{tags:true}}];
+  expect(run()[2].materialId).toBe('mandala-farm-earth');
+});
+
+it('keeps joined hardstand on a multi-level site distinct from dirt even without a drawn road', () => {
+  const m = plain();
+  m.terrain.heights[0] += 1;
+  const yard = (x:number) => ({
+    id: 'code:pad-' + x, center:[x,0] as [number,number], radius:24, intensity:1,
+    tags:['paving' as const], material:'concrete' as const,
+    region:{kind:'polygon' as const, points:[[x-12,-25],[x+12,-25],[x+12,25],[x-12,25]] as [number,number][]}
+  });
+  const a = yard(-12), b = yard(12);
+  m.visualSemantics.zones = [a,b];
+  const [, west,east] = applyMapOperations(m,manduckGroundBase(m,'工业区',[],'装卸台')).visualSemantics.zones;
+  expect(west.materialId).toMatch(/^room-floor-/);
+  expect(east.materialId).toBe(west.materialId);
+  expect(east.region).toEqual(b.region);
+  expect(east.tags).toContain('paving');
+});

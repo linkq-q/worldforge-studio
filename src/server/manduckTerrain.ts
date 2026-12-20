@@ -129,13 +129,18 @@ function dominant(map: EditableMap, tag:'snow'|'sand'|'paving') {
   return coversMost(map,zones);
 }
 
-function coversMost(map: EditableMap,zones:SceneVisualZone[]) {
+function coversMost(map: EditableMap,zones:SceneVisualZone[], footprints = false) {
+  if (!zones.length) return false;
   const [width,,depth]=map.box.size;
+  // The painted feather can cross a neighbour. Measure an assembled apron
+  // by the union of the actual footprints, not each patch's faded centre.
+  const n = footprints ? 24 : 9;
   let count=0;
-  for (let i=-4;i<=4;i++) for (let j=-4;j<=4;j++) {
-    if (zones.some(z=>visualZoneWeight(z,i*width/9,j*depth/9)>.25)) count++;
+  for (let i=0;i<n;i++) for (let j=0;j<n;j++) {
+    const x=((i+.5)/n-.5)*width, z=((j+.5)/n-.5)*depth;
+    if (zones.some(p=>visualZoneWeight(p,x,z,footprints ? .01 : undefined)>.25)) count++;
   }
-  return count>40;
+  return count>n*n/2;
 }
 
 function substrate(map: EditableMap, intent: string): { floor: string; zone: Pick<SceneVisualZone,'tags'|'materialId'> } {
@@ -155,11 +160,13 @@ function substrate(map: EditableMap, intent: string): { floor: string; zone: Pic
 function wornCourts(map: EditableMap, request: string) {
   if (map.confirmedAt || map.paintStrokes.length || map.renderSchemeId ||
     snow.test(request) || sand.test(request) || eroded.test(request) || hasSportSurface(request) ||
-    /水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
+    /黄土|夯土|泥地|泥土|土场|土路|dirt (?:field|road|track)|水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
   const zones = map.visualSemantics.zones;
   if (dominant(map,'sand') || dominant(map,'snow') || zones.some(z=>z.marking)) return;
   const neutral = new Set(['mandala-alchemy-stone-marble','mandala-farm-stone-cobblestone','mandala-farm-earth']);
-  const work = (z:SceneVisualZone) => z.id.startsWith('code:') && z.region && z.intensity >= .75 &&
+  // A stripe narrower than one standing player cannot be a circulation lane.
+  const stripe = (z:SceneVisualZone) => z.region?.kind === 'path' && z.region.width < 2*MANDUCK_STANDING.radius;
+  const work = (z:SceneVisualZone) => z.id.startsWith('code:') && z.region && z.intensity >= .75 && !stripe(z) &&
     !Object.values(z.locks ?? {}).some(Boolean) && !z.tags.includes('sand') && !z.tags.includes('snow') && (z.tags.includes('paving') || z.tags.includes('soil')) &&
     (!z.materialId || neutral.has(z.materialId)) && z.material !== 'asphalt' && z.material !== 'mud';
   const patches = zones.filter(work);
@@ -167,15 +174,23 @@ function wornCourts(map: EditableMap, request: string) {
   const flat = !map.waterBodies.length && map.terrain.heights.every(y=>Math.abs(y-map.terrain.heights[0])<.01);
   // Earth can connect scattered yards. Once most of the site is paved,
   // preserve a quieter second surface so the street is still legible.
-  const isPad=(z:SceneVisualZone)=>z.tags.includes('paving') && z.region?.kind==='polygon';
-  const joined=flat && patches.some(z=>z.region?.kind==='path') && coversMost(map,patches.filter(isPad));
+  const pads = patches.filter(z => z.region?.kind === 'polygon');
+  const hard = pads.filter(z => z.tags.includes('paving'));
+  const joined = coversMost(map,hard,true) && (hard.length > 1 || patches.some(z => z.region?.kind === 'path'));
+  // On a single-colour assembly ground with lane markings, separate the
+  // main pad from its surrounding aprons without outlining every zone.
+  const middle = !joined && flat && pads.length >= 3 && !hard.length && zones.some(stripe) && coversMost(map,pads,true)
+    ? pads.filter(z => visualZoneWeight(z,0,0) > .5) : [];
+  const centre = middle.length === 1 ? middle[0] : undefined;
   return zones.map((z):SceneVisualZone => {
     if (!work(z)) return z;
     const region = z.region!;
     const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
-    const paved=joined && isPad(z);
-    return {...z,material:paved?'brick-paver':'compacted-earth',materialId:paved?'room-floor-chilli':'mandala-farm-earth',
-      tags:z.tags.includes('clear') ? z.tags : [...z.tags,'clear'],
+    const paved = joined && hard.includes(z) || z === centre;
+    const finish = z.material === 'concrete' ? 'room-floor-marine' : 'room-floor-chilli';
+    const tags = z.tags.map(t => paved && t === 'soil' ? 'paving' as const : t);
+    return {...z,material:paved?'brick-paver':'compacted-earth',materialId:paved?finish:'mandala-farm-earth',
+      tags:tags.includes('clear') ? tags : [...tags,'clear'],
       ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
   });
 }
