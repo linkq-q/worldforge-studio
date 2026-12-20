@@ -217,3 +217,25 @@ it('keeps a local sand bed independent of the finish on the surrounding work yar
   expect(wide[0].tags).toContain('sand');
   expect(wide[2].materialId).toBeUndefined();
 });
+
+it('accepts an explicit base with no terraces in a new flat draft without relaxing validation on existing ground',()=>{
+  const m=plain();
+  const options={scope:'scene' as const,promptMode:'main' as const,legacyApis:false,
+    requestMode:'generate' as const,manduckIntent:'露天场馆',
+    levelDesign:JSON.stringify({idea:'场馆',zones:[
+      ['a','工作区',[0,12,50,24],.5,[12,4,1],20],['b','门厅',[0,-12,50,24],.5,[12,4,1],20]
+    ],routes:[['rush','fast','a','b'],['back','hide','a','b']],watch:[0,.5,0],clear:[]})};
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.terrain('plain');
+    api.relief({baseY:.5,shelves:[]});
+    api.surface({id:'square',surface:'soil',region:{kind:'circle',center:[0,0],radius:4}});
+  }`,m,[],options);
+  const draft=applyMapOperations(m,operations);
+  expect(draft.terrain.heights.every(y=>y===0)).toBe(true);
+  expect(draft.visualSemantics.zones.some(z=>z.id.includes('square'))).toBe(true);
+  expect(()=>manduckRelief(m,{baseY:.5,shelves:[]})).toThrow();
+  expect(()=>manduckRelief(m,{shelves:[]},'初稿')).toThrow();
+  expect(()=>manduckRelief(m,{baseY:2,shelves:[]},'初稿')).toThrow();
+  m.terrain.heights[5]=1;
+  expect(()=>manduckRelief(m,{baseY:.5,shelves:[]},'初稿')).toThrow();
+});
