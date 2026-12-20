@@ -522,3 +522,31 @@ it('distributes the offered set across long counters without filling the middle 
   expect(Math.min(...x)).toBeLessThan(-4);
   expect(Math.max(...x)).toBeGreaterThan(4);
 });
+
+it('shares an approved assortment between real shelf tiers without stocking the cap or every bay', () => {
+  const m = hall('shelves', 4);
+  const shelving = (id: string, shelves: number[]) =>
+    asset(id, [
+      ...shelves.map(y => [0, y, 0, 3, 0.1, 1.15]),
+      [-1.55, 0, 0, 0.1, 2.6, 1.15],
+      [1.55, 0, 0, 0.1, 2.6, 1.15],
+      [0, 0, -0.63, 3, 2.6, 0.12],
+    ], ['role-screen', 'carry-inside']);
+  m.assets = [...assets, shelving('shelves', [0.1, 1.3, 2.5])];
+  const stock = (limit: number) => fillSurfaces(m, [plan(m, 'inside')], 483, limit);
+  const drawn = stock(30);
+  const filled = new Set(drawn.map(o => o.parentId));
+  expect(filled.size).toBeGreaterThanOrEqual(2);
+  expect(filled.size).toBeLessThan(4);
+  for (const key of filled) {
+    const goods = drawn.filter(o => o.parentId === key);
+    expect(goods.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(goods.map(o => o.assetId))).toEqual(new Set(['a', 'b']));
+    expect(new Set(goods.map(o => o.transform.position[1].toFixed(1)))).toEqual(new Set(['0.2', '1.4']));
+    expect(goods.length).toBeLessThanOrEqual(4);
+  }
+  expect(pose(stock(30))).toEqual(pose(drawn));
+  expect(stock(1)).toHaveLength(1);
+  m.assets = [...assets, shelving('shelves', [0.1, 0.19, 2.5])];
+  expect(stock(30).length).toBeLessThanOrEqual(3);
+});

@@ -286,9 +286,12 @@ function solver(map: EditableMap, seed: number) {
         const candidates = sites(g, info.at, [w, h, d], world, draw, lowDeck);
         const spread =
           placed.length &&
-          (info.at === 'top' || info.at === 'inside') &&
-          Math.max(width(g.localBounds) * sx, depth(g.localBounds) * sz) > 6;
-        const distance = (s: Site) => Math.min(...placed.map((p) => Math.hypot((p.x - s.x) * sx, (p.z - s.z) * sz)));
+          (info.at === 'inside' ||
+            (info.at === 'top' && Math.max(width(g.localBounds) * sx, depth(g.localBounds) * sz) > 6));
+        const distance = (s: Site) => {
+          const newRow = info.at === 'inside' && placed.every((p) => Math.abs(p.y - s.y) * sy >= 0.35);
+          return (newRow ? 10 : 0) + Math.min(...placed.map((p) => Math.hypot((p.x - s.x) * sx, (p.z - s.z) * sz)));
+        };
         const allowed = spread ? [...candidates].sort((a, b) => distance(b) - distance(a)) : candidates;
         for (const s of allowed) {
           let x = ox + s.x * sx * cos + s.z * sz * sin,
@@ -389,12 +392,47 @@ function solver(map: EditableMap, seed: number) {
       0
     );
   };
-  return { draw, assets, objects, place, surfaceArea };
+  // A multi-tier case has more space than a bin of the same footprint. Look for
+  // separate recessed supports with clearance, ignoring shelf lips and the cap.
+  // This only sets a budget. Each real item must still pass place() above.
+  function shelfCapacity(host: MapObject) {
+    const model = host.assetId && assets.get(host.assetId),
+      world = worlds.get(host.id);
+    if (!model || !world || world.scale.some((n) => n <= 0)) return 0;
+    const g = geometry(model);
+    if (!g.localBounds) return 0;
+    const [sx, sy, sz] = world.scale;
+    const heights: number[] = [];
+    for (const p of g.parts) {
+      const y = p.max[1];
+      if (
+        !p.flatBoxTop || width(p) * sx < 1.2 || depth(p) * sz < 0.45 ||
+        y * sy < 0.02 || (g.localBounds.max[1] - y) * sy < 0.35 ||
+        heights.some((h) => Math.abs(h - y) * sy < 0.35)
+      ) continue;
+      const z = (p.min[2] + p.max[2]) / 2;
+      for (const t of [0.5, 0.25, 0.75]) {
+        const x = p.min[0] + width(p) * t;
+        if (!recessed(g, { x, y, z }, false, p)) continue;
+        const sample: Aabb = {
+          min: [x - 0.15 / sx, y + 0.003 / sy, z - 0.15 / sz],
+          max: [x + 0.15 / sx, y + 0.35 / sy, z + 0.15 / sz]
+        };
+        if (g.parts.some((b) => intersects(sample, b))) continue;
+        heights.push(y);
+        break;
+      }
+      if (heights.length === 3) break;
+    }
+    if (heights.length < 2) return 0;
+    return Math.min(5, heights.length * (width(g.localBounds) * sx >= 2.3 ? 2 : 1));
+  }
+  return { draw, assets, objects, place, surfaceArea, shelfCapacity };
 }
 
 export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: number, limit: number) {
   const result: MapObject[] = [];
-  const { draw, assets, objects, place, surfaceArea } = solver(map, seed);
+  const { draw, assets, objects, place, surfaceArea, shelfCapacity } = solver(map, seed);
   const counts = new Map<string, number>();
   // Give every selected area a first pass before adding depth to a large
   // surface. In particular, a bank of counters must not spend the whole
@@ -409,18 +447,27 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
         return [id, host ? surfaceArea(host, plan.at) : 0] as const;
       })
     );
+    const shelves = new Map<string, number>();
+    if (plan.at === 'inside') {
+      for (const id of hosts) {
+        const host = objects.get(id);
+        const capacity = host ? shelfCapacity(host) : 0;
+        if (capacity) shelves.set(id, capacity);
+      }
+    }
     const spacious =
-      plan.at === 'under' ||
+      plan.at === 'under' || shelves.size > hosts.length / 2 ||
       (plan.at === 'top' && hosts.filter((id) => areas.get(id)! >= 1.55).length > hosts.length / 2);
     const ratio = (spacious ? 0.65 : 0.46) + 0.16 * draw();
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
     const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
-    return { order, items, info, active, areas, finished: 0 };
+    return { order, items, info, active, areas, shelves, finished: 0 };
   });
-  type Display = { host: MapObject; group: (typeof groups)[number]; placed: Set<string>; max: number };
+  type Display = { host: MapObject; group: (typeof groups)[number]; placed: Set<string>; max: number; count: number };
   const displays: Display[] = [];
-  const add = ({ host, group, placed }: Display) => {
+  const add = (display: Display) => {
+    const { host, group, placed } = display;
     const offered = shuffle(group.items, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
     for (const itemId of offered) {
       if (placed.has(itemId)) continue;
@@ -428,6 +475,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
       if (!item || itemId === host.assetId || item.libraryMetadata?.enabled === false) continue;
       const child = place(host, item, group.info);
       if (!child) continue;
+      display.count++;
       placed.add(itemId);
       result.push(child);
       counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
@@ -442,15 +490,16 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
       pending = true;
       const host = objects.get(group.order[i]);
       if (!host) continue;
-      const display = { host, group, placed: new Set<string>(), max: 1 };
+      const display = { host, group, placed: new Set<string>(), max: 1, count: 0 };
       if (!add(display)) continue;
       group.finished++;
       const area = group.areas.get(host.id) ?? 0;
       const at = group.info.at;
       if (at === 'under') {
         display.max = area >= 36 ? 4 : area >= 14 ? 3 : area >= 6 ? 2 : 1;
-      } else if (at === 'inside' && area >= 6) {
-        display.max = 2;
+      } else if (at === 'inside') {
+        const slots = group.shelves.get(host.id);
+        display.max = slots ? Math.min(slots, group.items.length * 2) : area >= 6 ? 2 : 1;
       } else if (at === 'top' && area >= 12) {
         display.max = Math.min(6, 2 + Math.floor(area / 5));
       } else if (at === 'top') {
@@ -470,7 +519,13 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
   for (let i = 1; i < 6 && result.length < limit; i++) {
     for (const display of displays) {
       if (result.length >= limit) break;
-      if (display.max > i && display.placed.size === i && i < display.group.items.length) add(display);
+      if (display.max <= i || display.count !== i) continue;
+      // Repeat the selected assortment only on a real set of shelves.
+      if (display.placed.size === display.group.items.length) {
+        if (!display.group.shelves.has(display.host.id)) continue;
+        display.placed.clear();
+      }
+      add(display);
     }
   }
   return result;
