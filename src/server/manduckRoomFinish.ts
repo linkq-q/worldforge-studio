@@ -1,6 +1,6 @@
-import { DEFAULT_SUN_POSITION, ROOM_SURFACES, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
+import { DEFAULT_SUN_POSITION, ROOM_SURFACES, type EditableMap, type MapAsset, type ManduckIndoorPreset } from '../shared/map';
 import type { MapOperation } from '../shared/mapOperations';
-import { finishRecipe, normalizeFinishChoice, resolveFinishChoice, type RoomFinishChoice } from '../shared/roomFinishLibrary';
+import { finishCollections, type RoomFinish, finishRecipe, normalizeFinishChoice, resolveFinishChoice, type RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { INTERIOR_SURFACE_RECIPES, type InteriorArtDirectionInput, type SurfaceFinishRecipe } from '../shared/interiorArtDirection';
 
@@ -85,8 +85,56 @@ function wantsDaylight(map: EditableMap, prompt: string, operations: readonly Ma
   return openings.some(o=>o.kind==='window');
 }
 
+// A long row of pale hosts can disappear against a pale wall. Estimate broad
+// faces rather than counting voxels: screws and trim often outnumber the body.
+function repeatedLightHosts(operations: readonly MapOperation[], assets: ReadonlyMap<string,MapAsset>) {
+  const counts=new Map<string,number>();
+  for (const op of operations) {
+    if (op.type!=='object.add') continue;
+    const ob=op.object;
+    if (!ob.assetId || ob.visible===false || ob.dressing || ob.parentId || ob.roomOpeningId || ob.foundation || ob.light) continue;
+    counts.set(ob.assetId,(counts.get(ob.assetId) ?? 0)+1);
+  }
+  let pale=0, total=0;
+  for (const [id,count] of counts) {
+    if (count<4) continue;
+    const asset=assets.get(id);
+    if (!asset || asset.light || asset.tags?.some(t=>/^(?:role-)?(?:wall|light|decor|detail)$/.test(t))) continue;
+    type Face = {mesh?:{type?:string;color?:number;params?:Record<string,number>}};
+    const nodes=(asset.modelJson as {nodes?:Face[]}|null)?.nodes;
+    if (!Array.isArray(nodes)) continue;
+    let light=0, area=0;
+    for (const node of nodes) {
+      const mesh=node?.mesh;
+      if (mesh?.type!=='box' || typeof mesh.color!=='number' || !mesh.params) continue;
+      const {width:w,height:h,depth:d}=mesh.params;
+      const weight=w*h+w*d+h*d;
+      if (!Number.isFinite(weight) || weight<=0) continue;
+      area+=weight;
+      if (brightness(mesh.color)>=180) light+=weight;
+    }
+    if (area>0) {
+      total+=count;
+      if (light>area*.5) pale+=count;
+    }
+  }
+  return pale>=6 && pale>total*.5;
+}
+
+function brightness(rgb: number) {
+  return ((rgb>>16)&255)*.213 + ((rgb>>8)&255)*.715 + (rgb&255)*.072;
+}
+
+function contrastWall(wall: RoomFinish, operations: readonly MapOperation[], assets: ReadonlyMap<string,MapAsset>) {
+  const value=(sample: RoomFinish)=>brightness(parseInt(sample.palette[0].slice(1),16));
+  if (value(wall)<180 || !repeatedLightHosts(operations,assets)) return wall;
+  const group=finishCollections.find(c=>c.looks.some(l=>l.wall.id===wall.id));
+  return group?.looks.map(l=>l.wall).filter(s=>s.finishStyle===wall.finishStyle && value(s)<135)
+    .sort((a,b)=>value(a)-value(b))[0] ?? wall;
+}
+
 export function manduckIndoorLighting(map: EditableMap, prompt: string, operations: readonly MapOperation[],
-  automatic?: string | RoomFinishChoice, selected?: RoomFinishChoice): MapOperation[] {
+  automatic?: string | RoomFinishChoice, selected?: RoomFinishChoice, assets?: ReadonlyMap<string,MapAsset>): MapOperation[] {
   if (map.sceneMode !== 'indoor' || !map.room || map.confirmedAt != null || map.objects.length ||
       map.renderSchemeId || map.interiorArtDirection) return [];
   const manual=normalizeFinishChoice(selected);
@@ -98,7 +146,9 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   if (prior?.finishSettings?.locked?.length || (!manual && (explicitSurface.test(prompt) || explicitLight.test(prompt)))) return [];
   // Explicit controls win even if the script forgot the call or picked a different kit.
   const ai = typeof automatic==='string' ? {look:automatic} : automatic;
-  const {look,wall,floor}=resolveFinishChoice(explicitSurface.test(prompt) ? undefined : ai,manual);
+  const {look,wall:proposedWall,floor}=resolveFinishChoice(explicitSurface.test(prompt) ? undefined : ai,manual);
+  const wall=proposedWall && assets && !manual && !/纯白|雪白|全白|白色为主|浅色调|浅墙|白瓷墙|white walls?|all[- ]white/i.test(prompt)
+    ? contrastWall(proposedWall,operations,assets) : proposedWall;
   const theme = look?.light ?? roomTheme(map.name) ?? roomTheme(prompt);
   if (!theme && !wall && !floor) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
   const keepLight=existingLight || explicitLight.test(prompt) || (manual && !manual.look)

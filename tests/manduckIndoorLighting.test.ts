@@ -139,3 +139,35 @@ it('keeps daylight engineering work bays distinct from a clinic and avoids white
   expect(surfaces.ceiling.recipe).toBe('ceiling.panel');
   expect(surfaces.floor.palette[0]).not.toBe('#eee9d9');
 });
+
+it('contrasts a pale automatic wall with repeated pale furniture while preserving the floor and all manual choices',()=>{
+  const map=hall('入口大厅');
+  const build=(paint:number,count=12,manual?:{look?:string;floor?:string;wall?:string},brief='展示厅')=>{
+    const a={id:'bench',name:'display',tags:['role-host'],prompt:'display',createdAt:1,updatedAt:1,mode:'voxel',
+      modelJson:{nodes:[{id:'body',mesh:{type:'box',params:{width:2,height:1,depth:1},color:paint}},
+        ...Array.from({length:20},(_,i)=>({id:'stud'+i, mesh:{type:'box',params:{width:.05,height:.05,depth:.05},color:0x000000}}))]},
+      colliderPlan:{version:1 as const,boxes:[],sourceMeshCount:21,candidateCount:21,fallbackUsed:false}};
+    const cases:MapOperation[]=Array.from({length:count},(_,i)=>{
+      const object=createMapObject('display',a.id);
+      object.transform.position=[i*2.25-14,0,2];
+      // The layout compiler omits visible. The normalizer defaults it to true.
+      return {type:'object.add',object:{...object,visible:undefined}};
+    });
+    const changes=manduckIndoorLighting(map,brief,cases,{look:'porcelain',floor:'lagoon'},manual,new Map([[a.id,a]]));
+    return changes.length ? applyMapOperations(map,changes) : map;
+  };
+  const result=build(0xf8faf6);
+  const finishes=result.interiorArtDirection!.surfaces;
+  expect(finishes.north.materialId).toBe('room-wall-bay');
+  expect(finishes.north).toMatchObject({materialId:finishes.east.materialId});
+  expect(finishes.floor.materialId).toBe('room-floor-lagoon');
+  expect(result.lighting.indoorPreset).toBe('clean-daylight');
+  const wall=(...args:Parameters<typeof build>)=>build(...args).interiorArtDirection?.surfaces.east.materialId;
+  expect(wall(0x241910)).toBe('room-wall-porcelain');
+  expect(wall(0xf8faf6,1)).toBe('room-wall-porcelain');
+  expect(wall(0xf8faf6,12,{look:'porcelain'})).toBe('room-wall-porcelain');
+  expect(wall(0xf8faf6,12,undefined,'全白展馆')).toBe('room-wall-porcelain');
+  expect(wall(0xf8faf6,12,{floor:'lagoon'})).toBe('room-wall-porcelain');
+  expect(wall(0xf8faf6,12,{wall:'porcelain'})).toBe('room-wall-porcelain');
+  expect(wall(0xf8faf6,12,undefined,'展厅要白墙')).toBeUndefined();
+});

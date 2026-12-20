@@ -5619,7 +5619,7 @@ function executeMapCodePlanInternal(
   }
   if (indoorRoom && requestMode==='generate' && options.promptMode==='main' && scope==='scene' && options.levelDesign) {
     if (options.manduckIntent === undefined) operations.push({type:'map.update',lighting:{indoorPreset:'workshop'}});
-    else if (!options.preserveFinishes || options.roomFinishes) operations.push(...manduckIndoorLighting(map,options.manduckIntent,operations,chosenLook,options.roomFinishes));
+    else if (!options.preserveFinishes || options.roomFinishes) operations.push(...manduckIndoorLighting(map,options.manduckIntent,operations,chosenLook,options.roomFinishes,assetById));
   }
   recordGenerationTrace('layout.before-relations', { mode, operations });
   if (designCallCount > 0 || map.designSemantics.groups.length > 0) {
