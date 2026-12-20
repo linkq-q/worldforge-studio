@@ -1156,7 +1156,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       map.sceneMode === 'outdoor' ? 'Use api.cluster only on empty dry ground, never on platforms or ships. On raised floors use api.place with explicit [x,y,z] and terrain:false. Deck posts default to "none"; "corners" or "terrain" are opt-in. For floating venues, provide a real walkable foundation with support:"deck", posts:"none" under the spawn. Call api.spawn([x,z],yawDegrees) on a clear part of that deck, 2 m from props, edges and overlapping floors. A hull model alone is insufficient.' : ''
     ].join(' ') : '',
     designPlan ? '执行重点：除过桥等特殊动线外，使用 api.connect({id})。'+
-        (indoorRoom?'':'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
+        (indoorRoom?'':(manduck?'connect 默认只留通行引导。确有实路才指定 surface，已有铺装和场线不重复画。':'')+'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
         '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，同一功能区不要用第二轮 compose 补量。避免挤占出发点和落脚位。组团短缺时不补无关散件。' : '',
     scopePrompt,
     requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
@@ -2960,7 +2960,10 @@ function executeMapCodePlanInternal(
         return [z.x,z.z];
       });
       if (run.kind==='cut') points[0]=[spatialPlan.watch[0],spatialPlan.watch[2]];
-      const id=emitRoute({id:run.id,points,width:input.width ?? 1.6,surface:indoorRoom?'none':input.surface,material:input.material});
+      // Connections are tactical guides. Avoid cutting the authored courts
+      // with a visible road just because two districts share a route.
+      const guideOnly=indoorRoom || (isManduckDraft && !input.surface && !input.material);
+      const id=emitRoute({id:run.id,points,width:input.width ?? 1.6,surface:guideOnly?'none':input.surface,material:input.material});
       const last=sceneOperations.at(-1);
       if (indoorRoom && last?.type==='guide.upsert') {
         const keys = [run.kind==='cut'?'':run.from,...(run.via ?? []),run.to];

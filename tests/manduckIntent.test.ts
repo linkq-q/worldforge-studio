@@ -133,3 +133,19 @@ it('only repositions an unreserved medium obstacle within its zone when it block
   expect(x(narrow)).toBe(0);
   expect(narrow.diagnostics?.some(d=>!d.repaired && d.message.includes('梯口'))).toBe(true);
 });
+
+it('keeps tactical connections as guides and only paints requested outdoor roads',()=>{
+  const map=createEmptyMap('装卸广场','test',[60,15,60]);
+  const run=(extra:string,active=true)=>executeMapCodePlan(`function plan(api){
+    api.connect({id:'fast',width:2});
+    ${extra}
+  }`,map,[],{promptMode:'main',scope:'scene',levelDesign,legacyApis:!active,...(active ? {manduckIntent:'有装卸区的广场'} : {})}).operations;
+  const surface=(ops:ReturnType<typeof run>)=>ops.flatMap(op=>op.type==='terrain.surface'?[op.zoneId]:[]);
+  const raw=run('');
+  expect(raw.find(o=>o.type==='guide.upsert')).toMatchObject({guide:{id:'fast',points:[[0,8],[0,0],[0,-8]],width:2}});
+  expect(surface(raw)).toEqual([]);
+  expect(surface(run("api.connect({id:'side',surface:'soil'});"))).toEqual(['code:route:side']);
+  expect(surface(run("api.connect({id:'side',material:'compacted-earth'});"))).toEqual(['code:route:side']);
+  expect(surface(run("api.route({id:'street',points:[[-8,0],[8,0]]});"))).toEqual(['code:route:street']);
+  expect(surface(run('',false))).toEqual(['code:route:fast']);
+});
