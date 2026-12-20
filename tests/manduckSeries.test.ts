@@ -477,3 +477,28 @@ it('can use a repeated cabinet as an explicitly paired back in a different zone,
   expect(use('rare',true,true)).toBe(0);
   expect(use('car',true,true)).toBe(0);
 });
+
+it('does not charge a row of small workstations as entire rooms when budgeting its repeated wall storage', () => {
+  const size: [number, number, number] = [60, 13.5, 28.32];
+  const map = createEmptyMap('服务厅', 'spec', size, 'voxel', 'indoor', size);
+  const levelDesign = JSON.stringify({
+    idea: '成排工位和取物柜', zones: [
+      ['front', '服务区', [0, 10.16, 24, 8], 0, [24, 2, 0], 14],
+      ['rear', '舞台', [0, -7, 18, 12], 0, [5, 2, 1], 18]
+    ], clear: [], watch: [0, 0, -4], routes: [['a', 'fast', 'front', 'rear'], ['b', 'hide', 'rear', 'front']]
+  });
+  const assets = [...stock, unit('pad', '票台', .86, .99, 1.19, ['role-host']),
+    unit('rack', '开口取物柜', 2.76, 1.19, .88, ['role-host','carry-top'])];
+  const batch = [
+    {zone:'front', pattern:'aisle', face:'rear', series:true, signature:'pad', items:['pad'], count:8},
+    {zone:'front', pattern:'wall', series:true, signature:'rack', sets:[{host:'rack'}], count:2}
+  ];
+  const {operations} = executeMapCodePlan('function plan(api){api.compose(' + JSON.stringify(batch) + ')}', map, assets,
+    {scope:'scene', promptMode:'main', legacyApis:false, requestMode:'generate', manduckIntent:'服务厅', levelDesign,
+     spatialPolicy:'diagnose'});
+  const os = applyMapOperations({...map, assets},operations).objects;
+  expect(os.filter(o=>o.assetId==='pad')).toHaveLength(8);
+  const shelves = os.filter(o=>o.assetId==='rack');
+  expect(shelves).toHaveLength(2);
+  expect(shelves.every(o=>o.transform.position[2] > 12.5)).toBe(true);
+});

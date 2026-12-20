@@ -5,7 +5,10 @@ import type { FurnishInput } from './manduckFurnish';
  * Other families opt in per group. A flat roof alone is never a signal. */
 export function repeatedFront(input:FurnishInput, role:string, label:string, tags:string[]) {
   if (input.series===false || (input.around && !input.series) || input.pattern==='field' || input.pattern==='grove' ||
-      input.pattern==='wall' || !['host','seat','screen'].includes(role)) return false;
+      !['host','seat','screen'].includes(role)) return false;
+  // A bank of fitted storage draws on its measured footprint, even after
+  // loose floor stations have used up the room's generic group allowance.
+  if (input.pattern==='wall') return input.series===true && role!=='seat';
   const audience = role==='seat' || tags.includes('carry-seat') ||
     /排椅|连椅|看台|观众席|观演席|旁听席|坐席|坐凳|长凳|长椅|bench|bleacher|grandstand|seating|pew\b/i.test(label);
   return input.series===true || !!input.face && audience;
