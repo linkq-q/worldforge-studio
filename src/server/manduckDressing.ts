@@ -52,7 +52,8 @@ export function bindDressing(
   requests: NestRequest[],
   placements: Placement[],
   model: (id: string) => Source | undefined,
-  note: (message: string) => void
+  note: (message: string) => void,
+  flexibleTops = false
 ) {
   const plans = new Map<string, DressingPlan>();
   for (const req of requests) {
@@ -83,7 +84,12 @@ export function bindDressing(
         !!req.decor,
         req.host === p.referenceId ? p.referenceId : ''
       ]);
-      const group = plans.get(key) ?? { at, hosts: [] as string[], items: [] as string[], decor: req.decor };
+      const tags = [...(src.tags ?? []), ...(src.libraryMetadata?.tags ?? [])];
+      // One suggested model, never a whole zone or an instance picked by hand.
+      const recess = flexibleTops && at === 'top' && req.host === p.assetId &&
+        tags.includes('carry-top') && tags.includes('carry-inside');
+      const group: DressingPlan = plans.get(key) ?? { at, hosts: [], items: [], decor: req.decor, recess };
+      if (!recess) group.recess = false;
       if (!group.hosts.includes(p.referenceId) && group.hosts.length < 64) group.hosts.push(p.referenceId);
       group.items = [...new Set([...group.items, ...items])].slice(0, 8);
       plans.set(key, group);
@@ -91,5 +97,8 @@ export function bindDressing(
     }
     if (!found) note((req.host ? model(req.host)?.name ?? '候选主体' : req.zone + ' 区 ' + req.at) + ' 未匹配到落位主体、可用表面或有效配件，保留空位。');
   }
-  return [...plans.values()];
+  const bound = [...plans.values()];
+  const reserved = new Set(bound.filter(group => group.at === 'inside').flatMap(group => group.hosts));
+  for (const group of bound) if (!group.recess || group.hosts.some(id => reserved.has(id))) delete group.recess;
+  return bound;
 }

@@ -23,6 +23,8 @@ export interface DressingPlan {
   items: string[];
   at: DetailPlacement['at'];
   decor?: boolean;
+  /** Only the first draft may suggest both surfaces on a dual-tagged host. */
+  recess?: boolean;
 }
 
 export function isAutomaticDetail(object: MapObject) {
@@ -462,18 +464,18 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
     const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
-    return { order, items, info, active, areas, shelves, finished: 0 };
+    return { order, items, info, active, areas, shelves, finished: 0, recess: plan.recess && plan.at === 'top' };
   });
   type Display = { host: MapObject; group: (typeof groups)[number]; placed: Set<string>; max: number; count: number };
   const displays: Display[] = [];
-  const add = (display: Display) => {
+  const add = (display: Display, surface = display.group.info) => {
     const { host, group, placed } = display;
     const offered = shuffle(group.items, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
     for (const itemId of offered) {
       if (placed.has(itemId)) continue;
       const item = assets.get(itemId);
       if (!item || itemId === host.assetId || item.libraryMetadata?.enabled === false) continue;
-      const child = place(host, item, group.info);
+      const child = place(host, item, surface);
       if (!child) continue;
       display.count++;
       placed.add(itemId);
@@ -491,7 +493,12 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
       const host = objects.get(group.order[i]);
       if (!host) continue;
       const display = { host, group, placed: new Set<string>(), max: 1, count: 0 };
-      if (!add(display)) continue;
+      if (!add(display)) {
+        // Use the same items on the same host. Save only the actual surface
+        // so that redraws cannot move a recessed item onto a rim.
+        if (group.recess && add(display, { ...group.info, at: 'inside' })) group.finished++;
+        continue;
+      }
       group.finished++;
       const area = group.areas.get(host.id) ?? 0;
       const at = group.info.at;

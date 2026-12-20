@@ -5336,7 +5336,9 @@ function executeMapCodePlanInternal(
     throw new Error('empty_map_code_plan');
   }
   const dressing = bindDressing(nests,placements,id=>assetById.get(id)??sourceByAssetId.get(id),
-    message=>reportIssue({key:'nest:'+message,code:'asset.unplaced',message,repaired:false}));
+    message=>reportIssue({key:'nest:'+message,code:'asset.unplaced',message,repaired:false}),
+    isManduckDraft && !map.objects.length &&
+      !/顶面|顶部|盖上|台面|桌面|沿上|表面|上面|不(?:要|可|许|能)?放|禁止|只放|留空|\b(?:top|rim|lid|surface|empty|only|avoid|never|without)\b/i.test(options.manduckIntent!));
   if (mode === 'discovery') {
     const placedAssetIds = new Set(placements.flatMap((placement) => placement.assetId ? [placement.assetId] : []));
     // A pole is placed only after binding its real foot geometry. Do not generate
@@ -5813,7 +5815,11 @@ function executeMapCodePlanInternal(
       reportIssue({key:'empty-nest:'+host?.id+':'+group.at,code:'scene.object-budget',repaired:false,
         message:'「'+(host?.name??'主体')+'」无可用陈列位置或配件名额，保留空位。'});
     }
-    recordGenerationTrace('map.nest',{seed,requests,placed:placed.length});
+    const recessed = placed.filter(o => o.dressing?.at === 'inside' &&
+      requests.some(g => g.recess && g.hosts.includes(o.parentId!) && g.items.includes(o.assetId!)));
+    if (recessed.length) reportIssue({key:'nest:recess',code:'scene.object-budget',repaired:true,
+      message:'台面放不下，' + recessed.length + ' 件配件改放同一主体的可用凹槽。'});
+    recordGenerationTrace('map.nest',{seed,requests,placed:placed.length,recessed:recessed.map(o=>o.id)});
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
     ? applyMapOperations(planningMap, operations) : undefined;

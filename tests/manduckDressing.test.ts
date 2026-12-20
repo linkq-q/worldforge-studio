@@ -550,3 +550,26 @@ it('shares an approved assortment between real shelf tiers without stocking the 
   m.assets = [...assets, shelving('shelves', [0.1, 0.19, 2.5])];
   expect(stock(30).length).toBeLessThanOrEqual(3);
 });
+
+it('lets an automatic dual-surface display use its true recess only when no item fits the rim', () => {
+  const make = (request: string, intent = '展示食品', dual = true) => {
+    const m = hall('work', 0);
+    m.assets = assets.map(a => a.id === 'bin' ? { ...a, tags: dual ? ['carry-top','carry-inside'] : ['carry-top'] } : a);
+    const out = executeMapCodePlan(`function plan(api) {
+      api.place({assetId:'bin',groupId:'g',position:[1,0,5]});
+      api.nest([${request}]);
+    }`, m, m.assets, { promptMode:'main', scope:'scene', requestMode:'generate', spatialPolicy:'diagnose',
+      manduckIntent:intent, legacyApis:false, dressingSeed:13 });
+    return applyMapOperations(m, out.operations).objects.filter(o => o.dressing);
+  };
+  const choose = "{host:'bin',zone:'g',at:'top',items:['a']}";
+  const contents = make(choose);
+  expect(contents.map(o => o.dressing?.at)).toEqual(['inside']);
+  expect(isAutomaticDetail(contents[0])).toBe(true);
+  expect(make(choose, '只放在顶面')).toHaveLength(0);
+  expect(make(choose, '凹槽里不要放任何东西')).toHaveLength(0);
+  expect(make(choose.replace("'a'", "'large'"))).toHaveLength(0);
+  expect(make(choose, '陈列食品', false)).toHaveLength(0);
+  expect(make("{zone:'g',at:'top',items:['a']}")).toHaveLength(0);
+  expect(make(choose + ",{host:'bin',at:'inside',items:['b']}").map(o => o.assetId)).toEqual(['b']);
+});
