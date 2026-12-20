@@ -2,7 +2,7 @@ import { proposeLevelFlight, validateLevelFlight } from './manduckLevelFlight';
 import { familyName, furnishingGap, plantingRow, safeSibling, stallDisplayCount } from './manduckVariant';
 import { manduckDraft } from './manduckDraft';
 import { canShapeManduckGround } from './manduckTerrainForms';
-import { manduckTerrainBrief, manduckRelief, manduckGroundBase } from './manduckTerrain';
+import { conflictsWithFlatBrief, manduckTerrainBrief, manduckRelief, manduckGroundBase } from './manduckTerrain';
 import { createManduckPistes, type PisteBinding } from './manduckTerrainSki';
 import { reviewManduckWaterAndSnow } from './manduckTerrainCheck';
 import { isBuildingModule, sharedLimit, sharedUses, varietyBudget } from '../shared/manduckVariety';
@@ -2705,6 +2705,11 @@ function executeMapCodePlanInternal(
     relief(input: unknown) {
       if(!mainMode || !options.levelDesign || placements.length) throw new Error('relief_requires_outdoor_design_before_placement');
       record('relief');
+      if (isManduckDraft && spatialPlan && conflictsWithFlatBrief(currentEnvironmentMap(),options.manduckIntent!,spatialPlan.zones,input)) {
+        reportIssue({key:'flat-brief',code:'code.declaration-normalized',repaired:true,
+          message:'按用户明确要求和全部分区的 0.5 米标高保留平地，已略过与之冲突的局部台地。'});
+        return;
+      }
       const intent = modular && options.manduckIntent!==undefined && canShapeManduckGround(map,options.manduckIntent)
         ? options.manduckIntent : undefined;
       try {

@@ -1,7 +1,30 @@
 import { expect, it } from 'vitest';
 import { createEmptyMap, sampleTerrainHeight } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
+import { manduckTerrainBrief } from '../src/server/manduckTerrain';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+
+it('honours a flat brief with level zones before a mistaken integer-height shelf can lose the whole layout',()=>{
+  const m=createEmptyMap('操场','sports',[60,16,60]);
+  m.terrain.style='terrace';
+  const draft=(intent:string,alt=.5)=>executeMapCodePlan(`function plan(api){
+    api.relief({baseY:.5,shelves:[{y:2,region:{kind:'circle',x:0,z:0,radius:5}}]});
+    api.foundation({name:'看台',position:[1,2,2],width:3,depth:4,height:1,support:'deck',top:'level'});
+  }`,m,[],{scope:'scene',promptMode:'main',manduckIntent:intent,mode:'final',
+    levelDesign:JSON.stringify({idea:'操场',zones:[['left','西半场',[-14,0,28,50],.5,[4,4,0],16],
+      ['right','东半场',[14,0,28,50],alt,[4,4,0],16]],watch:[0,3,0],routes:[['rush','fast','left','right'],['side','hide','left','right']]}),
+    legacyApis:false,requestMode:'generate',spatialPolicy:'diagnose'});
+  expect(manduckTerrainBrief(m,'在平地操场升旗')).not.toContain('api.relief');
+  expect(manduckTerrainBrief(m,'不做平地')).toContain('api.relief');
+  const first=draft('在平地操场升旗');
+  expect(first.diagnostics?.some(d=>d.repaired && d.message.includes('保留平地'))).toBe(true);
+  expect(first.operations.some(o=>o.type==='terrain.set')).toBe(false);
+  expect(first.operations.some(o=>o.type==='object.add')).toBe(true);
+  expect(()=>draft('平地操场中有一块2米高的看台')).toThrow();
+  expect(()=>draft('平地操场',2.5)).toThrow();
+  m.terrain.heights[0]=3;
+  expect(()=>draft('平地操场')).toThrow();
+});
 
 function shape(keep=false, intent='开放滑板场', preserveFinishes=false) {
   const m=createEmptyMap('碗池','bowl',[60,16,60]);

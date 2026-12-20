@@ -20,6 +20,23 @@ export function hasSportSurface(theme: string) {
 
 const flat = /平地|全平|平坦|无高差|不要高差|flat (?:ground|terrain)/i;
 
+// Never infer a flat brief from a map name or from a zone list alone.
+function explicitlyFlat(intent:string) {
+  return flat.test(intent) &&
+    !/(?:不(?:是|要|做|用)|避免|别[用做]?)(?:全平|平地|平坦)|\bnot (?:a )?flat|标高|海拔|(?:\d+(?:\.\d+)?|[零一二三四五六七八九十两半]+)\s*(?:米|m\b)/i.test(intent);
+}
+
+export function conflictsWithFlatBrief(map:EditableMap, intent:string, zones:readonly {y:number}[], input:unknown) {
+  if (!explicitlyFlat(intent) || !zones.length || !zones.every(z=>z.y===.5) ||
+    !isTerraceTerrain(map) || !canShapeManduckGround(map,'') || map.confirmedAt ||
+    map.paintStrokes.length || map.visualSemantics.zones.length) return false;
+  const form = input as {baseY?:unknown; shelves?:unknown; forms?:unknown};
+  return form?.forms===undefined && (form?.baseY===undefined || form.baseY===.5) &&
+    Array.isArray(form?.shelves) && form.shelves.length>0 && form.shelves.length<=32 &&
+    form.shelves.every(s=>Number.isFinite(s?.y) && s.region && typeof s.region==='object') &&
+    form.shelves.some(s=>s.y!==.5);
+}
+
 // These are suggestions for a brief, not changes to authored zone elevations.
 export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan'|'layout'='layout'): string {
   if (map.sceneMode !== 'outdoor') return '';
@@ -40,6 +57,10 @@ export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan
   const water = waterPlanningBrief(intent,stage);
   const ski = natural && /滑雪|雪道|雪场|雪山速降|ski\b|snowboard/i.test(intent);
   const slopes = ski ? '顺自然山形留出宽缓练习坡与林隙间的技术坡，按场地选择活动道数量。宜由次峰、岩脊和疏密树丛分流，随坡展开与回接；不排平行等宽细道或封闭环。索道、救援横切线和服务区单独留地。' : '';
+  if (terrace && explicitlyFlat(theme) && canShapeManduckGround(map,'')) {
+    return '用户指定平地。所有分区地面标高均为 0.5 米，保留平地，不调用地形修改。用独立建筑或道具表达局部高台。' + water +
+      (stage==='layout' ? ' 道路与局部铺装只改表面。' : '');
+  }
   if (stage==='plan') return advice + water + slopes + (service
     ? ' 主滑行面要连贯，经过服务区一侧，留出能并排放下主楼和一组相关设施的整块缓台。别让多条滑道、缆车和分区通道一起切碎它。'
     : '') + (natural ? ' 自然山地优先连续起伏，按弯曲主轴组织山脊、坡谷或碗池，活动面错开，给建筑留整片缓顶；台地仅用于确有用途的层级。' : '') + (terrace?` 地标地面标高取 n+0.5，n 为非负整数，最高 ${top} 米。高差较大时分段落到中间活动区。`:'');
