@@ -99,6 +99,7 @@ export interface MapAiOptions {
   /** Optional user-authored preference for focal assets. */
   focusPrompt?: string;
   uniqueObjects?: string[];
+  playerCount?:number;
   roomFinishes?: RoomFinishChoice;
   /** Select the standard planner contract or the outdoor 12-API minimal contract. */
   codePromptMode?: MapCodePromptMode;

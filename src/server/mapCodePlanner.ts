@@ -59,6 +59,7 @@ import { manduckStock, selectStock } from './manduckStock';
 import { libraryIndex, sceneEntry, selectSceneAssets } from './manduckSelection';
 import { galleryGuide, galleryPlate, type GalleryRequest } from './manduckGallery';
 import { compileManduckSpace } from './manduckSpace';
+import { targetPlayers } from '../shared/manduckCapacity';
 import { normalizeUniqueObjects, uniqueObjectsPrompt } from '../shared/manduckUnique';
 import { enforceUniqueObjects } from './manduckUniqueObjects';
 import { cableSpan, type CablewayInput } from './manduckCableway';
@@ -264,6 +265,7 @@ interface LayoutPreferences {
   roleBracketLines?:number[];
   manduckIntent?: string;
   uniqueObjects?: string[];
+  playerCount?:number;
   roomFinishes?: RoomFinishChoice;
   automaticEndpoints?: boolean;
   preserveFinishes?: boolean;
@@ -272,6 +274,7 @@ interface LayoutPreferences {
 
 export interface MapCodePlannerOptions extends MapRefineScope {
   uniqueObjects?: string[];
+  playerCount?:number;
   roomFinishes?: RoomFinishChoice;
   /** Derived once from the creator input; discovery and final replay must agree. */
   layoutPreferences?: LayoutPreferences;
@@ -981,6 +984,8 @@ async function generateMapCodeInner(
         && asset.libraryMetadata?.enabled !== false
       ))
     : [];
+  const players=targetPlayers(options.playerCount);
+  const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。给不同组留分散的掩体、可藏的空座和空台面，人数多时增加能绕行的大中型遮挡，勿用零碎摆件凑数。';
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets) : [];
   const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
@@ -997,6 +1002,7 @@ async function generateMapCodeInner(
       { role: 'system', content: [
         '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，不用 Markdown。最多 1500 字符。',
         planShape,
+        party,
         shelf.length ? '库存目录stockIndex每行是用途键、款数和名称举例。可在策划 JSON 顶层加 stock 数组，选最多5个相关用途键，优先承载家具和配套小件。别为用库存改变主题，独特主角可新建。' : '',
         indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : '',
         flightBrief,
@@ -1015,7 +1021,7 @@ async function generateMapCodeInner(
         referenceInstancesPer100m2: indoorRoom ? density : undefined,
         maximumInstances: requested?.max,
         outdoorDensityPer100UsableM2: !indoorRoom ? density : undefined,
-        player: MANDUCK_STANDING,
+        player: MANDUCK_STANDING, players,
         ...(indoorRoom ? { floorCenter:indoorRoom.position, openings:indoorRoom.openings, ...designInventory(designAssets,groundArea) } : {
           terrain: canShapeManduckGround(map,prompt)
             ? 'Choose broad continuous slopes for natural hills, ski runs and skate bowls. Plan representative elevations per activity, allow flat building pads. Otherwise use terrace ground at n + 0.5 m. Never divide the whole map into straight parallel stripes.'
@@ -1035,7 +1041,7 @@ async function generateMapCodeInner(
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
     manduckIntent: intentText,
     dressingSeed: options.layoutPreferences?.dressingSeed ?? Math.floor(Math.random()*0x100000000),
-    uniqueObjects: normalizeUniqueObjects(options.uniqueObjects),
+    uniqueObjects: normalizeUniqueObjects(options.uniqueObjects), playerCount:players,
     roomFinishes,
     automaticEndpoints: !explicitEndpoints(intentText),
     preserveHeading: /朝向|面向|朝[东西南北]|旋转|角度|方位|facing|orientation|rotation/i.test(intentText),
@@ -1082,6 +1088,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
   const body = manduck ? MANDUCK_STANDING : getMapPlayerMetrics(map);
   const userPrompt = [
     prompt.trim().slice(0, userPromptMaxChars),
+    manduck ? party : '',
     manduck ? uniqueObjectsPrompt(options.uniqueObjects) : '',
     manduck && indoorRoom ? roomLookBrief(map.seed) : '',
     roomFinishes ? '用户已选择 '+JSON.stringify(roomFinishes)+'，本地固定应用。只搭配空缺项。' : '',
@@ -1823,7 +1830,7 @@ function runMapCodePlan(
 ): CodeExecutionResult {
   const started = Date.now();
   recordGenerationTrace('code.execution.start', {
-    manduckIntent:options.manduckIntent, dressingSeed:options.dressingSeed, uniqueObjects:options.uniqueObjects, roomFinishes:options.roomFinishes,
+    playerCount:options.playerCount, manduckIntent:options.manduckIntent, dressingSeed:options.dressingSeed, uniqueObjects:options.uniqueObjects, roomFinishes:options.roomFinishes,
     automaticEndpoints: options.automaticEndpoints, preserveHeading: options.preserveHeading, preserveFinishes: options.preserveFinishes,
     code, mapId: map.id, mapVersion: map.version, mode: options.mode ?? 'final', requestMode: options.requestMode ?? 'generate',
     assetIds: assets.map((asset) => asset.id),
@@ -5861,7 +5868,7 @@ function executeMapCodePlanInternal(
       // Library-only plans return directly from discovery. Other previews still
       // contain placeholders and must not label them as retrieved models.
       const report = measureManduckPlan(preview, spatialPlan,
-        mode==='discovery' && requirements.size ? undefined : requestedModels);
+        mode==='discovery' && requirements.size ? undefined : requestedModels,options.playerCount);
       validated.codePlan.manduckReport = report;
       recordGenerationTrace('map.manduck-plan', { mode, report });
     } else if (mainMode) {

@@ -1,4 +1,5 @@
 import { normalizeFinishChoice, type RoomFinishChoice } from '../shared/roomFinishLibrary';
+import { targetPlayers } from '../shared/manduckCapacity';
 import { normalizeUniqueObjects } from '../shared/manduckUnique';
 import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
 import { manduckProps } from './manduckProps';
@@ -768,6 +769,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
       sceneAgent?: boolean;
       focusPrompt?: string;
       uniqueObjects?: string[];
+      playerCount?:number;
       roomFinishes?: RoomFinishChoice;
       paletteId?: string;
       codePromptMode?: MapCodePromptMode;
@@ -893,6 +895,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
             maxNewAssets: body.maxNewAssets,
             focusPrompt: body.focusPrompt,
             uniqueObjects: normalizeUniqueObjects(body.uniqueObjects),
+            playerCount: targetPlayers(body.playerCount),
             roomFinishes: normalizeFinishChoice(body.roomFinishes),
             codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),
             gameplayProfile: body.gameplayProfile,
@@ -958,6 +961,7 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
           levelDesign: typeof body.levelDesign === 'string' ? body.levelDesign : undefined,
           sceneAgent: body.sceneAgent === true,
           focusPrompt: body.focusPrompt,
+          playerCount: parts[4] === 'generate' ? targetPlayers(body.playerCount) : undefined,
           uniqueObjects: parts[4] === 'generate' ? normalizeUniqueObjects(body.uniqueObjects) : undefined,
           roomFinishes: parts[4] === 'generate' ? normalizeFinishChoice(body.roomFinishes) : undefined,
           codePromptMode: normalizeMapCodePromptMode(body.codePromptMode),

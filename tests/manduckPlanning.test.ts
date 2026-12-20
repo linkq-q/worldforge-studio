@@ -9,54 +9,87 @@ const code = `function plan(api) {
     items:Array.from({length:3},()=>({assetId:api.asset(box),dimensions:[1,1,1]}))});
 }`;
 function setup() {
-  const map = createEmptyMap('农庄', 'test-farm', [60,16,60]);
-  const calls: { messages: {content:string}[]; maxTokens:number }[] = [];
+  const map = createEmptyMap('农庄', 'test-farm', [60, 16, 60]);
+  const calls: { messages: { content: string }[]; maxTokens: number }[] = [];
   const fetchImpl: typeof fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body));
     calls.push(body);
-    return Response.json({ ok:true, content: body.messages[0].content.includes('关卡策划。只写') ? brief : code });
+    return Response.json({ ok: true, content: body.messages[0].content.includes('关卡策划。只写') ? brief : code });
   };
   const options = {
-    gameplayProfile:'manduck' as const, sceneAgent:true, codePromptMode:'main' as const,
-    discoveryOnly:true, codeRevisionMode:'repair' as const, createAsset:vi.fn(), fetchImpl
+    gameplayProfile: 'manduck' as const,
+    sceneAgent: true,
+    codePromptMode: 'main' as const,
+    discoveryOnly: true,
+    codeRevisionMode: 'repair' as const,
+    createAsset: vi.fn(),
+    fetchImpl
   };
-  return {map,calls,options};
+  return { map, calls, options };
 }
 
-it.each(['indoor','outdoor'] as const)('plans a single %s level before code and reuses it after approval', async sceneMode => {
-  const {calls,options} = setup();
-  const map = createEmptyMap('丰收日','draft',[26,5.2,18],'voxel',sceneMode);
-  const draft = await runMapAgent('丰收日',map,[],options);
-  expect(calls).toHaveLength(2);
-  expect(calls[0].maxTokens).toBeLessThanOrEqual(1200);
-  expect(calls[0].messages[1].content).toContain('丰收日');
-  expect(calls[0].messages[1].content).toContain(sceneMode);
-  expect(calls[1].messages[1].content).toContain(brief);
-  expect(calls[1].messages[0].content).toContain('api.cluster');
-  expect(draft.codePlan?.levelDesign).toBe(brief);
-  expect(draft.codePlan?.gameplayReview).toBeTruthy();
-  expect(options.createAsset).not.toHaveBeenCalled();
-  options.createAsset.mockImplementation(async request => ({
-    id: request.tags?.includes('manduck-perimeter') ? 'asset-wall' : 'asset-box', name: request.name, prompt: 'wood crate', tags: [], mode: 'voxel', createdAt: 1, updatedAt: 1,
-    modelJson: {}, colliderPlan: { version: 1, boxes: [], sourceMeshCount: 0, candidateCount: 0, fallbackUsed: true }
-  }));
-  const replay = await runMapAgent('丰收日',map,[],{
-    ...options,discoveryOnly:false,approvedCode:draft.codePlan!.code,levelDesign:draft.codePlan!.levelDesign
-  });
-  expect(replay.codePlan?.levelDesign).toBe(brief);
-  expect(replay.codePlan?.gameplayReview).toContain('3 件');
-  expect(replay.operations.filter(op => op.type === 'object.add' && op.object.assetId === 'asset-box')).toHaveLength(3);
-  expect(calls).toHaveLength(2);
-  expect(options.createAsset).toHaveBeenCalledTimes(sceneMode === 'outdoor' ? 2 : 1);
-  expect(replay.operations.filter(op=>op.type==='perimeter.set')).toHaveLength(sceneMode === 'outdoor' ? 1 : 0);
-  expect(replay.codePlan?.placementCount).toBe(3);
-});
+it.each(['indoor', 'outdoor'] as const)(
+  'plans a single %s level before code and reuses it after approval',
+  async (sceneMode) => {
+    const { calls, options } = setup();
+    const map = createEmptyMap('丰收日', 'draft', [26, 5.2, 18], 'voxel', sceneMode);
+    const draft = await runMapAgent('丰收日', map, [], options);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].maxTokens).toBeLessThanOrEqual(1200);
+    expect(calls[0].messages[1].content).toContain('丰收日');
+    expect(calls[0].messages[1].content).toContain(sceneMode);
+    expect(calls[1].messages[1].content).toContain(brief);
+    expect(calls[1].messages[0].content).toContain('api.cluster');
+    expect(draft.codePlan?.levelDesign).toBe(brief);
+    expect(draft.codePlan?.gameplayReview).toBeTruthy();
+    expect(options.createAsset).not.toHaveBeenCalled();
+    options.createAsset.mockImplementation(async (request) => ({
+      id: request.tags?.includes('manduck-perimeter') ? 'asset-wall' : 'asset-box',
+      name: request.name,
+      prompt: 'wood crate',
+      tags: [],
+      mode: 'voxel',
+      createdAt: 1,
+      updatedAt: 1,
+      modelJson: {},
+      colliderPlan: { version: 1, boxes: [], sourceMeshCount: 0, candidateCount: 0, fallbackUsed: true }
+    }));
+    const replay = await runMapAgent('丰收日', map, [], {
+      ...options,
+      discoveryOnly: false,
+      approvedCode: draft.codePlan!.code,
+      levelDesign: draft.codePlan!.levelDesign
+    });
+    expect(replay.codePlan?.levelDesign).toBe(brief);
+    expect(replay.codePlan?.gameplayReview).toContain('3 件');
+    expect(
+      replay.operations.filter((op) => op.type === 'object.add' && op.object.assetId === 'asset-box')
+    ).toHaveLength(3);
+    expect(calls).toHaveLength(2);
+    expect(options.createAsset).toHaveBeenCalledTimes(sceneMode === 'outdoor' ? 2 : 1);
+    expect(replay.operations.filter((op) => op.type === 'perimeter.set')).toHaveLength(sceneMode === 'outdoor' ? 1 : 0);
+    expect(replay.codePlan?.placementCount).toBe(3);
+  }
+);
 
-it.each(['generic','manduck'] as const)('allows %s independently of first-pass without building an extra perimeter', async gameplayProfile => {
-  const {map,calls,options} = setup();
-  const draft = await runMapAgent('丰收日',map,[],{...options, gameplayProfile, codeRevisionMode:'first-pass'});
-  expect(calls).toHaveLength(gameplayProfile === 'manduck' ? 2 : 1);
-  expect(draft.codePlan?.levelDesign).toBe(gameplayProfile === 'manduck' ? brief : undefined);
-  expect(calls.at(-1)!.messages[1].content).not.toContain('thematic fence');
-  expect(options.createAsset).not.toHaveBeenCalled();
-});
+it.each(['generic', 'manduck'] as const)(
+  'allows %s independently of first-pass without building an extra perimeter',
+  async (gameplayProfile) => {
+    const { map, calls, options } = setup();
+    const draft = await runMapAgent('丰收日', map, [], { ...options, gameplayProfile, codeRevisionMode: 'first-pass' });
+    expect(calls).toHaveLength(gameplayProfile === 'manduck' ? 2 : 1);
+    expect(draft.codePlan?.levelDesign).toBe(gameplayProfile === 'manduck' ? brief : undefined);
+    expect(calls.at(-1)!.messages[1].content).not.toContain('thematic fence');
+    expect(options.createAsset).not.toHaveBeenCalled();
+  }
+);
+it.each([4, 8, 16])(
+  'passes the %i-player brief to both calls without another planning request',
+  async (playerCount) => {
+    const { map, calls, options } = setup();
+    await runMapAgent('丰收日', map, [], { ...options, playerCount });
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[0].messages[1].content).players).toBe(playerCount);
+    expect(calls[1].messages.map((m) => m.content).join('')).toContain(playerCount + ' 人局');
+  }
+);

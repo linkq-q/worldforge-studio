@@ -1,5 +1,6 @@
 import { normalizeFinishChoice, type RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
+import { targetPlayers } from '../shared/manduckCapacity';
 import { normalizeUniqueObjects } from '../shared/manduckUnique';
 import type { MapCatalog } from '../shared/experiments';
 import { isPerimeterId, perimeterRequest, perimeterStyle, syncPerimeter } from '../shared/manduckPerimeter';
@@ -513,6 +514,11 @@ class MapEditor {
   private mapAiPrompt = '';
   private mapAiFocusPrompt = '';
   private mapAiRoomChoice?: {mapId: string; value?:RoomFinishChoice};
+  private mapAiPlayerInput?: {mapId:string;players:number};
+  private playerCountFor(map:EditableMap) {
+    if (this.gameplayProfile(map)==='manduck')
+      return targetPlayers(this.mapAiPlayerInput?.mapId===map.id?this.mapAiPlayerInput.players:undefined);
+  }
   private mapAiUniqueInput?: {mapId: string; text: string};
   private mapAiLastFailure: { detail: string; mode: 'generate' | 'refine'; retainedCandidate: boolean; replayAvailable?: boolean; quick?: boolean } | null = null;
   private mapAiReplayToken: string | null = null;
@@ -1481,6 +1487,7 @@ class MapEditor {
           this.mapAiPrompt = plan.prompt;
           this.mapAiFocusPrompt = plan.options.focusPrompt;
           this.mapAiRoomChoice = {mapId:savedMap.id,value:normalizeFinishChoice(plan.options.roomFinishes)};
+          this.mapAiPlayerInput={mapId:savedMap.id,players:targetPlayers(plan.options.playerCount)};
           this.mapAiUniqueInput = {mapId: savedMap.id, text: normalizeUniqueObjects(plan.options.uniqueObjects).join('、')};
           this.mapAiMinNewAssets = plan.options.minNewAssets;
           this.mapAiMaxNewAssets = plan.options.maxNewAssets;
@@ -1993,6 +2000,11 @@ class MapEditor {
           ${map.sceneMode === 'indoor' ? renderFinishPicker(this.roomChoiceFor(map),
             Boolean(this.state.busy || this.pendingCodeSuggestion || suggestion),
             host.querySelector<HTMLDetailsElement>('[data-room-picker]')?.open) : ''}
+          <label class="field compact"><span>预计游玩人数</span>
+            <select id="map-ai-player-count" ${this.state.busy || this.pendingCodeSuggestion || suggestion ? 'disabled' : ''}>
+            ${Array.from({length:15},(_,i)=>i+2).map(n=>`<option value="${n}" ${n===this.playerCountFor(map)?'selected':''}>${n} 人${n===8?'（默认）':''}</option>`).join('')}
+            </select>
+          </label>
           <label for="map-ai-unique-objects">不希望重复的物件（选填）</label>
           <textarea id="map-ai-unique-objects" rows="1" maxlength="300" placeholder="例如，钟楼、风车、售票亭" ${this.state.busy || this.pendingCodeSuggestion || suggestion ? 'disabled' : ''}>${escapeHtml(this.mapAiUniqueInput?.mapId === map.id ? this.mapAiUniqueInput.text : '')}</textarea>
           <p class="empty inspector-note">用顿号、逗号或换行分隔。每类全图最多一件，同款变体合并计算。</p>
@@ -2260,6 +2272,9 @@ class MapEditor {
       if (quickButton) quickButton.disabled = blocked || !hasRefinableMapContent(map);
       host.querySelectorAll<HTMLButtonElement>('#generate-world-ai, #generate-world-whitebox, #generate-terrain-program, #generate-terrain-recipe')
         .forEach(button => {button.disabled = blocked || Boolean(this.mapAiSuggestion) || (!map.world && !isCompositionEmptyMap(map));});
+    });
+    host.querySelector<HTMLSelectElement>('#map-ai-player-count')?.addEventListener('change',event=>{
+      this.mapAiPlayerInput={mapId:map.id,players:targetPlayers(Number((event.target as HTMLSelectElement).value))};
     });
     host.querySelector<HTMLTextAreaElement>('#map-ai-unique-objects')?.addEventListener('input', (event) => {
       this.mapAiUniqueInput = {mapId: map.id, text: (event.target as HTMLTextAreaElement).value};
@@ -3003,7 +3018,7 @@ class MapEditor {
         preview: this.codePlanPreviewPayload,
         options: {
           focusPrompt: this.mapAiFocusPrompt,
-          uniqueObjects: this.uniqueObjectsFor(map),
+          playerCount:this.playerCountFor(map), uniqueObjects: this.uniqueObjectsFor(map),
           roomFinishes: this.roomChoiceFor(map),
           minNewAssets: this.mapAiMinNewAssets,
           maxNewAssets: this.mapAiMaxNewAssets,
@@ -3283,7 +3298,7 @@ class MapEditor {
             codeSpatialPolicy: this.mapAiCodeSpatialPolicy,
             objectsPer100m2: this.mapAiDensityEnabled(map) ? this.mapAiDraftDensity : undefined,
             gameplayProfile: this.gameplayProfile(map),
-            uniqueObjects: this.uniqueObjectsFor(map),
+            playerCount:this.playerCountFor(map), uniqueObjects: this.uniqueObjectsFor(map),
             roomFinishes: this.roomChoiceFor(map),
             planOnly: true
           }),
@@ -3403,6 +3418,7 @@ class MapEditor {
             approvedCompositionPlan,
             approvedCode,
             gameplayProfile: mode === 'generate' ? this.gameplayProfile(map) : undefined,
+            playerCount: mode === 'generate' ? this.playerCountFor(map) : undefined,
             uniqueObjects: mode === 'generate' ? this.uniqueObjectsFor(map) : undefined,
             roomFinishes: mode === 'generate' ? this.roomChoiceFor(map) : undefined,
             levelDesign: approvedCode && this.gameplayProfile(map) === 'manduck' ? this.pendingCodeSuggestion?.codePlan?.levelDesign : undefined,

@@ -16,6 +16,7 @@ import { mapGuidePolyline, sampleMapGuide } from './mapGuide';
 import { isPointInsideWaterBody, waterBoundaryContainsPoint, waterBoundaryPoints } from './mapWater';
 import { MANDUCK_STANDING } from './manduckGameplay';
 import { isPerimeterId } from './manduckPerimeter';
+import { measureCoverReserve } from './manduckCapacity';
 import { measureManduckCirculation, type ManduckCirculation } from './manduckCirculation';
 import type { Vec3 } from './protocol';
 
@@ -46,7 +47,8 @@ export interface ManduckPlan {
   clear?: string[];
   links?: {a:string; b:string; edge:'open'|'screen'|'door'}[];
 }
-export type ManduckPlanReport = Omit<ReturnType<typeof measureManduckPlan>, 'circulation'> & {
+export type ManduckPlanReport = Omit<ReturnType<typeof measureManduckPlan>, 'circulation' | 'reserve'> & {
+  reserve?:ReturnType<typeof measureCoverReserve>;
   circulation?: ManduckCirculation;
 };
 
@@ -211,7 +213,7 @@ export function manduckWaterTest(map: EditableMap) {
 }
 
 /** Area is sampled on dry ground. Route exposure is a line-of-sight estimate, never a navmesh verdict. */
-export function measureManduckPlan(map: EditableMap, plan: ManduckPlan, candidates?: ReadonlySet<string>) {
+export function measureManduckPlan(map: EditableMap, plan: ManduckPlan, candidates?: ReadonlySet<string>, playerCount?:number) {
   const body = MANDUCK_STANDING;
   const findings = plan.ignoredRoutes.map((key) => key + ' 未指定快线、绕行或拦截用途，未参与追逃评估。');
   const transforms = getObjectWorldTransforms(map);
@@ -440,5 +442,8 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan, candidat
   const shared=plan.zones.filter(z=>!plan.clear?.includes(z.id) && z.target.some(Boolean)
     && !stats.zones.find(item=>item.id===z.id)?.exclusive);
   if(shared.length) findings.push('缺少独有款的分区（按名称估计）：'+shared.map(z=>z.name).join('、'));
-  return { zones, routes, findings, circulation, variety, unassigned: members.filter((m) => !m.zone).length };
+  const coverObjects = new Set(models.filter(o=>!o.parentId && !modules.has(o.assetId!)).map(o=>o.id));
+  const reserve = measureCoverReserve(map,boxes,coverObjects,wet,p=>zoneAt(plan.zones,p)?.id,playerCount);
+  if (reserve.margin<0) findings.push('邻近掩体的独立站位少于按一名猎鸭估算的躲鸭人数，建议检查场内遮挡。');
+  return { zones, routes, findings, circulation, variety, reserve, unassigned: members.filter((m) => !m.zone).length };
 }

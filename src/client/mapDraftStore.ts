@@ -26,6 +26,7 @@ export interface BrowserMapPlan {
   options: {
     focusPrompt: string;
     uniqueObjects?: string[];
+    playerCount?:number;
     roomFinishes?: RoomFinishChoice;
     minNewAssets: number;
     maxNewAssets: number;

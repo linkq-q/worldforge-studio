@@ -195,6 +195,7 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '�
         <summary><span><b>曼德鸭关卡策划</b><small>分区、摆放与追逃路线</small></span></summary>
         <div class="inspector-body">
           ${codePlan.levelDesign ? `<p>${escapeHtml(brief?.idea ?? codePlan.levelDesign).replace(/\n/g, '<br>')}</p>` : ''}
+          ${report?.reserve?`<p><b>${report.reserve.players} 人 · 掩体旁站位估算</b><br>${report.reserve.zones} 个区共 ${report.reserve.spaces} 处，按 1 名猎鸭、${report.reserve.hiders} 名躲鸭估算，${report.reserve.margin>=0?'富余':'还差'} ${Math.abs(report.reserve.margin)} 处。按默认站姿测净空和短距离进出，间隔至少 2 米。未计变身，不代表实战隐蔽性。</p>`:''}
           ${report ? `<p><b>${stage} · 中件实占与分区</b><br>按宽 × 深计中件（4 至不足 25 ㎡）。${report.zones.some(z=>z.floorY!==undefined)?'按规划楼层的站姿高度统计覆盖和眼高遮挡，未验证楼面完整性。':'覆盖合并各层投影，眼高遮挡按地表采样，不能单独判断夹层。'}伪装同款按邻近模型估算。</p>
           ${variety ? `<p><b>${typeof variety.excludedModules==='number'?'陈设':'场景模型'} ${variety.instances} 件 · ${variety.kinds} 种</b>（参考 ${variety.min}–${variety.max} 种）${supply}
             ${variety.excludedModules ? `<br>建筑组件 ${variety.excludedModules} 件另计，仍参与遮挡和占地。` : ''}
