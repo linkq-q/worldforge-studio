@@ -534,6 +534,26 @@ describe('structured map water rendering', () => {
     }
   });
 
+  it('lightens the side of new Manduck terraces without changing old faces or geometry', async () => {
+    const map = createEmptyMap('低台', 'terraced', [20,8,20]);
+    map.terrain = {style:'terrace',resolutionX:4,resolutionZ:4,heights:Array.from({length:16},(_,i)=>i<8?0:2)};
+    const wall = async (id:string) => {
+      const scene = await buildNormalizedEditableMapGroupCore({...map,visualSemantics:{...map.visualSemantics,
+        zones:[{id,tags:['grass'],intensity:.82,center:[0,0],radius:20}]
+      }}, {terrainOnly:true,terrainBorderSides:false,oceanCoast:false});
+      try{
+        const s=scene.group.getObjectByName('terrain-skirt') as THREE.Mesh;
+        const positions=Array.from(s.geometry.getAttribute('position').array);
+        const rgb=Array.from(s.geometry.getAttribute('color').array);
+        return {positions,avg:rgb.reduce((a,b)=>a+b,0)/rgb.length};
+      }finally{scene.dispose();}
+    };
+    const old=await wall('legacy'), next=await wall('manduck:ground-base');
+    expect(next.positions.length).toBeGreaterThan(0);
+    expect(next.positions).toEqual(old.positions);
+    expect(next.avg).toBeGreaterThan(old.avg*1.25);
+  });
+
   it('keeps adjacent streamed terrain skirt segments joined down a sloped edge', async () => {
     const map = createEmptyMap('sloped streamed edge', 'sloped-streamed-edge');
     map.terrain = {

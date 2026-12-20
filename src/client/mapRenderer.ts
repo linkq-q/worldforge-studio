@@ -2306,14 +2306,18 @@ const TERRACE_WALL_COLOR = new THREE.Color('#8a7a64');
 /** Terrace risers share the skirt mesh: vertical, untextured by the sand shader, tinted from the top above. */
 function addTerraceWalls(vertices: number[], uvs: number[], indices: number[], colors: number[], map: EditableMap, surfaceWeight?: TerrainSurfaceWeightSampler): void {
   const { walls, wallTops } = buildTerraceMesh(map, terraceCellFilter(map));
+  // Manduck's broad wall faces also receive directional and contact shadows.
+  // Borrow the upper ground colour and keep the baked falloff small.
+  const ground = !map.world && map.visualSemantics.zones.find(zone=>zone.id==='manduck:ground-base');
+  const mineral = ground ? new THREE.Color(ground.tags?.includes('snow') ? '#d1dfe9' : '#e0cfa7') : TERRACE_WALL_COLOR;
   const vertexColor = createTerrainColorSampler(map, undefined, Boolean(surfaceWeight), surfaceWeight);
   const color = new THREE.Color();
   const start = vertices.length / 3;
   for (let index = 0; index < walls.length; index += 3) {
     const [x, y, z] = [walls[index], walls[index + 1], walls[index + 2]];
     const topY = wallTops[index / 3];
-    color.setRGB(...vertexColor(x, topY, z, topY)).lerp(TERRACE_WALL_COLOR, 0.72);
-    if (y < topY) color.multiplyScalar(0.78);
+    color.setRGB(...vertexColor(x, topY, z, topY)).lerp(mineral, ground ? .52 : .72);
+    if (y < topY) color.multiplyScalar(ground ? .9 : .78);
     vertices.push(x, y, z);
     uvs.push(x / map.box.size[0] + 0.5 + z / map.box.size[2] * 0.5, y / Math.max(1, map.box.size[1]));
     colors.push(color.r, color.g, color.b);

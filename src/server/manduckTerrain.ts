@@ -33,6 +33,8 @@ export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan
   const dx = +(w/(map.terrain.resolutionX-1)).toFixed(3);
   const dz = +(d/(map.terrain.resolutionZ-1)).toFixed(3);
   const advice = flat.test(intent) || target < 2 ? '尊重平地或小场地的尺度，不强制做山。'
+    : !mountain.test(intent)
+    ? '普通场地优先平地。只在改变视线、提供捷径或承托一组设施时设置台地。常用边起跳高差约1米，值得扑腾一次的可选瞭望点约2米，两端有落脚空间。明确标高优先。'
     : `因题选择地形。建议可用低区与高区相差 ${target-1}–${target} 米，明确的用户要求优先。高、低地各留一片能追逐的活动面，避免用尖峰或屋顶凑高差。沿地势错开山脚、中段与峰顶，留不同方向的落脚区，借高低差改变视线和截击时机。坡面融入地形，别在山体外贴机械斜板。`;
   const service = natural && hasSportSurface(intent);
   const water = waterPlanningBrief(intent,stage);
@@ -45,7 +47,7 @@ export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan
     advice,water,slopes,
     ski ? '每条滑雪道给唯一 id 与 ski。width 包含雪肩，活动面约占85%，cruise 宽缓开阔（活动面上限11m），sport 沿林隙更陡（上限5.5m）。压雪只占活动面内侧，不手绘边线、箭头或条带。需要旗门时先声明单支细杆模型，再用 api.gates({run:"west",pole:旗杆资产ID})；两杆位置、间隔和落地由工具处理。未声明活动道或未绑定的 run 不自动拉旗。出弯后至少留 2m 净空，山脚终点错开摊点和货物。' : '',
     natural ? `连续地形在空白场地先调一次 api.relief({baseY:1.5,forms:[{kind:"ridge",points:[[-20,10.5,-21],[0,10.5,-22],[19,9,-16]],width:36},{kind:"run",${ski ? 'id:"west",ski:"cruise",' : ''}points:[[0,10.5,-22],[12,5.5,-4],[21,1.5,18]],width:${ski ? 12 : 8}}]})，与 shelves 二选一，先造地再铺装和布置。按场地改坐标，forms 最多 12 项，山脊与坡道合计最多 132 段，轴点 [x,绝对标高,z]，相邻点水平间距至少 1m。山脊中间四成为宽顶，站房沿等高段，测四角落地。沿山势弯降，纵坡每升降 1m 水平留 3m 以上。碗池用 {kind:"bowl",center:[x,z],size:[宽,深],y:池底标高}，baseY 高于池底，可交叠成双池。运动场地的自动组团避开池底和滑道中线；区域给池缘和两侧留足平地。护网用沿等高线的短段，索道不用另加独立塔。按主题选形，别用横贯全图的层层台地代替。` : '',
-    terrace ? `台阶地表标高是 n+0.5 米，n 可超过 2。baseY 和每个 shelf.y 上限 ${top} 米，最外沿装饰山峰也必须留 1.8 米净空。用 api.relief({baseY:0.5,shelves:[{y:2.5,region:{kind:"polygon",points:[[x,z],...]}}]}) 在铺地和放置之前一次定义多块绝对标高的台地，后者覆盖前者。按用途交替宽窄落脚面和陡壁。采样格从地图最小 X/Z 起，间距 ${dx}/${dz} 米。使用 api.environmentSample 实测起跳与落脚处。` : '',
+    terrace ? `台阶地表标高是 n+0.5 米，n 可超过 2。baseY 和每个 shelf.y 上限 ${top} 米，最外沿装饰山峰也必须留 1.8 米净空。用 api.relief({baseY:0.5,shelves:[{y:${mountain.test(intent) ? 2.5 : 1.5},region:{kind:"polygon",points:[[x,z],...]}}]}) 在铺地和放置之前一次定义多块绝对标高的台地，后者覆盖前者。按用途交替宽窄落脚面和陡壁。采样格从地图最小 X/Z 起，间距 ${dx}/${dz} 米。使用 api.environmentSample 实测起跳与落脚处。` : '',
     service ? '先按主建筑地基外沿与整组设施实际占地留平地，滑行面和进出通道贴侧边。空间窄时选同用途的小车、窄台，按真实尺度配组。' : '',
     hardscape.test(intent) ? '运动面宜用原生 concrete。mandala-alchemy-stone 是深绿色样，不适合灰色混凝土。' : '',
     '底色由本地补齐。只给局部功能面、坡脚、岸边和道路铺装，随地形收放、相互搭接，不照搬分区矩形或整幅平行色带。'

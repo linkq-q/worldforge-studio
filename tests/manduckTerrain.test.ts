@@ -11,6 +11,17 @@ const plain=()=>{
   map.terrain.style='terrace';
   return map;
 };
+it('guides small level changes by grounded jump and flap costs instead of forcing every venue to have a tall cliff',()=>{
+  const m=plain();
+  for(const stage of ['plan','layout'] as const){
+    expect(manduckTerrainBrief(m,'花园茶会',stage)).toContain('起跳');
+    expect(manduckTerrainBrief(m,'花园茶会',stage)).toContain('扑腾');
+    expect(manduckTerrainBrief(m,'雨后农庄',stage)).not.toContain('3–4 米');
+    expect(manduckTerrainBrief(m,'山地茶园',stage)).toContain('9–10 米');
+    expect(manduckTerrainBrief(m,'平地集市',stage)).not.toContain('扑腾');
+  }
+});
+
 const upland={kind:'polygon',points:[[-30,-26],[30,-26],[30,-4],[4,1],[-30,-6]]};
 
 it('creates lasting high and low playable ground from absolute shelf levels, without touching the source',()=>{
