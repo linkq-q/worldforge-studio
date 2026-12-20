@@ -28,6 +28,13 @@ it('uses paving for a generated swatch-only courtyard and a connected cobble rou
   expect(result?.zones.filter(z=>z.marking==='stone-paving').map(z=>z.id)).toEqual(['square','path']);
   expect(result?.zones.find(z=>z.id==='bowl')?.marking).toBe('skate-bowl');
   expect(lane.marking).toBeUndefined();
+  // A path already has a brick overlay only when no swatch suppresses that overlay.
+  const paths={...base.visualSemantics,zones:[
+    {...lane,id:'tiled',material:'brick-paver' as const},
+    {...lane,id:'tint',material:'brick-paver' as const,materialId:courtyard.materialId},
+    {...lane,id:'texture',material:'brick-paver' as const,materialId:'mandala-farm-stone'}
+  ]};
+  expect(markAutomaticStonePaving(paths,base.visualSemantics)?.zones.filter(z=>z.marking).map(z=>z.id)).toEqual(['tint']);
   const saved=normalizeMap({...base,visualSemantics:result});
   expect(saved.visualSemantics.zones.filter(z=>z.marking==='stone-paving')).toHaveLength(2);
   expect(markAutomaticStonePaving(base.visualSemantics,base.visualSemantics)).toBeUndefined();
@@ -65,6 +72,8 @@ it('renders one stone finish, avoids scattered white stones, and releases the fi
     expect(view.modelsRoot.getObjectByName('road-bodies:cobblestone')).toBeUndefined();
     const shader=shaderFor(material),atlas=shader.uniforms.uPaver?.value as THREE.Texture;
     expect(atlas).toBeInstanceOf(THREE.Texture);
+    expect(material.shadowSide).toBe(THREE.BackSide);
+    expect(terrain.receiveShadow && terrain.castShadow).toBe(true);
     expect(atlas.anisotropy).toBeGreaterThanOrEqual(4);
     expect(shader.fragmentShader).toContain('uTerrainColorSurface');
     let disposed=0; atlas.addEventListener('dispose',()=>disposed++);
@@ -95,6 +104,9 @@ it('shares a pressure mask with the near snow edge and respects other surfaces a
   try{
     const shader=(name:string)=>shaderFor((view.group.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>).material);
     const ground=shader('terrain'),cap=shader('terrain-snow-layer');
+    const blanket=view.group.getObjectByName('terrain-snow-layer') as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
+    expect(blanket.material.shadowSide).toBe(THREE.BackSide);
+    expect(blanket.receiveShadow && blanket.castShadow).toBe(true);
     expect(cap.uniforms.uLane?.value).toBeInstanceOf(THREE.DataTexture);
     expect(cap.uniforms.uLane.value).toBe(ground.uniforms.uLane.value);
     expect(cap.vertexShader).toContain('uLane');

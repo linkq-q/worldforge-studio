@@ -1284,7 +1284,10 @@ function buildTerrain(
     color: 0xffffff,
     roughness: 1,
     vertexColors: true,
-    side: THREE.DoubleSide
+    side: THREE.DoubleSide,
+    // A heightfield (and its cloned snow cover) should only cast from the
+    // far slope. Writing its lit front into the shadow atlas causes striping.
+    shadowSide: map.sceneMode === 'outdoor' && !map.world ? THREE.BackSide : null
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'terrain';

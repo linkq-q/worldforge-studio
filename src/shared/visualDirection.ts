@@ -237,8 +237,9 @@ export function compileVisualDirection(input: VisualDirection): CompiledVisualDi
 // its paving pattern. Never replace a textured swatch or a tiled brick path.
 function canPave(zone: SceneVisualZone) {
   if (!zone.region || !zone.tags.includes('paving') || zone.intensity <= 0 || Object.values(zone.locks ?? {}).some(Boolean)) return false;
-  if (zone.material !== 'cobblestone' && !(zone.material === 'brick-paver' && zone.region.kind !== 'path')) return false;
-  if (!zone.materialId) return true;
+  if (zone.material !== 'cobblestone' && zone.material !== 'brick-paver') return false;
+  // The tiled path renderer skips every materialId, including plain colours.
+  if (!zone.materialId) return !(zone.material === 'brick-paver' && zone.region.kind === 'path');
   const swatch = getMandalaMaterial(zone.materialId);
   return swatch?.category === '砖石' && swatch.method === '原模型基色';
 }
