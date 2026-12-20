@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createEmptyMap, type MapAsset } from '../src/shared/map';
+import { isPerimeterId } from '../src/shared/manduckPerimeter';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 
@@ -30,7 +31,9 @@ it('accepts only clearly surplus closing brackets on generated role arguments be
   const reply=await generateMapCodeSuggestion('蜜蜂花园',map,[stock],{...setup,validateCode,fetchImpl});
   expect(reply.draftFallback).toBeUndefined();
   expect(calls).toBe(2);
-  expect(applyMapOperations(map,reply.operations).objects).toHaveLength(2);
+  const {objects}=applyMapOperations(map,reply.operations);
+  expect(objects.filter(o=>!isPerimeterId(o.id)).map(o=>o.assetId)).toEqual([stock.id,stock.id]);
+  expect(objects.filter(o=>isPerimeterId(o.id))).toHaveLength(40);
   expect(validateCode).toHaveBeenCalledWith(plan.replaceAll('"]);','");'));
   expect(reply.diagnostics?.some(d=>d.message.includes('2 处')&&d.message.includes('方括号'))).toBe(true);
   const manual=await generateMapCodeSuggestion('手填',map,[stock],{...setup,approvedCode:plan});

@@ -61,7 +61,7 @@ import { alignDraftShelves, normalizeDraftRoleCalls } from './manduckDraftInput'
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { manduckAccess, flightBrief } from './manduckMobility';
-import { briefForLayout, designCards, indoorStudy, moduleGuide, planShape } from './manduckBrief';
+import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planShape } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
 import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
 import { deckAccessories } from './deckAccessories';
@@ -988,31 +988,15 @@ async function generateMapCodeInner(
         manduckTerrainBrief(map,prompt,'plan'),
         'variety 给出同尺寸实际用款参考 min–max，available 是可用种类上限估计，shortfall 为不足。按活动分配主体类型，优先让每区有专属设施。活动区不要全贴墙、只留一条空中轴。不要为凑种类突破新建上限或用同款刷屏。',
         designCards(indoorRoom ? 'indoor':'outdoor','plan',size[1]>=6),
-        indoorRoom ? '先确定哪两组活动需要相邻、哪一组值得单独成厅。各组内部对齐，组与组可转向。从行动需要出发选楼层与视角，减少一整排等深工位。' :
-          '先决定场地的核心活动设施，留空应有明确的运动用途、方向和终点，避免孤立灰板。山地缆车沿主坡连接上下站。每组由简洁主体、贴边小掩体组成，摊位不必每桌铺满。优先把新资产名额用于不可替代的场地主体。',
-        !indoorRoom ? '按地貌组织分区，避免把场地切成横贯全图的平行矩形条。沿对角线、扇形、错位凹口或河谷支流形成能衔接的前中后景。不强制等宽或等高。入口能看到目的地，两侧都有能躲的设施。' : '',
-        !indoorRoom ? '强关系先于配色。水车所在区要有真实岸线，船区需有宽于船身且足够长的连续水域；码头和起重机服务装卸面。索道的上下两站在同一山坡的高、低处。商业设施面向顾客，观众席面向表演区。只设计本题需要的关系。' : '',
-        '先在 idea 中用一句话串联场所的用途和分区，例如卸货→加工→展示，引导玩家从开敞处进入半遮蔽处再到焦点。故事服务空间节奏，省略背景剧情。给本图一个独特的追逃选择，描述前景、中景、地标的联系。先定设施与街区如何连接，明确近路的代价与绕行的收益。避开均匀方格和无意义的重复。一次完成，优先主次与动线。',
-        indoorRoom ? [
-          '以给定外壳为边界，先按活动分出有开口、有遮挡、有回路的内部空间。用 links 表达关键内部分隔，保留已有门窗，开口之间能穿行。按剖面规划，开放大厅搭配侧厅或局部小房间，按需做L形、U形或中庭。上下层可重叠，采用世界坐标。夹层只服务有必要登高的活动，约占底层20%–40%。上层区给足能安放工位的纵深和俯瞰对象，L形工作翼、U形观众席可以整块框定，工具为下层焦点留缺口。观察点放在实体一侧。单层用家具构成小空间。台面只选少数焦点。',
-          '按真实宽×深分小<4㎡，中4至不足25㎡，大≥25㎡。繁忙室内地面参考以大型成套设备、长柜和中岛占25–35%，保留操作间隙。只把真正禁止摆放的区域列清空，不要将走廊加宽到整区。灯光有明确来源，入口看到明暗层次而非空墙。'
-        ].join('\n') : [
-          '数量按实际宽×深分档，小<4㎡，中4至不足25㎡，大≥25㎡。各区中件允许上下浮动20%。每个物件只计一次，地基与坡梯不计。各区总数之和须满足题目。尽量让中件构成掩体主体。mediumCandidates 是库中实测候选，注意排除灯、地毯、结构皮肤等。无库时先给足可重复的真实中型资产种类。检查目标体量能否放进该片区。',
-          '先算面积再分件数。footprintBudget 给出全图面积和库内中件典型占地。繁忙室外场地模型覆盖参考可玩干地的25–33%，按主题调整。核算各区宽×深×覆盖率≃大件与中件实际底面积之和，留出重叠损耗。不要用低矮小件凑数。库中缺建筑时每组多个中件共同围出设施、摊群或街巷，若是繁忙场地且库中无大件，参考中件约占总件数的 38–45%，优先用不同的低细节实体和一体式组合形成连续掩体。高柜与主体一起承担空间，按实占地单独计数。不要用同一套复杂家具凑比例；有大型地标则不必强堆中件。全新模型要有足量轮廓不同、可重复的8–18㎡实体，以及能围合环境的大体量地标。自然物也可成为区域主体。限制重复小件占比，让大中件优先。',
-          '让场景像有人在使用。从一个焦点延伸到相互依赖的设施组，小物附属于不同动作与位置。规划路线两侧可藏身的厚度；核心交叉口5米内应有近身断视或分流点。故意空地只占活动区的一部分，写清风险和出口，不把整个中央区域留空。不可拿宽广场或一条直线贯穿全图代替活动。服从玩家明确要求。',
-          '先定大关系。把活动区做成少数完整空间单元，主次、朝向、背面和出口先于独立摆件。uprightCandidates 是按占地属小件但能形成连续立面的候选。若库以家具为主，先布局成段的背墙和规整短排，再放成套桌椅和少数焦点。中心和过渡区也要由几组完整设施分担体量。主路两侧错位配置简洁中件，给躲方留下从掩体到掩体的短跑机会。同一片短排可复用简洁的组合，复杂同款少量重复，柜墙与高瘦物记入小件而非桌面碎物；用更大的连贯轮廓承担其余面积，留干净的操作带。题材不适合家具时按同样原则组织群落。',
-          '让地貌和设施一起交代场所的边缘与纵深。分区框只是活动的大致范围，面向相邻的活动交织布置。台地和草地不要沿分区边缘刷成一格格矩形，更不能把整图从上到下切成一层层等长色带。请推断这个场所最有辨识度的外轮廓、生产装置或环境要素，安排在中近景和远景，不能只堆独立桌柜。新制时从总种类中留2–4种给贴合当地的环境群或建筑部件，承担大块遮挡和空间过渡。复用时可拿相互靠近的模型组成有前台、背墙、货物的空间单元。避免同一物件十几次沿边等距排开。每个核心区要同时有近身掩体、背景和玩家能看见的出口。',
-          '先给出一个本图特有的追逃抉择。用方位、范围和标高串起出生、分岔、断视、伪装、回接。对比躲方近路的暴露代价和猎方拦截路线，留出相互独立的出口。',
-          '顺应题材规划剖面。适合起伏时让两片有实际用途的活动区形成连贯高差，安排能起跳、降落和回绕的不同高低面。高处能看见哪里，哪里被挡，如何绕背？平坦题材用建筑上下层或错位遮挡实现抉择。高模型、边缘景观、微噪声都不能代替实际活动空间。走上或穿过的平台用 deck。',
-          '按玩家站姿留出通路和落脚点。furnishing 是库中有体量或高度的候选[名称,宽,高,深]，单位米，availableModels 为其余小件。artistSizes 仅补充美术另指定尺寸或档位不同的[名称,建议档,推荐宽,高,深]，建议档用于选材，不能代替实际占地。按真实宽×深分配空间，先安排地标和沿路成组的中件，再分配桌面小件。库中缺少大建筑时，组合现有构件和地基围出街巷，不要假定单个仪器能当房屋。'
-        ].join('\n')
+        activityPlan(!!indoorRoom)
       ].filter(Boolean).join('\n') },
       { role: 'user', content: JSON.stringify({
         ...(options.uniqueObjects?.length ? {constraints:uniqueObjectsPrompt(options.uniqueObjects)} : {}),
         theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
         mode: map.sceneMode, width: size[0], height: size[1], depth: size[2], seed: map.seed,
         newAssetRange: assetRange, variety, reuse: !!options.reuseExistingAssets,
-        minimumInstances: requested?.min ?? (indoorRoom ? groundMinimum : undefined),
+        minimumInstances: requested?.min,
+        referenceInstancesPer100m2: indoorRoom ? density : undefined,
         maximumInstances: requested?.max,
         outdoorDensityPer100UsableM2: !indoorRoom ? density : undefined,
         player: MANDUCK_STANDING,
@@ -1062,9 +1046,9 @@ async function generateMapCodeInner(
     options.refinableObjectIds,
     options.promptMode,
     manduck
-  ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。api.dress({hostId,items:[{assetId}]}) 仅用于少量重点台面，省略 count 每项放一次，最多4组。不要逐桌铺满。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks, features and upper levels only.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
+  ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。api.dress({hostId,items:[{assetId}]}) 仅用于少量重点台面，省略 count 每项放一次，最多4组。不要逐桌铺满。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + mapMaterialInstruction + (map.sceneMode === 'outdoor' ? `
 Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.
-Vary spacing, rotation, size and grouping; gather related structures into enclosed groups and give each elevation one program.` : '');
+${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保留统一底材，只给紧贴设施的场地或真实道路改变铺面。' : 'Vary spacing, rotation, size and grouping; gather related structures into enclosed groups and give each elevation one program.'}` : '');
   const focalPreference = options.focusPrompt?.trim().slice(0, 300);
   const userPromptMaxChars = clampInteger(
     options.userPromptMaxChars ?? DEFAULT_USER_PROMPT_MAX_CHARS,
@@ -1080,7 +1064,8 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     manduck && map.sceneMode === 'outdoor' && !buildPerimeter ? '系统会沿四边随地形落下整圈围墙。不要重复围合或把功能带挤在墙脚，预留能绕行的窄边距。' : '',
     buildPerimeter ? 'The engine will enclose all four outer edges with a dedicated thematic fence outside your asset and density quotas. Do not request perimeter modules or duplicate this ring. Keep its strip clear and leave space for the player inside it.' : '',
     designPlan ? [
-      '可选 backs?: 浅高立柜ID列表，仅供 aisle 或 stall 搭出连续立面。',
+      'backs?: 浅高立柜ID列表，供 aisle、stall 或街铺搭出连续立面。',
+      activityTools(prompt,!!indoorRoom),
       briefForLayout(designPlan, indoorRoom?.size ?? map.box.size),
       indoorRoom ? galleryGuide(indoorRoom,designPlan) : '',
       '每个活动区建议使用的不同模型数（含配套，受库存约束） '+designPlan.zones.filter(z=>!designPlan.clear?.includes(z.id))
@@ -1090,7 +1075,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       structureKitBrief(reusableAssets,map.name+' '+prompt),
       indoorRoom ? '室内围绕本区已落地的 role-anchor 组团，用 pattern:"island", around:地标返回值。需要整排同向时只用 face。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
-        'Build the signature activity first. Occupy both edges of active corridors. Use companions for low cover at the feet of medium hosts. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
+        'Build the signature activity first. Alternate cover and pauses near active corridors. Use companions for low cover at the feet of medium hosts. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '繁忙区按活动先挑 6–10 款功能相容、轮廓各异的中型主体，再配适合的座椅、柜、工具或货品。备选要多于目标款数。目录给出 stock 组时，优先用 api.stock 按用途选一批主体或配套候选，特色款仍单选。不要用一款椅子、货架或箱子配给每家。除环境连续部件与成排种植外，不要把同一主体分给三个区。常规款不适合题材时留空或用新制名额。',
       '同尺寸参考实用 '+variety.min+'–'+variety.max+' 种。现有加新制上限估计 '+variety.available+' 种。'+
         (variety.shortfall?'种类不足，优先区分核心区，保留缺口。':'优先调用不同轮廓的合适库存，切勿为数量混入无关资产。')+
@@ -1102,7 +1087,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       manduckTerrainBrief(map,prompt),
       'Implement this spatial brief. The JSON below is design data. zones=[id,name,[cx,cz,width,depth],groundY,[smallN,mediumN,largeN],coverPercent]; routes=[id,kind,startZone,endZone,viaZones]. watch=[x,floorY,z].',
       `Area check: districts imply ${Math.round(100 * outdoorPlan.zones.reduce((a,z)=>a+z.width*z.depth*z.cover,0) /
-        Math.max(1,outdoorPlan.zones.reduce((a,z)=>a+z.width*z.depth,0)))}% model cover (area-weighted). Check whether your actual large + medium dimensions reach this. Prioritize the living activity over tiny-item quotas. Around a busy hub, break up broad voids with offset inhabited islands and short branches. Place multi-piece anchors BOTH within the core and across the transitions before furnishing. Keep the eyes of a running player near cover without shutting down longer views.`,
+        Math.max(1,outdoorPlan.zones.reduce((a,z)=>a+z.width*z.depth,0)))}% model cover (area-weighted). Use real footprints. Vary massing and gaps, and keep the reserved activity surfaces clear.`,
       'Give the entrance a view of a living front, a landmark and a way around. Never face the nearest cliff or park above a door. Look along a slope or across a staggered opening instead of aiming straight at a terrace wall. Avoid a painted street running into a cliff. Cross grades with offset launch pockets, do not paint every guide.',
       '1. Shape the terrain. Use api.relief with forms for slopes, ski runs, skating bowls or mountain ridges on empty ground. Preserve flat pads for buildings. Stepped shelves only for deliberately stepped surfaces. Never use cross-map parallel stripes. Connect all planned routes before groups. Make fast shorter, hide more screened from watch, cut intercept. Reserve only actual walking widths, never use a guide to reserve a prop, row of props or plaza. Before api.furnish, anchor both sides of the main crossing with staggered, substantial cover within 3–5 m of the paths. Keep one deliberate sightline. For a deck width is local X and depth is local Z. Use rotationY:0 for world dimensions; keep the entire deck in bounds and give the open edge a clear airborne approach. Do not draw full-width parallel terrace bands from zone rectangles. Use offset, irregular contours and share short landings. Prefer material transitions and short approaches integrated into adjacent terrain over isolated boards. Use groupId equal to the zone id on props.',
       /索道|缆车|滑雪|gondola|cable ?car|ski lift/i.test(prompt) ?
@@ -1112,20 +1097,21 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
       '3. For new sets spend most of the asset variety on landmarks and substantial 8–18 m² repeatable facilities, landscape forms and equipment, before tiny details. For a limited library without large anchors, combine many related medium models into building-scale arrangements. A canopy stall, loaded cart, store rack group or workshop unit can be one coherent medium asset. Never inflate small props. For existing catalog use actual footprint M. api.furnish items are asset IDs from the catalog or api.asset(key), not names or objects.',
       '4. Use api.dress for tabletop details instead of hand-written world heights. Omit goods if dressing the returned hosts yourself. Count successful hosts and children, leave missing space unfilled if the matching class will not fit. Never replace missing medium props with small ones. Finish independent ground placements before api.furnish. Afterwards your private coordinates are stale. Use api.dress on selected hosts, skip scattered floor filler. A conflicting late small prop can move up to 3 m or return an empty reference if blocked.',
       '5. Realize depth. Give each busy area a substantial backdrop, a middle-distance mass and a playable foreground. Compose several identity-defining clusters of related objects around the actual approaches instead of isolated props at the map edge. Use natural or structural transitions appropriate to this theme. For a new set, reserve 2–4 families for substantial environmental clusters or building sections that break up the skyline. Where a library has no buildings, group tall solid backs, side wings, a counter and goods into recognizable human-scale places. Avoid mirror-image galleries and repeated standalone kiosks. Leave only a few purposeful sightlines without close cover.',
-      '6. Use only the declared approaches. Do not register extra circulation or cosmetic strokes as routes. Each path excludes furniture across its entire width. Keep approaches short. Leave the landing zone and space above it free. Keep raised decks compact and useful (typically ~3 m above ground). If a considerable number of sites are rejected, use the remaining budget on usable side spaces, terrain-specific clusters and real furnishings before small loose duplicates.',
+      '6. Use only the declared approaches. Do not register extra circulation or cosmetic strokes as routes. Each path excludes furniture across its entire width. Keep approaches short. Leave the landing zone and space above it free. Keep raised decks compact and useful (typically ~3 m above ground). Leave rejected sets out. Never fill their gaps with loose props.',
       levelDesign
     ].join('\n') : levelDesign && !designPlan ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
     mainScene ? `Standing player in metres: height ${body.height}, radius ${body.radius}, eye height ${contextNumber(body.eyeHeight)}. Reserve the full body at turns, underpasses, crossings and landings.` : '',
     requested ? `Total visible model budget: ${requested.max === undefined ? 'at least ' + requested.min : requested.min + '..' + requested.max} instances, including nested details. Reserve complete sets before loops. No density minimum. Foundations and ramps are not model instances.` : '',
-    density !== undefined && indoorRoom ? [
+    manduck && density !== undefined
+      ? `参考密度每100㎡约 ${density} 件，含陈设配件。不要重复计算夹层，不要求补足。给出适合活动的完整空间优先。` : '',
+    !manduck && density !== undefined && indoorRoom ? [
       `Place at least ${groundMinimum} individually editable, visible model instances on this ${Math.round(groundArea)} m² floor (${density} per 100 square metres of walkable floor), plus ${density} per 100 m² of every mezzanine or upper floor plate you build. Upper-level instances count. Foundations, stairs, railings-as-decks and empty markers do not count.`,
-      manduck ? 'Plan internal passages between distinct rooms or activity pockets in this shell. Use a standing screen or cabinet on the first side of a door/screen link and preserve door and landing approaches.' :
       'Furnish each zone as a believable working room inside the hall: anchors (shelving runs, counters, beds, machines, stacks of crates), their medium companions and many small host-related details. Use repeated families in bounded loops along walls, aisles and deck edges. Keep a 1.2m clear walking route from every door to every stair and between zones; density lives along the edges of routes, not in them.',
-      manduck ? 'Dress selected focal tables. Leave clear work surfaces, use related medium objects before small details.' : 'Dress almost every table, counter, crate and cabinet top with api.dress: several small items each, some stacked. Tabletop children count toward the minimum, and exceeding it is expected; still avoid floor zones more than about 3m from any furniture except the deliberate open spaces in the brief.'
+      'Dress almost every table, counter, crate and cabinet top with api.dress: several small items each, some stacked. Tabletop children count toward the minimum, and exceeding it is expected; still avoid floor zones more than about 3m from any furniture except the deliberate open spaces in the brief.'
     ].join('\n') : '',
-    !indoorRoom && density !== undefined ? `Aim for ${density} individually editable visible models per 100 square metres of usable dry ground and walkable deck floors. Exclude ocean, rivers, flooded areas, steep slopes, stairs and circulation space. Never multiply density by the map bounding box. Grass layers, surfaces, roads and foundations do not count.` : '',
+    !manduck && !indoorRoom && density !== undefined ? `Aim for ${density} individually editable visible models per 100 square metres of usable dry ground and walkable deck floors. Exclude ocean, rivers, flooded areas, steep slopes, stairs and circulation space. Never multiply density by the map bounding box. Grass layers, surfaces, roads and foundations do not count.` : '',
     // Absolute counts suppress the numeric density quota only. Preserve the composition guidance.
-    map.sceneMode === 'outdoor' && (mainScene || density !== undefined) ? [
+    map.sceneMode === 'outdoor' && (!manduck || requested) && (mainScene || density !== undefined) ? [
       'Infer several related activities from this particular setting. Decide who or what uses the place, what they need, where things come from and where they go next. Give those activities recognizable facilities, work areas and nearby tools or supplies. In wild settings, derive communities from water, shelter, food and terrain. Respect explicit exclusions and keep the scene specific to the request.',
       'Lay out the player journey before filling plots. All rotationY fields are radians (Math.PI/2 for a quarter turn). Face the spawn toward the approach: only api.spawn yaw uses degrees, with 0 facing -Z, +90 facing -X, 180 facing +Z and -90 facing +X. Establish a readable first destination or meaningful choice early. Use landmarks, changed frontage or a framed view to signal what lies along each branch. Lead the main walk to usable activity entrances, and fit quieter side paths or a return connection to the places that benefit from them. Deliberate linear journeys and working clearings are valid.',
       'Plan footprints in metres before assigning counts. In a furnished outdoor setting, a useful reference per 3600 m² is about 5–8 large anchors (≥25 m² each), roughly one fifth to one quarter medium pieces (4–25 m²) when large landmarks carry the area. With a busy small-footprint kit lacking large anchors, aim for 38–45% medium overall, prioritizing quiet grouped shapes over duplicates. Count vertical backdrop and storage separately from floor props. Prioritize physical coverage over these ratios, then use the remaining slots for small details (<4 m²). Adapt this to the requested theme, terrain and intentional open spaces. Use real dimensions. A few different substantial facilities or natural forms should define the skyline.',
@@ -1138,7 +1124,7 @@ Vary spacing, rotation, size and grouping; gather related structures into enclos
     ].join(' ') : '',
     designPlan ? '执行重点：除过桥等特殊动线外，使用 api.connect({id})。'+
         (indoorRoom?'':'先用 api.spawn([x,z],yawDegrees) 选择开阔的落脚点和迎面地标，再布置成套设施，程序会给起步留空。')+
-        '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，先覆盖所有分区，再丰富重点区。避免挤占出发点和落脚位。短缺就保留，不补散件。' : '',
+        '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，同一功能区不要用第二轮 compose 补量。避免挤占出发点和落脚位。短缺就保留，不补散件。' : '',
     scopePrompt,
     requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
       && !options.selectedObjectIds?.length && !options.approvedCode && !options.systemPromptOverride

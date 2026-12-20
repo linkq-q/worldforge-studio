@@ -1,0 +1,77 @@
+import { expect, it, vi } from 'vitest';
+import { createEmptyMap } from '../src/shared/map';
+import { generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
+import * as model from '../src/server/modelApi';
+
+const design = JSON.stringify({
+  idea: '前厅与展台相望',
+  zones: [
+    ['front', '前厅', [-12, 0, 24, 20], 0, [8, 6, 1], 16],
+    ['show', '展台', [12, 0, 24, 20], 0, [9, 6, 1], 17]
+  ],
+  watch: [0, 4, 9],
+  routes: [
+    ['rush', 'fast', 'front', 'show'],
+    ['side', 'hide', 'front', 'show']
+  ]
+});
+async function capture(scene: 'indoor' | 'outdoor', title: string) {
+  const size: [number, number, number] = scene === 'indoor' ? [60, 13.5, 28.32] : [60, 16, 60];
+  const m = createEmptyMap(title, 'test', size, 'voxel', scene, size);
+  if (scene === 'outdoor') m.terrain.style = 'terrace';
+  const mock = vi
+    .spyOn(model, 'llmChat')
+    .mockResolvedValueOnce(design)
+    .mockResolvedValueOnce('function plan(api){api.foundation({position:[-9,0],width:2,depth:3,height:1})}');
+  try {
+    const result = await generateMapCodeSuggestion(title, m, [], {
+      gameplayProfile: 'manduck',
+      scope: 'scene',
+      promptMode: 'main',
+      revisionMode: 'first-pass',
+      maxNewAssets: 0,
+      objectsPer100m2: 7
+    });
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(result.draftFallback).toBeUndefined();
+    const [plan, layout] = mock.mock.calls.map(([messages]) => messages.map((m) => m.content));
+    return { planner: plan[0], data: JSON.parse(String(plan[1])), script: layout.join('\n'), result };
+  } finally {
+    mock.mockRestore();
+  }
+}
+it('allocates density once, ties growth to terrain, and bounds an authored sports space', async () => {
+  const { planner, data, script, result } = await capture('outdoor', '高山滑雪场与木屋集市');
+  expect(data.outdoorDensityPer100UsableM2).toBe(7);
+  expect(data.minimumInstances).toBeUndefined();
+  expect(planner).toContain('雪坡');
+  expect(script).toContain('pattern:"grove"');
+  expect(script).toContain('pattern:"street"');
+  expect(script).toContain('api.gates(');
+  expect(script).toContain('{kind:"run",id:"west",ski:"cruise",points:');
+  expect(script).not.toContain('width 是净宽');
+  expect(script).not.toMatch(
+    /use the remaining budget|one third model footprint|Vary spacing, rotation|Occupy both edges/
+  );
+  expect(result.codePlan?.density?.per100m2).toBe(7);
+});
+it('keeps farm-scale water, planting rows, actual sizes and room to switch disguises', async () => {
+  const { planner, script } = await capture('outdoor', '丰收农庄和鸭塘');
+  expect(planner).toContain('水面');
+  expect(script).toContain('pattern:"field"');
+  expect(script).toContain('38–45%');
+  expect(script).toContain('变身');
+  expect(script).not.toContain('api.gates(');
+});
+it('looks at the furnished floor, not a second mandatory quota for the upper storey', async () => {
+  const { planner, data, script, result } = await capture('indoor', '古物修复中心');
+  expect(planner).toContain('12–18%');
+  expect(data.minimumInstances).toBeUndefined();
+  expect(data.referenceInstancesPer100m2).toBe(7);
+  expect(script).not.toMatch(
+    /Place at least 119|25–35%|every mezzanine|many small host-related details|pattern:"grove"|pattern:"street"/
+  );
+  expect(script).toContain('地毯');
+  expect(script).toContain('api.compose(');
+  expect(result.codePlan?.density?.per100m2).toBe(7);
+});
