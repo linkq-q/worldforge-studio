@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createIndoorReflection } from './manduckWorkshopLighting';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { applyAuthoredMaterial, authoredMaterialLayers } from './authoredMaterials';
 import {
@@ -27,6 +28,7 @@ export interface MapPrimitiveBatchInput {
   asset: MapAsset;
   assetTags: string[];
   litWindow?: boolean;
+  indoorMetal?: boolean;
 }
 
 export interface MapPrimitiveBatchOptions {
@@ -109,6 +111,7 @@ interface BatchPart {
   };
   materialTagBaseRecipe?: Record<string, unknown>;
   materialTagRequiresRuntimeStandalone?: boolean;
+  paintedMetal?: boolean;
 }
 
 interface PreparedTemplate {
@@ -140,6 +143,17 @@ export async function buildMapPrimitiveBatches(
   const surfaceBindings: Array<{ material: THREE.Material; binding: Record<string, unknown> }> = [];
   const effectRuntime = createEffectRuntime().runtime;
   const panes=new Set<THREE.MeshStandardMaterial>();
+  const metals=new Set<THREE.MeshStandardMaterial>();
+  let reflection: THREE.DataTexture | undefined;
+  const syncReflection = (environment: THREE.Texture | null) => {
+    for (const metal of metals) {
+      const next = environment ? null : (reflection ??= createIndoorReflection());
+      if (metal.envMap===next) continue;
+      metal.envMap=next;
+      metal.envMapIntensity=environment ? 1 : .72;
+      metal.needsUpdate=true;
+    }
+  };
   const batcher = new AIPrimitiveBatcher({
     runtimeIndex,
     celBatchable: true,
@@ -148,6 +162,12 @@ export async function buildMapPrimitiveBatches(
       applyCoplanarDepthLayer(material, source);
       applyBaseRecipe(material, baseRecipe, mesh, effectRuntime, surfaceBindings);
       applyAuthoredMaterial(material, baseRecipe?.materialId);
+      const finish=getMandalaMaterial(baseRecipe?.paintedMetal);
+      if (finish && material instanceof THREE.MeshStandardMaterial && !material.envMap) {
+        material.metalness=finish.metalness ?? material.metalness;
+        material.roughness=finish.roughness ?? material.roughness;
+        metals.add(material);
+      }
       if (typeof baseRecipe?.windowGlass==='number' && material instanceof THREE.MeshStandardMaterial) {
         material.emissive.setHex(baseRecipe.windowGlass);
         material.emissiveIntensity=.42;
@@ -182,7 +202,7 @@ export async function buildMapPrimitiveBatches(
 
   for (const input of inputs) {
     objectGroups.set(input.objectId, input.objectGroup);
-    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow);
+    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow, input.indoorMetal);
     await yieldIfNeeded();
     preparedTemplates.add(template);
     const batchableNodeIds = new Set<string>();
@@ -218,6 +238,7 @@ export async function buildMapPrimitiveBatches(
     effectBatchMinGroupSize: 8
   });
   materialTagRuntime.apply(options.modelsRoot);
+  syncReflection(options.scene.environment);
   await yieldIfNeeded();
   maxBuildSliceMs = Math.max(maxBuildSliceMs, performance.now() - sliceStartedAt);
   const getBatchMeshes = (): THREE.Object3D[] => [
@@ -266,6 +287,7 @@ export async function buildMapPrimitiveBatches(
     },
     syncEnvironment: (environmentMap, waterEnvironmentMap) => {
       materialTagRuntime.syncEnvironment(environmentMap, waterEnvironmentMap);
+      syncReflection(environmentMap);
     },
     getBatchMeshes,
     getStats: () => {
@@ -298,6 +320,8 @@ export async function buildMapPrimitiveBatches(
     },
     dispose: () => {
       objectCulling.dispose();
+      reflection?.dispose();
+      metals.clear();
       surfaceBindings.length = 0;
       materialTagRuntime.dispose();
       batcher.dispose();
@@ -321,28 +345,54 @@ async function takeTemplate(
   templates: Map<string, Promise<PreparedTemplate>>,
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
-  litWindow=false
+  litWindow=false,
+  indoorMetal=false
 ): Promise<PreparedTemplate> {
-  const key=litWindow ? asset.id+':window' : asset.id;
+  const key=asset.id+(litWindow ? ':window' : '')+(indoorMetal ? ':paint' : '');
   let template = templates.get(key);
   if (!template) {
-    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow);
+    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow, indoorMetal);
     templates.set(key, template);
   }
   return template;
+}
+
+// A generated finish tag may cover both the body and ornament. Only borrow
+// its reflectance when the model actually painted more than one metal tone.
+const finishKeys = new Set(['materialId','coplanarDepthLayer','polygonOffset','polygonOffsetFactor','polygonOffsetUnits']);
+function paintedMetalParts(nodes: ModelNode[]) {
+  const byFinish = new Map<string,{colors:Set<number>; parts:ModelNode[]}>();
+  for (const node of nodes) {
+    const color=node.mesh?.color, mat=node.mesh?.material;
+    if (typeof color!=='number' || !mat || Object.keys(mat).some(key=>!finishKeys.has(key))) continue;
+    const finish=getMandalaMaterial(mat.materialId);
+    if (!finish?.metalness || finish.category!=='金属' || finish.method!=='原模型基色') continue;
+    const tags=node.tags as {tag?:string; value?:string}[] | undefined;
+    if (!Array.isArray(tags) || !tags.some(t=>t?.tag==='base' && t.value==='metal') ||
+      !tags.some(t=>t?.tag==='catalog-material' && t.value===finish.id)) continue;
+    const group=byFinish.get(finish.id) ?? {colors:new Set<number>(),parts:[] as ModelNode[]};
+    group.colors.add(color);
+    group.parts.push(node);
+    byFinish.set(finish.id,group);
+  }
+  return new Set([...byFinish.values()].flatMap(group=>group.colors.size>1 ? group.parts : []));
 }
 
 async function prepareTemplate(
   asset: MapAsset,
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
-  litWindow:boolean
+  litWindow:boolean,
+  indoorMetal:boolean
 ): Promise<PreparedTemplate> {
   const modelJson = enforceReadableFoliageColors(asset.modelJson);
   const nodes = readNodes(modelJson);
+  const painted=indoorMetal ? paintedMetalParts(nodes) : undefined;
   const parts: BatchPart[] = [];
   for (let index = 0; index < nodes.length; index += 1) {
-    parts.push(toBatchPart(nodes[index], materialTagPolicy));
+    const part=toBatchPart(nodes[index], materialTagPolicy);
+    if (painted?.has(nodes[index])) part.paintedMetal=true;
+    parts.push(part);
     if ((index + 1) % 32 === 0) await yieldIfNeeded();
   }
   const compilerModel = { name: asset.name, parts };
@@ -371,7 +421,9 @@ async function prepareTemplate(
     const finish = getMandalaMaterial(part.mesh?.material.materialId);
     if (finish) {
       const recipe = part.materialTagBaseRecipe ?? {};
-      part.materialTagBaseRecipe = { ...recipe, materialId: finish.id, key: `${recipe.key ?? 'default'}:finish=${finish.id}` };
+      part.materialTagBaseRecipe = part.paintedMetal
+        ? { ...recipe, paintedMetal: finish.id, key: `${recipe.key ?? 'default'}:paint=${finish.id}` }
+        : { ...recipe, materialId: finish.id, key: `${recipe.key ?? 'default'}:finish=${finish.id}` };
     }
     const layer = part.mesh?.material.coplanarDepthLayer;
     if (typeof layer !== 'number' || layer <= 0) continue;

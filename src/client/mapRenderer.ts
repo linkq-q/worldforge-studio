@@ -364,8 +364,9 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   const primitiveBatchStartedAt = performance.now();
   // An isolated room has no exterior for the original refractive glass to sample.
   // Only the new room presets opt into luminous glazing on actual window objects.
-  const litWindows = new Set(map.sceneMode==='indoor' && map.lighting.indoorPreset &&
-    map.lighting.indoorPreset!=='workshop' && !map.renderSchemeId
+  const presetRoom = map.sceneMode==='indoor' && !!map.lighting.indoorPreset &&
+    map.lighting.indoorPreset!=='workshop' && !map.renderSchemeId;
+  const litWindows = new Set(presetRoom
     ? map.room?.openings.filter(o=>o.kind==='window').map(o=>o.id) : []);
   const instancing = await buildMapPrimitiveBatches(map.objects.flatMap((object) => {
     const asset = object.visible && object.assetId ? assets.get(object.assetId) : undefined;
@@ -373,6 +374,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     // Foundation skins are stretched to their slot in populateObjectVisuals, not batched at the raw asset size.
     return asset && objectGroup && !object.behavior?.animation && !object.foundation
       ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset),
+        indoorMetal: presetRoom && !object.locked && asset.provider==='gpt' && !asset.libraryId,
         litWindow: !!object.roomOpeningId && litWindows.has(object.roomOpeningId) }]
       : [];
   }), {

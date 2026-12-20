@@ -1,6 +1,32 @@
 import * as THREE from 'three';
 import type { EditableMap, ManduckIndoorPreset } from '../shared/map';
 
+/** Small, shared reflection probe adapted from the game's museumSurfaces.
+ * In a room without a sky, dark metal would otherwise reflect black. */
+export function createIndoorReflection(): THREE.DataTexture {
+  const width=128, height=64;
+  const pixels=new Uint16Array(width*height*4);
+  const half=THREE.DataUtils.toHalfFloat;
+  for(let y=0;y<height;y++) {
+    const elevation=((y+.5)/height-.5)*Math.PI;
+    const row=Math.exp(-(((elevation-.62)/.17)**2));
+    const wall=.58*Math.exp(-(((elevation-.06)/.27)**2));
+    const base=.13+.21*Math.max(0,Math.sin(elevation));
+    for(let x=0;x<width;x++) {
+      const azimuth=((x+.5)/width-.5)*Math.PI*2;
+      const lamp=5.8*row*Math.cos(3*azimuth+.48)**12;
+      pixels.set([half(base+wall+lamp),half(base*.79+wall*.73+lamp*.78),
+        half(base*.65+wall*.54+lamp*.53),half(1)],4*(y*width+x));
+    }
+  }
+  const texture=new THREE.DataTexture(pixels,width,height,THREE.RGBAFormat,THREE.HalfFloatType);
+  texture.mapping=THREE.EquirectangularReflectionMapping;
+  texture.colorSpace=THREE.LinearSRGBColorSpace;
+  texture.magFilter=texture.minFilter=THREE.LinearFilter;
+  texture.needsUpdate=true;
+  return texture;
+}
+
 interface LightProfile {
   focus: RegExp;
   bounce: string;
