@@ -242,3 +242,64 @@ it('omits a vacant automatic upper layer without removing an explicitly requeste
   expect(add('带夹层的讲堂')).toBe(true);
   expect(add('简约讲堂',"api.place({name:'备课台',position:[0,3.8,-7],terrain:false,size:[3,1,1]});")).toBe(true);
 });
+
+it('ties a new gallery back to solid wall with its own kit while leaving the floor and openings clear',()=>{
+  const {m,deck,run}=setup();
+  const wall=-m.room!.size[2]/2+m.room!.wallThickness;
+  deck.transform.position[2]=wall+.025+5;
+  deck.foundation!.roomFloor=true;
+  m.room!.openings=[{id:'arch',kind:'door',wall:'north',width:8,height:4.25,bottom:0,offset:0}];
+  const beams=()=>run('精装展厅，不要楼梯').filter(o=>o.name.endsWith('托梁')||o.name.endsWith('托座'));
+  const links=beams();
+  expect(links.length).toBeGreaterThanOrEqual(4);
+  expect(links.filter(o=>o.name.endsWith('托座')).length).toBe(links.length/2);
+  const withLinks={...m,objects:[deck,...links]};
+  const bounds=getMapObjectVisualAabbs(withLinks).filter(b=>links.some(o=>o.id===b.objectId));
+  expect(bounds).toHaveLength(links.length);
+  for(const b of bounds){
+    expect(b.min[2]).toBeCloseTo(wall,2);
+    expect(b.min[1]).toBeGreaterThanOrEqual(2.5);
+    expect(b.min[0]>=4 || b.max[0]<=-4).toBe(true);
+    expect(b.max[2]).toBeLessThan(deck.transform.position[2]+5);
+  }
+  const replacement=family('stage');
+  changeStructureKit(withLinks,[...m.assets,...replacement],'kit-loft',structureKits(replacement)[0]);
+  expect(links.every(o=>o.assetId===replacement[1].id)).toBe(true);
+});
+
+it('keeps freestanding, low, old or intentionally floating decks clear of wall brackets',()=>{
+  const {m,deck,run}=setup();
+  const has=(intent='听书阁',n=30)=>run(intent,n).some(o=>/托梁|托座/.test(o.name));
+  deck.foundation!.roomFloor=true;
+  expect(has()).toBe(false);
+  deck.transform.position[2]=-m.room!.size[2]/2+m.room!.wallThickness+.025+5;
+  expect(has('悬浮听书阁')).toBe(false);
+  expect(has('听书阁',1)).toBe(false);
+  deck.foundation!.roomFloor=undefined;
+  expect(has()).toBe(false);
+  deck.foundation!.roomFloor=true;
+  deck.transform.position[1]=3.15;
+  expect(has()).toBe(false);
+});
+
+it('sets wide end cheeks against real walls only where the service side remains clear',()=>{
+  const {m,deck,run}=setup();
+  const wall=-m.room!.size[2]/2+m.room!.wallThickness;
+  deck.transform.position[2]=wall+.025+5;
+  deck.foundation!.roomFloor=true;
+  const cheeks=(intent:string)=>run(intent).filter(o=>o.name.endsWith('墙垛'));
+  const sides=cheeks('展厅');
+  expect(sides).toHaveLength(2);
+  const box=getMapObjectVisualAabbs({...m,objects:[deck,...sides]})
+    .filter(b=>sides.some(o=>o.id===b.objectId));
+  expect(box).toHaveLength(2);
+  for (const b of box){
+    expect(b.min[2]).toBeCloseTo(wall,2);
+    expect(b.min[1]).toBeCloseTo(0);
+    expect(b.max[0]-b.min[0]).toBeGreaterThanOrEqual(1.8);
+    expect(b.max[2]-b.min[2]).toBeLessThan(.85);
+  }
+  expect(cheeks('不要支撑')).toHaveLength(0);
+  m.spawnPoints=[[sides[0].transform.position[0],0,wall+.45]];
+  expect(cheeks('展厅')).toHaveLength(1);
+});

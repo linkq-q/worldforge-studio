@@ -1,4 +1,4 @@
-import { createMapObject, getMapObjectAabbs, getMapObjectVisualAabbs, getRoomShellAabbs, getSpawnPoints,
+import { buildRoomShellSegments, createMapObject, getMapObjectAabbs, getMapObjectVisualAabbs, getRoomShellAabbs, getSpawnPoints,
   type EditableMap, type MapAsset, type MapObject } from '../shared/map';
 import { foundationBoundary, foundationVisualSkinBox, normalizeMapFoundation } from '../shared/mapFoundation';
 import { mapGuidePolyline } from '../shared/mapGuide';
@@ -225,6 +225,48 @@ export function manduckStructure(map:EditableMap,deckIds:string[],kits:Structure
           break;
         }
       }
+    }
+  }
+  // Seat a cantilever on the actual wall, clear of glazing, stairs and
+  // furniture. The paired return never needs posts on the playable floor.
+  const walls=buildRoomShellSegments(map).filter(s=>s.rotationY===undefined);
+  for (const e of runs) {
+    const {deck,rect,len,y,at,ring,kit,nx,nz}=e;
+    if (!deck.foundation!.roomFloor || len<4) continue;
+    const top=y-deck.foundation!.thickness, joint=top-.39, bottom=joint-.49;
+    if (bottom-floor<2.52) continue;
+    const face=nx===1?'west':nx===-1?'east':nz===1?'north':'south';
+    const count=Math.min(7,Math.max(1,Math.ceil(len/5.6)));
+    for (let i=0;i<count;i++) {
+      if (objects.length+2+runs.length>budget) return result;
+      const along=(i+.5)*len/count;
+      const [x,z]=at(along,0);
+      const u=nx ? z-room.position[2] : x-room.position[0];
+      const wall=walls.find(s=>s.surface===face && s.uMin+.58<u && s.uMax-.58>u &&
+        floor+s.yMin<=bottom && floor+s.yMax>=top &&
+        Math.abs((x-s.center[0])*nx+(z-s.center[2])*nz-room.wallThickness/2)<.14);
+      if (!wall) continue;
+      const start=(wall.center[0]-x)*nx+(wall.center[2]-z)*nz+room.wallThickness/2+.001;
+      const span=(end:number,w:number)=>rect(along,(end+start)/2,w,end-start);
+      // Measure only the continuous run under the board, never cross a bay.
+      let end=8.4;
+      while (end>=2.7 && !onPlate(rect(along,(end+.04)/2,.98,end-.04),ring)) end-=.25;
+      if (end<2.7) continue;
+      const knee=Math.min(1.85,end*.44);
+      const beam=span(end,.76), foot=span(knee,.98);
+      if (!free(beam,joint,top,deck.id,0) || !free(foot,bottom,joint,deck.id,0)) continue;
+      const board=kit.parts.deck!;
+      const panel=span(start+.64,2.08), head=span(knee,2.24);
+      const cheek=!noPosts && (i===0 || i===count-1) && objects.length+3+runs.length<=budget &&
+        wall.yMin<=.001 && wall.uMin+1.14<u && wall.uMax-1.14>u &&
+        along>=1.14 && len-along>=1.14 &&
+        onPlate(rect(along,(knee+.04)/2,2.24,knee-.04),ring) &&
+        free(head,bottom,joint,deck.id,0) && free(panel,floor,bottom,deck.id,0) &&
+        !lanes.some(g=>crosses(panel,g.line,g.r+.15)) &&
+        !blocks.some(b=>b.objectId!==deck.id && touches(volume(panel,floor,bottom),b,.48));
+      fitted(e,board,'托梁',beam,joint,top,.76,end-start);
+      fitted(e,board,'托座',cheek?head:foot,bottom,joint,cheek?2.24:.98,knee-start);
+      if (cheek) fitted(e,board,'墙垛',panel,floor,bottom,2.08,.64);
     }
   }
   return result;
