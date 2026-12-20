@@ -108,6 +108,7 @@ import {
 } from './interiorFinishPanel';
 import { applyGrassBrushInPlace } from '../shared/mapGrass';
 import { canReparentMapObject, reparentMapObjectInPlace } from '../shared/mapAttachment';
+import { isAutomaticDetail, shuffleDressing } from '../shared/mapDressing';
 import {
   defaultRenderModule,
   renderDeveloperWorkspace,
@@ -1160,7 +1161,12 @@ class MapEditor {
       return root;
     };
     const file = menu('文件', project, exports, byId('import-transfer-file'));
-    const edit = menu('编辑', byId('undo-edit'), byId('redo-edit'), byId('undo-transaction'), byId('redo-transaction'));
+    const shuffle = document.createElement('button');
+    shuffle.type = 'button';
+    shuffle.id = 'shuffle-dressing';
+    shuffle.textContent = '重排小物';
+    shuffle.addEventListener('click', () => void this.shuffleDetails());
+    const edit = menu('编辑', byId('undo-edit'), byId('redo-edit'), shuffle, byId('undo-transaction'), byId('redo-transaction'));
     const walk = document.createElement('button');
     walk.type = 'button';
     walk.textContent = '任选两点找路…';
@@ -7897,6 +7903,12 @@ class MapEditor {
         ? '直接进入渲染阶段'
         : '保存当前地图并进入渲染阶段';
     }
+    const shuffle = this.app.querySelector<HTMLButtonElement>('#shuffle-dressing');
+    if (shuffle) {
+      const available = this.state.map?.objects.some(isAutomaticDetail);
+      shuffle.disabled = !mapStage || this.state.busy || Boolean(this.mapAiPreviewMap) || !available;
+      shuffle.title = available ? '只移动自动陈列的小物，保留主体和手调内容，可撤销' : '当前地图没有可重排的自动陈列';
+    }
     const undoEdit = this.app.querySelector<HTMLButtonElement>('#undo-edit');
     if (undoEdit) undoEdit.disabled = this.state.busy || Boolean(this.mapAiPreviewMap) || this.historyPast.length === 0;
     const redoEdit = this.app.querySelector<HTMLButtonElement>('#redo-edit');
@@ -8054,6 +8066,21 @@ class MapEditor {
     this.state.dirty = mapSnapshot(this.state.map) !== this.savedMapSnapshot;
     this.syncBrowserMapDraft();
     this.updateToolbarState();
+  }
+
+  private async shuffleDetails(): Promise<void> {
+    const map = this.state.map;
+    if (!map || this.state.stage !== 'map' || this.state.busy || this.mapAiPreviewMap) return;
+    this.endHistoryGesture();
+    const objects = shuffleDressing(this.mapWithEditorAssets(map), Math.floor(Math.random() * 0x100000000));
+    const count = objects.filter((o, i) => o !== map.objects[i]).length;
+    if (count) {
+      map.objects = objects;
+      this.markDirty();
+      await this.refreshScene();
+    }
+    this.state.message = count ? '已重排 ' + count + ' 件小物，可撤销' : '没有其他合适的空位，已保留原摆放';
+    this.renderPanels();
   }
 
   private async undoManualEdit(): Promise<void> {

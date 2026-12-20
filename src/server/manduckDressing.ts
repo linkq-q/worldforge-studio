@@ -1,0 +1,91 @@
+import type { MapAsset, DetailPlacement } from '../shared/map';
+import type { DressingPlan } from '../shared/mapDressing';
+import { assetSpatialRole } from '../shared/mapAssetMetadata';
+import { vehicle } from './manduckActivity';
+
+type Source = { name: string; tags?: string[]; libraryMetadata?: MapAsset['libraryMetadata'] };
+type Placement = {
+  referenceId: string;
+  assetId: string | null;
+  designGroupId?: string;
+  roomOpeningId?: string;
+  foundation?: unknown;
+  attachment?: unknown;
+};
+type Slot = DetailPlacement['at'];
+export interface NestRequest {
+  host: string;
+  items: string[];
+  at?: Slot;
+  zone?: string;
+  decor?: boolean;
+}
+
+const slots: Slot[] = ['top', 'seat', 'inside', 'under'];
+
+export function carrierModelHint(tags: readonly string[]) {
+  const supports = slots.filter((k) => tags.includes('carry-' + k));
+  if (!supports.length) return '';
+  const details = {
+    top: 'a broad horizontal box worktop',
+    seat: 'exposed box seat pads near sitting height',
+    inside: 'a real flat recessed bottom with separate low edges',
+    under: 'an open central passage with usable side space under the canopy'
+  };
+  return (
+    'Keep ' +
+    supports.map((k) => details[k]).join(' and ') +
+    ' clear for separate items. Do not fill those surfaces or close the opening with a solid box.'
+  );
+}
+export function surfaceFor(model: Source, at?: Slot): Slot | undefined {
+  const tags = [...(model.tags ?? []), ...(model.libraryMetadata?.tags ?? [])];
+  if (tags.includes('wall-mounted') || tags.includes('no-carry') || vehicle(model.name)) return;
+  const offered = slots.filter((k) => tags.includes('carry-' + k));
+  if (at !== undefined) return slots.includes(at) && (!offered.length || offered.includes(at)) ? at : undefined;
+  return offered[0] ?? (assetSpatialRole(model) === 'seat' ? 'seat' : 'top');
+}
+
+// Select by model or placement handle only after the complete layout exists.
+// Separate calls using the same host are one pool, not additive fill passes.
+export function bindDressing(
+  requests: NestRequest[],
+  placements: Placement[],
+  model: (id: string) => Source | undefined,
+  note: (message: string) => void
+) {
+  const plans = new Map<string, DressingPlan>();
+  for (const req of requests) {
+    let found = false;
+    for (const p of placements) {
+      if (
+        !p.assetId ||
+        p.attachment ||
+        p.foundation ||
+        p.roomOpeningId ||
+        (req.host !== p.assetId && req.host !== p.referenceId) ||
+        (req.zone && req.zone !== p.designGroupId)
+      )
+        continue;
+      const src = model(p.assetId);
+      const at = src && surfaceFor(src, req.at);
+      if (!at) continue;
+      const items = req.items.filter((id) => id !== p.assetId && model(id));
+      if (!items.length) continue;
+      const key = JSON.stringify([
+        p.assetId,
+        p.designGroupId,
+        at,
+        !!req.decor,
+        req.host === p.referenceId ? p.referenceId : ''
+      ]);
+      const group = plans.get(key) ?? { at, hosts: [] as string[], items: [] as string[], decor: req.decor };
+      if (!group.hosts.includes(p.referenceId) && group.hosts.length < 64) group.hosts.push(p.referenceId);
+      group.items = [...new Set([...group.items, ...items])].slice(0, 8);
+      plans.set(key, group);
+      found = true;
+    }
+    if (!found) note((model(req.host)?.name ?? '候选主体') + ' 未匹配到落位主体、可用表面或有效配件，保留空位。');
+  }
+  return [...plans.values()];
+}

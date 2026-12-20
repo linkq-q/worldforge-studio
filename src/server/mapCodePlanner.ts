@@ -46,7 +46,10 @@ import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
 import { normalizeFinishChoice, roomLookBrief, type RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
 import { manduckRugs } from './manduckRugs';
-import { furnishingSets, viewingTarget } from './manduckSets';
+import { bindDressing, carrierModelHint, type NestRequest } from './manduckDressing';
+import { hangingSites, type HangingRequest } from './manduckHanging';
+import { fillSurfaces } from '../shared/mapDressing';
+import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
@@ -255,6 +258,7 @@ type CodeAssetRole = 'structure' | 'environment' | 'functional' | 'decor';
 type CodeSceneIntent = 'natural' | 'authored';
 
 interface LayoutPreferences {
+  dressingSeed?: number;
   roleBracketLines?:number[];
   manduckIntent?: string;
   uniqueObjects?: string[];
@@ -992,7 +996,7 @@ async function generateMapCodeInner(
         indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : '',
         flightBrief,
         manduckTerrainBrief(map,prompt,'plan'),
-        'variety 给出同尺寸实际用款参考 min–max，available 是可用种类上限估计，shortfall 为不足。按活动分配主体类型，优先让每区有专属设施。活动区不要全贴墙、只留一条空中轴。不要为凑种类突破新建上限或用同款刷屏。',
+        'variety 是库存与实装参考，不设种类下限。可大面积重复同一有用设施，各活动有自己的招牌。不要为凑款数突破预算。',
         designCards(indoorRoom ? 'indoor':'outdoor','plan',size[1]>=6),
         activityPlan(!!indoorRoom)
       ].filter(Boolean).join('\n') },
@@ -1022,6 +1026,7 @@ async function generateMapCodeInner(
   const intentText = prompt+' '+(options.focusPrompt ?? '');
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
     manduckIntent: intentText,
+    dressingSeed: options.layoutPreferences?.dressingSeed ?? Math.floor(Math.random()*0x100000000),
     uniqueObjects: normalizeUniqueObjects(options.uniqueObjects),
     roomFinishes,
     automaticEndpoints: !explicitEndpoints(intentText),
@@ -1053,7 +1058,7 @@ async function generateMapCodeInner(
     options.refinableObjectIds,
     options.promptMode,
     manduck
-  ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。地标落下后趁四周有空间，给一两处关键物体配独立道具。api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
+  ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。单独放置地标的配套可用 api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
     '墙地和布光用一套 look。以下材质 ID 可用于地毯、家具或建筑部件，地毯选纺织品。用户指定表面时尊重其指定。\n' + materialCatalogBrief :
     mapMaterialInstruction) + (map.sceneMode === 'outdoor' ? `
 Outdoors, paint broad ground with api.surface before narrower paths with api.route. Use materialId independently of surface and material. Grass blades from api.grass still need the matching ground surface. For example a farm can pair grass with mandala-farm-grass-fine, soil paths with mandala-farm-earth, and a timber shed with mandala-farm-wood-walnut. Choose by use and color across all sources, including for constructed outdoor decks and facades.
@@ -1079,20 +1084,15 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       activityTools(prompt,!!indoorRoom),
       briefForLayout(designPlan, indoorRoom?.size ?? map.box.size),
       indoorRoom ? galleryGuide(indoorRoom,designPlan) : '',
-      '每个活动区建议使用的不同模型数（含配套，受库存约束） '+designPlan.zones.filter(z=>!designPlan.clear?.includes(z.id))
-        .map(z=>z.id+'≈'+Math.ceil(Math.min(variety.min,variety.available)*z.target.reduce((a,b)=>a+b,0)/
-          Math.max(1,designPlan.zones.reduce((n,v)=>n+v.target[0]+v.target[1]+v.target[2],0)))).join(' '),
       compileManduckSpace(designPlan,indoorRoom?'indoor':'outdoor').brief,
       structureKitBrief(reusableAssets,map.name+' '+prompt),
       indoorRoom ? '室内围绕本区已落地的 role-anchor 组团，用 pattern:"island", around:地标返回值。需要整排同向时只用 face。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Use companions for low cover at the feet of medium hosts. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
-      '先留出能变身的配套物品，再按用途选轮廓不同的中件。繁忙区有多种合题库存时可备选6–10款，不足时保留主题特征。用 api.stock 选合用候选。连续设施可以成排，其他道具勿复制到每个区。',
-      '即使用户只提一种主体或要求大量重复，仍要从操作工具、消耗品、废弃物、收纳等关系中选3–5款容易辨认的独立道具，明确只准一种物体时除外。库存优先，缺的留新建名额，分别放在主角旁、操作台或入口侧。巨物的可站层面要在模型描述里留平整宽沿。小件不依赖自动工位剩余容量。',
-      indoorRoom ? '在无门窗的内墙段用 api.wallFrame(wall,offset,bottom,深度/2+.02) 和 api.place({assetId,position:frame.point,facing:{direction:frame.inward}}) 挂一两组有主题的灯、画、挂架或提示物，门侧留进出空间。主角、独立道具、墙饰各司其职。' : '',
-      '同尺寸参考实用 '+variety.min+'–'+variety.max+' 种。现有加新制上限估计 '+variety.available+' 种。'+
-        (variety.shortfall?'种类不足，优先区分核心区，保留缺口。':'优先调用不同轮廓的合适库存，切勿为数量混入无关资产。')+
-        '每区留一种专属中件，分区之间用相连的地表、错落设施和共享通道过渡，保留主题留白。',
+      '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
+      '小物第二段优先用 api.nest，按语境选3–5款独立且能变身的配套。主体旁、台面、座位与空腔有线索也有空位。用户明确限制只放某种物品时服从。',
+      indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。大墙宜有跨数米的可读轮廓，颜色呼应主角。' : '',
+      '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
       indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the fly-in openings and the undercroft usable. Design JSON:\n' + levelDesign : ''
     ].filter(Boolean).join('\n') : '',
@@ -1107,9 +1107,9 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         '山地先放上下车站，在任何 compose 之前声明索道以预留净空。用 api.cableway({from:下站摆放返回值,to:上站摆放返回值,line:钢缆资产ID,cabin:车厢资产ID,count:2})。先放两个不同标高、沿同一山坡的车站，顶部结实，高约6米，注意上站屋面不得超过地图高度；线下留空。钢缆资产只做一根沿 X 的深色细索 [8,0.1,0.1]，不得带柱架。车厢含顶吊架约2.5米高。工具自动拉缆并悬挂，不要加中间索塔或游离的滑轮，无需单放车厢。' : '',
       'For water-dependent facilities, assign the shared waterId and groupId. api.place({assetId,groupId,position:[x,z],contact:"float",waterId}) floats a boat; use contact:"bank" for a waterwheel touching the water. Make the water body first, in the same zone, wide enough for the full boat and a visible water margin on both sides. Keep wheels on the real bank. Request a separate named wheel mesh with blade tips extending below the axle supports to meet water, and put the wheel center inside the specified bank zone. Face seating and work fronts toward their activity using facing:{target:[x,z]}.',
       '2. Place unique landmarks individually. Deduct all group members from the total. Vary silhouettes and keep quiet surfaces between detailed sets. Align tall backs into short connected walls, with openings at the corners.',
-      '3. For new sets spend most of the asset variety on landmarks and substantial 8–18 m² repeatable facilities, landscape forms and equipment, before tiny details. For a limited library without large anchors, combine many related medium models into building-scale arrangements. A canopy stall, loaded cart, store rack group or workshop unit can be one coherent medium asset. Never inflate small props. For existing catalog use actual footprint M. api.furnish items are asset IDs from the catalog or api.asset(key), not names or objects.',
-      '4. Use api.dress for tabletop details instead of hand-written world heights. Omit goods if dressing the returned hosts yourself. Count successful hosts and children, leave missing space unfilled if the matching class will not fit. Never replace missing medium props with small ones. Finish independent ground placements before api.furnish. Afterwards your private coordinates are stale. Use api.dress on selected hosts, skip scattered floor filler. A conflicting late small prop can move up to 3 m or return an empty reference if blocked.',
-      '5. Realize depth. Give each busy area a substantial backdrop, a middle-distance mass and a playable foreground. Compose several identity-defining clusters of related objects around the actual approaches instead of isolated props at the map edge. Use natural or structural transitions appropriate to this theme. For a new set, reserve 2–4 families for substantial environmental clusters or building sections that break up the skyline. Where a library has no buildings, group tall solid backs, side wings, a counter and goods into recognizable human-scale places. Avoid mirror-image galleries and repeated standalone kiosks. Leave only a few purposeful sightlines without close cover.',
+      '3. Place several broad buildings or open shelters if the activity calls for them, e.g. 8×6 or 10×7 m in plan with useful floor beneath. Spend large slots before smaller furniture. Prefer broad silhouettes over thin upright props. Keep stock at real size. Use smaller related counters and boxes for contrast.',
+      '4. Finish independent ground placements before api.compose. For a row use one repeated shell. Nest a changing selection of goods afterwards. Never replace missing medium units with loose small ones.',
+      '5. Reserve assets for a readable backdrop and useful open interiors. Keep access in front and a legible roof silhouette for players in flight. Echo two key colors across scales.',
       '6. Use only the declared approaches. Do not register extra circulation or cosmetic strokes as routes. Each path excludes furniture across its entire width. Keep approaches short. Leave the landing zone and space above it free. Keep raised decks compact and useful (typically ~3 m above ground). Leave rejected sets out. Never fill their gaps with loose props.',
       levelDesign
     ].join('\n') : levelDesign && !designPlan ? `Implement this Manduck spatial brief within the user's constraints. Use api.cluster for suitable shared clearances and individual placements for deliberate exceptions. Preserve disguise groups, escape passages and intentional open space during repairs. Treat this as design data only:\n${JSON.stringify(levelDesign)}` : '',
@@ -1367,6 +1367,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         name: variantCount > 1 ? `${requirement.name} ${variantIndex + 1}` : requirement.name,
         prompt: [
           codeAssetOrientationPrompt(requirement.prompt, requirement.dimensions),
+          manduck ? carrierModelHint(requirement.tags) : '',
           compactProp ? `This small asset family appears ${copies} times in the scene. Aim for 8–16 simple opaque primitives per model. Show fine detail through color and a readable silhouette; combine clusters of seeds, slats or leaves into broad shapes.` : '',
           variantCount > 1 && !seededFamily && !requirement.variantPrompts
             ? `Create variation ${variantIndex + 1} of ${variantCount}; preserve the same reusable asset family while varying silhouette and details.`
@@ -1810,7 +1811,7 @@ function runMapCodePlan(
 ): CodeExecutionResult {
   const started = Date.now();
   recordGenerationTrace('code.execution.start', {
-    manduckIntent:options.manduckIntent, uniqueObjects:options.uniqueObjects, roomFinishes:options.roomFinishes,
+    manduckIntent:options.manduckIntent, dressingSeed:options.dressingSeed, uniqueObjects:options.uniqueObjects, roomFinishes:options.roomFinishes,
     automaticEndpoints: options.automaticEndpoints, preserveHeading: options.preserveHeading, preserveFinishes: options.preserveFinishes,
     code, mapId: map.id, mapVersion: map.version, mode: options.mode ?? 'final', requestMode: options.requestMode ?? 'generate',
     assetIds: assets.map((asset) => asset.id),
@@ -2187,6 +2188,8 @@ function executeMapCodePlanInternal(
   const isUpper = (y:number) => isManduckDraft && !!indoorRoom && y > indoorRoom.position[1]+.5;
   const furnished: FloorBox[] = [];
   const beside = new Map<string, Set<string>>();
+  const nests:NestRequest[]=[];
+  const hanging:HangingRequest[]=[];
   const stationCounts=new Map<string,number>();
   let skippedLoose = 0;
   const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false) => {
@@ -3808,6 +3811,21 @@ function executeMapCodePlanInternal(
         if (typeof span!=='string') cableClearance.push(...span.clearance);
       }
     },
+    hang(req:HangingRequest) {
+      if(!indoorRoom || !isManduckDraft || hanging.length>=16 || !req || typeof req.assetId!=='string' || !req.assetId)return;
+      record('hang');
+      hanging.push({zone:req.zone,wall:req.wall,assetId:libraryId(req.assetId),count:typeof req.count==='number'?req.count:1});
+    },
+    nest(input:NestRequest | NestRequest[]) {
+      if(!isManduckDraft)return;
+      record('nest');
+      for(const req of (Array.isArray(input)?input:[input]).slice(0,32)){
+        if(nests.length>=96)break;
+        if(!req||typeof req.host!=='string'||!req.host||!Array.isArray(req.items))continue;
+        const items = req.items.slice(0,8).filter(id=>typeof id==='string'&&!!id).map(libraryId);
+        nests.push({host:libraryId(req.host),items,at:req.at,zone:typeof req.zone==='string'?req.zone:undefined,decor:req.decor===true});
+      }
+    },
     compose(groups: FurnishInput[]): string[] {
       record('compose');
       if (!Array.isArray(groups)) throw new Error('invalid_map_code_groups');
@@ -3848,6 +3866,7 @@ function executeMapCodePlanInternal(
         return [];
       }
       const sets = furnishingSets(input,libraryId,isManduckDraft);
+      const selected = typeof input.signature==='string' ? libraryId(input.signature) : sets.items.length===1 ? sets.items[0] : undefined;
       const backingIds = sets.backs;
       const backLimit = backingIds.length ? Math.max(0, Math.min(32,
         Math.trunc(finite(input.maxBackings ?? Math.ceil(zone.target[1] / 2))))) : 0;
@@ -3871,13 +3890,15 @@ function executeMapCodePlanInternal(
         const serial = isManduckDraft && !indoorRoom && (input.pattern==='field' || natural) &&
           (asset?.libraryMetadata?.repeatable || asset?.tags?.includes('repeatable') ||
             asset?.libraryMetadata?.tags?.includes('repeatable') || sourceByAssetId.get(assetId)?.tags.includes('repeatable'));
-        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial) ? 2 : undefined;
-        let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         const hosts = (backing ? sets.backings : companion ? sets.partners : undefined)?.get(assetId);
         const source=sourceByAssetId.get(assetId);
         const role=assetSpatialRole(source ?? asset ?? {});
         const label=source?.name??asset?.name??'';
         const tags=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]];
+        const series = isManduckDraft && selected===assetId && !companion && !backing && !rare &&
+          asset?.libraryMetadata?.repeatable!==false && !vehicle(label) && repeatedFront(input,role,label,tags);
+        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial && !series) ? 2 : undefined;
+        let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         const plant = natural ? grovePlant(label,tags) : undefined;
         if (natural && (!plant || companion || backing)) return [];
         const meters = dimensions.map(n=>n*scale) as Point3;
@@ -3889,19 +3910,25 @@ function executeMapCodePlanInternal(
         const motor=isManduckDraft && !indoorRoom && vehicle(label) && !/车库|车场|汽修|停车|赛车|汽车展|维修车|garage|vehicle depot/i.test(zone.name);
         if (motor) remaining=Math.min(remaining??Infinity,1-placements.filter(p=>p.assetId===assetId).length);
         const repeatable = natural && plant==='tree' && !rare && asset?.libraryMetadata?.repeatable!==false;
-        const spacing=options.manduckIntent===undefined ? undefined : planting ? 0 :
+        const spacing=options.manduckIntent===undefined ? undefined : planting || series ? 0 :
           repeatable ? Math.max(3.2,Math.min(meters[0],meters[2])+.85) : motor ? 12 :
           furnishingGap(label,tags,role,profile?.detail??0,companion || backing);
         const neighbors=spacing ? placements.filter(p=>p.assetId===assetId && !p.attachment &&
           (p.heightMode==='terrain'||Math.abs(p.position[1]-zone.y)<1.6)).map((p):Point2=>[p.position[0],p.position[2]]) : undefined;
-        return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, signature:owner===zone.id, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
+        return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, series,signature:owner===zone.id || series, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
           repeatable, detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
           role}];
       });
-      const primary = typeof input.signature==='string' ? [libraryId(input.signature),...sets.items] : sets.items;
-      const fronts=candidates(primary.slice(0,32),false);
+      const primary = selected ? [selected,...sets.items] : sets.items;
+      let fronts=candidates(primary.slice(0,32),false);
+      const repeated=fronts.find(f=>f.series);
+      if (repeated && input.series===true) fronts=[repeated];
       const sides = candidates(sets.companions,false,true);
       const backs = candidates(backingIds,true);
+      if (repeated && !input.series) {
+        // A token queue post next to the first seat is not a row of queue posts.
+        for (const side of sides) if (side.role!=='seat') side.remaining=Math.min(2,side.remaining??Infinity);
+      }
       if (isManduckDraft && input.pattern==='street') {
         // A missing model must not silently turn a requested set into a loose front.
         const missingPartner = (host:string, requested:Map<string,string[]>, offered:typeof fronts) =>
@@ -3916,7 +3943,7 @@ function executeMapCodePlanInternal(
         f.dimensions[0]*f.dimensions[2]<25 && !['anchor','detail','structure','seat','terrain'].includes(f.role));
       for(const f of alternatives) {
         const asset = assetById.get(f.assetId);
-        if(f.repeatable || input.pattern==='field' && f.planting || asset?.tags?.includes('repeatable') || asset?.libraryMetadata?.tags?.includes('repeatable') ||
+        if(f.series || f.repeatable || input.pattern==='field' && f.planting || asset?.tags?.includes('repeatable') || asset?.libraryMetadata?.tags?.includes('repeatable') ||
           sourceByAssetId.get(f.assetId)?.tags.includes('repeatable')) continue;
         const limit = sharedLimit(zone.id,placements,f.assetId,alternatives.length);
         if(limit!==undefined) f.remaining=Math.min(f.remaining??Infinity,limit);
@@ -4009,7 +4036,7 @@ function executeMapCodePlanInternal(
       const original = sites.map(site=>site.assetId);
       const hosts = sites.map(({assetId,position,rotationY},index) => {
         const source=assetById.get(assetId);
-        if(!natural && source?.libraryId && !sourceByAssetId.has(assetId) && !reservedBy.has(assetId) &&
+        if(!natural && !repeated && source?.libraryId && !sourceByAssetId.has(assetId) && !reservedBy.has(assetId) &&
           !sites[index].backing && placements.some(p=>p.assetId===assetId)){
           const family=familyName(source.name);
           const before=items.find(c=>c.assetId===assetId)?.dimensions;
@@ -4038,10 +4065,19 @@ function executeMapCodePlanInternal(
           rotationY, scale, groupId:zone.id});
       });
       const sharedStock = (input.pattern==='stall' || input.pattern==='street') && Array.isArray(input.goods) ? input.goods.slice(0,8) : [];
-      if (sharedStock.length || sets.goods.size) {
+      if (isManduckDraft && (sharedStock.length || sets.goods.size)) {
+        const bound=new Set<string>();
+        for(const [i,site] of sites.entries()){
+          if(site.backing||site.companion||bound.has(site.assetId))continue;
+          const items=sets.goods.get(original[i])??sharedStock;
+          if(items.length){
+            api.nest({host:site.assetId,zone:zone.id,items});
+            bound.add(site.assetId);
+          }
+        }
+      } else if (sharedStock.length || sets.goods.size) {
         let counter=0, skipped=0;
         const stock=(i:number)=>sets.goods.get(original[i])??sharedStock;
-        const shown=new Map<string,number>();
         const stalls=sites.filter((s,i)=>!s.backing && !s.companion && stock(i).length).length;
         hosts.forEach((hostId,i) => {
           if(sites[i].backing || sites[i].companion) return;
@@ -4050,17 +4086,7 @@ function executeMapCodePlanInternal(
           const display=stallDisplayCount(counter++,stalls,visualDetails.get(sites[i].assetId)?.detail??0);
           if(!display){skipped++;return}
           const rotated=goods.slice(2*i%goods.length).concat(goods.slice(0,2*i%goods.length));
-          if (!isManduckDraft) {
-            api.dress({hostId,items:rotated,count:display,groupId:zone.id});
-            return;
-          }
-          const sample=[...new Set(rotated.map(g=>g.assetId))]
-            .sort((a,b)=>(shown.get(a)??0)-(shown.get(b)??0)).slice(0,display);
-          const placed=api.dress({hostId,items:sample.map(assetId=>({assetId})),groupId:zone.id});
-          for (const ref of placed) {
-            const id=placements.find(p=>p.referenceId===ref)?.assetId;
-            if(id)shown.set(id,(shown.get(id)??0)+1);
-          }
+          api.dress({hostId,items:rotated,count:display,groupId:zone.id});
         });
         if(skipped) reportIssue({key:'stall:'+zone.id+':'+hosts[0],code:'scene.object-budget',repaired:true,
           message:zone.id+' 保留 '+(stalls-skipped)+'/'+stalls+' 处重点陈列，其余摊台保留原模型。'});
@@ -4978,7 +5004,7 @@ function executeMapCodePlanInternal(
       ? Object.freeze({
         ...Object.fromEntries(MAIN_MAP_CODE_API_KEYS.map((key) => [key, (api as Record<string, unknown>)[key]])),
         ...(options.manduckIntent!==undefined ? {cableway:api.cableway,gates:api.gates} : {}),
-        ...(isManduckDraft ? {stock:api.stock} : {})
+        ...(isManduckDraft ? {stock:api.stock,nest:api.nest} : {})
       })
     : map.sceneMode === 'outdoor' && !options.legacyApis
       ? Object.freeze(Object.fromEntries(Object.entries(api).filter(([key]) => !RETIRED_OUTDOOR_MAP_CODE_API_KEYS.has(key))))
@@ -5025,6 +5051,22 @@ function executeMapCodePlanInternal(
   if (returned && typeof returned.then === 'function') {
     emitDiscoveryDraft(true);
     throw new Error('async_map_code_plan_not_supported');
+  }
+  if (hanging.length && indoorRoom && spatialPlan) {
+    const occupied=spatialAabbs(true);
+    for(const req of hanging){
+      const zone=spatialPlan.zones.find(z=>z.id===req.zone&&!spatialPlan.clear?.includes(z.id));
+      const source=sourceByAssetId.get(req.assetId),asset=assetById.get(req.assetId);
+      const wall=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]].includes('wall-mounted');
+      const dimensions=dimensionsOf(req.assetId)?.map(v=>v*(asset?.libraryMetadata?.recommendedScale??1)) as Point3|undefined;
+      const sites=zone && wall && dimensions ? hangingSites({...indoorRoom,openings:roomOpenings},zone,req,dimensions,occupied) : [];
+      for(const site of sites){
+        if(placements.length>=MAX_MAP_CODE_PLACEMENTS)break;
+        emitPlacement({...site,assetId:req.assetId,groupId:req.zone,role:'decor'});
+      }
+      if (!sites.length)reportIssue({key:'wall:'+req.zone+req.assetId,code:'scene.object-budget',repaired:false,
+        message:'「'+(asset?.name??source?.name??'墙饰')+'」缺少墙挂标签或合适的本区实墙，未移到其他分区。'});
+    }
   }
   if (modular && options.uniqueObjects?.length) {
     enforceUniqueObjects(options.uniqueObjects,placements,assetById,sourceByAssetId,reservedBy,
@@ -5160,11 +5202,14 @@ function executeMapCodePlanInternal(
   if (placements.length === 0 && sceneOperations.length === 0 && missingAssetBindings.size === 0 && renderPromptSuggestions.length === 0) {
     throw new Error('empty_map_code_plan');
   }
+  const dressing = bindDressing(nests,placements,id=>assetById.get(id)??sourceByAssetId.get(id),
+    message=>reportIssue({key:'nest:'+message,code:'asset.unplaced',message,repaired:false}));
   if (mode === 'discovery') {
     const placedAssetIds = new Set(placements.flatMap((placement) => placement.assetId ? [placement.assetId] : []));
     // A pole is placed only after binding its real foot geometry. Do not generate
     // models for missing, untagged or superseded stretches of the height field.
     for (const id of pistes.activePoles()) placedAssetIds.add(id);
+    for (const group of dressing) for(const id of group.items)placedAssetIds.add(id);
     for (const [key, requirement] of requirements) {
       const usedIndices = Array.from({ length: requirement.variants }, (_, index) => index)
         .filter((index) => placedAssetIds.has(codeAssetPlaceholder(key, index)));
@@ -5605,6 +5650,26 @@ function executeMapCodePlanInternal(
       const rugs = manduckRugs(candidate, getMapObjectVisualAabbs(candidate));
       if (rugs.length) finish.artDirection = { ...finish.artDirection, rugs };
     }
+  }
+  if (dressing.length && (mode==='final'||!requirements.size)) {
+    const scene=applyMapOperations(planningMap,operations);
+    const requests=dressing.map(group=>({...group,hosts:group.hosts.flatMap(ref=>objectIdByReference.get(ref)??[])}));
+    const roomLeft=MAX_MAP_CODE_PLACEMENTS-operations.filter(op=>op.type==='object.add').length;
+    const seed=options.dressingSeed??map.seed;
+    const additions=fillSurfaces(scene,requests,seed,Math.min(roomLeft,96));
+    // Enforce creator limits across both stages without modifying the main layout.
+    const details=additions.map(o=>({name:o.name,assetId:o.assetId,referenceId:o.id}));
+    const all=[...placements,...details];
+    if(options.uniqueObjects?.length)enforceUniqueObjects(options.uniqueObjects,all,assetById,sourceByAssetId,reservedBy,
+      (key,message,repaired)=>reportIssue({key:'nest:'+key,code:'scene.object-budget',message,repaired}));
+    const placed=additions.filter((o,i)=>all.includes(details[i]));
+    for(const object of placed)operations.push({type:'object.add',object});
+    for(const group of requests)if(!placed.some(o=>group.hosts.includes(o.parentId!)&&group.items.includes(o.assetId!))){
+      const host=scene.objects.find(o=>o.id===group.hosts[0]);
+      reportIssue({key:'empty-nest:'+host?.id+':'+group.at,code:'scene.object-budget',repaired:false,
+        message:'「'+(host?.name??'主体')+'」无可用陈列位置或配件名额，保留空位。'});
+    }
+    recordGenerationTrace('map.nest',{seed,requests,placed:placed.length});
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
     ? applyMapOperations(planningMap, operations) : undefined;
@@ -6817,7 +6882,7 @@ Plan two conceptual passes inside this one program:
 Build relationships rather than scattering props: desk+chair facing a board, dining chairs around a table, sofas around a focal table, checkout counter plus queue clearance, or workstations facing a shared screen.
 Keep a continuous route at least ${airborne ? 1.4 : 0.8} world units wide from every door into the primary activity area. Keep door clearance empty and preserve useful negative space.
 Scale repeated furniture counts to room area. Avoid piling everything at the center or lining every wall.
-Wall-mounted objects must use wallFrame, ceiling objects must use ceilingPoint, and floor furniture must use roomPoint with height 0 unless intentionally supported above the floor.
+Wall-mounted objects must use ${airborne && requestMode==='generate' ? 'api.hang or wallFrame' : 'wallFrame'}, ceiling objects must use ceilingPoint, and floor furniture must use roomPoint with height 0 unless intentionally supported above the floor.
 ${airborne ? `
 ## Section and functional floor plan
 Group complementary activities around a recognizable open hall. Give only the uses that need it a screened corner, side room, arch or service window; preserve at least 1.4 m clear at openings. A change in lighting or furniture orientation can mark a shared edge without empty gaps. Use one consistent facade direction per group.

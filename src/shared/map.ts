@@ -243,7 +243,17 @@ export interface MapObjectBehavior {
   };
 }
 
+/** Only the local composition tool writes this record. Older and manually
+ * placed objects have no record and never participate in a shuffle. */
+export interface DetailPlacement {
+  at: 'top' | 'seat' | 'inside' | 'under';
+  hosts: string[];
+  stamp: string;
+  decor?: true;
+}
+
 export interface MapObject {
+  dressing?: DetailPlacement;
   cableRole?: 'suspended-line';
   bridgePart?: 'span' | 'abutment';
   id: string;
@@ -1932,8 +1942,13 @@ export function createId(prefix: string): string {
   return `${prefix}-${random.slice(0, 18)}`;
 }
 
+export function detailStamp(o: MapObject) {
+  const { position, rotation, scale, size } = o.transform;
+  return JSON.stringify([o.id, o.assetId, o.parentId, o.name, position, rotation, scale, size]);
+}
+
 function normalizeObject(input: Partial<MapObject>): MapObject {
-  return {
+  const object: MapObject = {
     id: typeof input.id === 'string' && input.id ? input.id : createId('obj'),
     name: cleanName(input.name, '未命名物体'),
     parentId: typeof input.parentId === 'string' && input.parentId ? input.parentId : null,
@@ -1967,6 +1982,13 @@ function normalizeObject(input: Partial<MapObject>): MapObject {
     ...(input.bridgePart === 'span' || input.bridgePart === 'abutment' ? {bridgePart:input.bridgePart} : {}),
     foundation: normalizeMapFoundation(input.foundation)
   };
+  const info = input.dressing;
+  if (info && ['top','seat','inside','under'].includes(info.at) && object.parentId && object.assetId &&
+      Array.isArray(info.hosts) && info.hosts.length<=64 && info.hosts.includes(object.parentId) &&
+      info.hosts.every(id=>typeof id==='string' && id.length<=120) && info.stamp===detailStamp(object)) {
+    object.dressing={at:info.at,hosts:[...info.hosts],stamp:info.stamp,...(info.decor===true ? {decor:true} : {})};
+  }
+  return object;
 }
 
 export function createMapObjectLight(kind: 'point' | 'spot', target?: Vec3): MapObjectLight {

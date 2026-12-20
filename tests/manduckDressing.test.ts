@@ -1,0 +1,219 @@
+import { expect, it } from 'vitest';
+import {
+  createEmptyMap,
+  createMapObject,
+  getObjectWorldTransforms,
+  normalizeMap,
+  type MapAsset,
+  type MapObject
+} from '../src/shared/map';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import { fillSurfaces, shuffleDressing, isAutomaticDetail, type DressingPlan } from '../src/shared/mapDressing';
+import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+
+function asset(id: string, parts: number[][], tags: string[] = []): MapAsset {
+  return {
+    id,
+    name: id,
+    prompt: id,
+    mode: 'voxel',
+    createdAt: 1,
+    updatedAt: 1,
+    tags,
+    modelJson: {
+      nodes: parts.map(([x, y, z, width, height, depth], i) => ({
+        id: 'part' + i,
+        transform: { pos: [x, y + height / 2, z] },
+        mesh: { type: 'box', params: { width, height, depth } }
+      }))
+    },
+    colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 1, fallbackUsed: false }
+  };
+}
+const assets = [
+  asset(
+    'work',
+    [
+      [0, 0, 0, 3, 1, 1.7],
+      [0, 1, -0.58, 2.95, 1, 0.45]
+    ],
+    ['role-host', 'carry-top']
+  ),
+  asset(
+    'bench',
+    [
+      [0, 0, 0, 3, 0.55, 0.9],
+      [0, 0.55, -0.36, 3, 1.05, 0.18],
+      [0.9, 0.55, 0.1, 0.85, 1, 0.63]
+    ],
+    ['role-seat', 'carry-seat']
+  ),
+  asset(
+    'bin',
+    [
+      [0, 0, 0, 1.4, 0.35, 1.2],
+      [-0.6, 0.35, 0, 0.2, 0.4, 1.2],
+      [0.6, 0.35, 0, 0.2, 0.4, 1.2],
+      [0, 0.35, -0.5, 1, 0.4, 0.2],
+      [0, 0.35, 0.5, 1, 0.4, 0.2]
+    ],
+    ['carry-inside']
+  ),
+  asset(
+    'bay',
+    [
+      [0, 3, 0, 6, 0.2, 4],
+      [-2.75, 0, 1.75, 0.5, 3, 0.5],
+      [2.75, 0, -1.75, 0.5, 3, 0.5],
+      [0, 0, -1.6, 6, 2, 0.8]
+    ],
+    ['carry-under']
+  ),
+  asset('block', [[0, 0, 0, 3, 1, 1.7]], ['role-host']),
+  asset('a', [[0, 0, 0, 0.36, 0.45, 0.4]]),
+  asset('b', [[0, 0, 0, 0.28, 0.32, 0.3]]),
+  asset('large', [[0, 0, 0, 3, 3, 2]]),
+  asset('wall', [[0, 0, 0, 0.4, 0.4, 0.1]], ['wall-mounted'])
+];
+function hall(id = 'work', copies = 1) {
+  const map = createEmptyMap('Hall', 'test', [60, 12, 28], 'voxel', 'indoor', [60, 12, 28]);
+  map.assets = assets;
+  for (let i = 0; i < copies; i++) {
+    const o = createMapObject('station', id);
+    o.id = 'station' + i;
+    o.heightMode = 'fixed';
+    o.designGroupId = 'hall';
+    o.transform.position = [-21 + 6 * i, 0, 5];
+    map.objects.push(o);
+  }
+  return map;
+}
+function plan(
+  map: ReturnType<typeof hall>,
+  at: DressingPlan['at'] = 'top',
+  items = ['a', 'b'],
+  decor = false
+): DressingPlan {
+  return { hosts: map.objects.map((o) => o.id), items, at, decor };
+}
+const pose = (v: MapObject[]) => v.map((o) => [o.parentId, o.assetId, o.transform]);
+it('spaces the chosen contents across a subset, with the same placement on replay and different ones on a new draw', () => {
+  const m = hall('work', 8),
+    request = plan(m);
+  const draw = (seed: number) => fillSurfaces(m, [request], seed, 15);
+  const children = draw(21);
+  expect(children.length).toBeGreaterThanOrEqual(4);
+  expect(new Set(children.map((o) => o.parentId)).size).toBeLessThan(8);
+  expect(new Set(children.map((o) => o.assetId)).size).toBe(2);
+  expect(pose(draw(21))).toEqual(pose(children));
+  expect(pose(draw(47))).not.toEqual(pose(children));
+  expect(draw(31).length).toBeGreaterThan(1);
+  expect(fillSurfaces(m, [request], 11, 1)).toHaveLength(1);
+  for (const child of children) {
+    expect(child.transform.position[1]).toBeCloseTo(1);
+    expect(child.transform.position[2]).toBeGreaterThan(-0.23);
+    expect(isAutomaticDetail(child)).toBe(true);
+  }
+});
+it('chooses a free seat below its back, accounts for a scaled and rotated host and stays off its occupant', () => {
+  const map = hall('bench');
+  const host = map.objects[0];
+  host.transform.rotation[1] = Math.PI / 2;
+  host.transform.scale = [1.3, 1.5, 1.2];
+  for (const seed of [1, 5, 9, 63]) {
+    const items = fillSurfaces(map, [plan(map, 'seat')], seed, 5);
+    expect(items.length).toBeGreaterThan(0);
+    const world = getObjectWorldTransforms({ ...map, objects: map.objects.concat(items) });
+    for (const o of items) {
+      expect(o.transform.position[0]).toBeLessThan(0.38);
+      const t = world.get(o.id)!;
+      expect(t.position[1]).toBeCloseTo(0.825);
+      expect(t.scale[0]).toBeCloseTo(1);
+    }
+  }
+});
+it('fits down into a recess below separate lips, and permits only shallow decorative embedding', () => {
+  const m = hall('bin');
+  const [item] = fillSurfaces(m, [plan(m, 'inside', ['a'])], 4, 2);
+  expect(item.transform.position[1]).toBeCloseTo(0.35);
+  const [ornament] = fillSurfaces(m, [plan(m, 'inside', ['a'], true)], 4, 2);
+  expect(ornament.transform.position[1]).toBeLessThan(0.35);
+  expect(ornament.transform.position[1]).toBeGreaterThanOrEqual(0.31);
+  const solid = hall('block');
+  expect(fillSurfaces(solid, [plan(solid, 'inside')], 3, 3)).toHaveLength(0);
+  expect(fillSurfaces(solid, [plan(solid, 'under')], 3, 3)).toHaveLength(0);
+  expect(fillSurfaces(m, [plan(m, 'inside', ['large', 'wall'])], 3, 3)).toHaveLength(0);
+});
+it('uses a genuinely covered, unoccupied bay, leaving its centre and the entrance clear', () => {
+  const m = hall('bay');
+  const [item] = fillSurfaces(m, [plan(m, 'under')], 11, 5);
+  expect(item.transform.position[1]).toBeCloseTo(0);
+  expect(Math.abs(item.transform.position[0])).toBeGreaterThan(0.78);
+  expect(item.transform.position[2]).toBeGreaterThan(-1.05);
+  const block = createMapObject('reserved', 'large');
+  block.transform.position = [-21, 0, 5];
+  block.transform.scale = [2, 1, 2];
+  m.objects.push(block);
+  expect(fillSurfaces(m, [{ ...plan(m, 'under'), hosts: ['station0'] }], 5, 5)).toHaveLength(0);
+});
+it('persists a local reshuffle without moving the parent, edited props, clones or locked pieces', () => {
+  const m = hall('work', 8);
+  m.objects.push(...fillSurfaces(m, [plan(m)], 21, 16));
+  const saved = normalizeMap(JSON.parse(JSON.stringify(m)));
+  const autos = saved.objects.filter(isAutomaticDetail);
+  expect(autos.length).toBeGreaterThanOrEqual(4);
+  autos[0].transform.position[2] += 0.05;
+  autos[1].locked = true;
+  const clone = structuredClone(autos[2]);
+  clone.id = 'user-copy';
+  clone.transform.position[2] = 0.55;
+  saved.objects.push(clone);
+  expect(isAutomaticDetail(clone)).toBe(false);
+  expect(isAutomaticDetail(autos[0])).toBe(false);
+  const after = shuffleDressing(saved, 73);
+  const moved = after.filter((o) => o.dressing && o !== saved.objects.find((s) => s.id === o.id));
+  expect(moved.length).toBeGreaterThan(0);
+  expect(after).toHaveLength(saved.objects.length);
+  const freeze = [...saved.objects.slice(0, 8), autos[0], autos[1], clone];
+  for (const o of freeze) expect(after.find((a) => a.id === o.id)).toEqual(o);
+  expect(autos.map((o) => o.id)).toEqual(after.filter((o) => o.parentId && o.id !== clone.id).map((o) => o.id));
+  expect(pose(normalizeMap({ ...saved, objects: after }).objects)).toEqual(pose(after));
+  const old = hall();
+  expect(shuffleDressing(old, 2)).toEqual(old.objects);
+});
+it('binds requests after all stations even when written first, and never sends a missing prop to the floor', () => {
+  const m = hall('work', 0);
+  const levelDesign = JSON.stringify({
+    idea: '会场',
+    zones: [
+      ['g', '展台', [1, 0, 34, 24], 0, [30, 12, 0], 22],
+      ['t', '主舞台', [-22, 0, 10, 22], 0, [1, 1, 0], 12]
+    ],
+    watch: [20, 0, -7],
+    routes: [
+      ['front', 'fast', 'g', 't'],
+      ['back', 'hide', 'g', 't']
+    ]
+  });
+  const code = `function plan(api){
+  api.nest([{host:'work',items:['a','b','missing']},{host:'bench',at:'seat',items:['b']}]);
+  api.compose([{zone:'g',pattern:'aisle',series:true,signature:'work',items:['work'],count:10}]);
+ }`;
+  const result = executeMapCodePlan(code, m, assets, {
+    levelDesign,
+    manduckIntent: '展台',
+    promptMode: 'main',
+    scope: 'scene',
+    requestMode: 'generate',
+    spatialPolicy: 'diagnose',
+    legacyApis: false
+  });
+  const placed = applyMapOperations(m, result.operations).objects;
+  expect(placed.some((o) => o.assetId === 'missing')).toBe(false);
+  const children = placed.filter((o) => ['a', 'b'].includes(o.assetId!));
+  expect(children.length).toBeGreaterThanOrEqual(2);
+  for (const child of children) {
+    expect(placed.find((o) => o.id === child.parentId)?.assetId).toBe('work');
+    expect(isAutomaticDetail(child)).toBe(true);
+  }
+});

@@ -10,6 +10,7 @@ import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type
 import { groveGround, groveSites, type GroveLine, type GroveTrunk } from './manduckGrove';
 import { fieldRow, streetAxes, streetFronts, surfaceAxes, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
+import { seatingBlock } from './manduckSeating';
 
 type Point = [number, number];
 interface PlacementChecks {
@@ -40,6 +41,8 @@ export interface FurnishInput {
   items?: string[];
   sets?: { host: string; companions?: string[]; backs?: string[]; goods?: string[] }[];
   signature?: string;
+  /** Use one coordinated front and its partners repeatedly in this group. */
+  series?: boolean;
   goods?: string[];
   backs?: string[];
   maxBackings?: number;
@@ -60,6 +63,7 @@ export interface Furnishing {
   portalOnly?: boolean;
   planting?: boolean;
   repeatable?: boolean;
+  series?: boolean;
   trunk?: GroveTrunk;
   role?: string;
   fixed?: boolean;
@@ -273,9 +277,13 @@ function solveZone(
   // just because it is a little over the 25 m² medium denominator.
   const feature = zone.target[2] > (checks?.large ?? 0) ? fronts.find(c => c.signature &&
     footprintClass(c.dimensions[0],c.dimensions[2]) === 'large' && (c.remaining ?? 1)>0) : undefined;
-  // Other large stations are eligible only when explicitly offered for a
-  // planned indoor group. Each consumes a real large slot, never a medium one.
-  const large=plannedRoom ? fronts.filter(c=>(c.signature || c.role==='host') &&
+  // A secondary shelter can be the main mass even when the signature is a
+  // counter. Long thin partitions do not qualify as that broad silhouette.
+  const broad = !orderedRoom && map.sceneMode==='outdoor' && checks?.limitRepeats &&
+    checks.cadence && !street && !rowsOnly && !grove;
+  const large=plannedRoom || broad ? fronts.filter(c=>(c.signature ||
+    (plannedRoom ? c.role==='host' : (c.role==='screen' || c.role==='host') &&
+      Math.min(c.dimensions[0],c.dimensions[2])>=3)) &&
     footprintClass(c.dimensions[0],c.dimensions[2])==='large' && (c.remaining ?? 1)>0) : feature ? [feature] : [];
   const largeLimit=Math.min(large.length,Math.max(0,zone.target[2]-(checks?.large ?? 0)));
   if (largeLimit) items.unshift(...large);
@@ -511,8 +519,8 @@ function solveZone(
       preference(item) < preference(best) ? item : best, base);
   };
   const repeatsDetail = (item: Furnishing, x: number, z: number) => {
-    if (!plannedRoom && feature && (item===feature ? usageOf(item)>0 : output.length-usageOf(feature)>=ordinary)) return true;
-    if (plannedRoom && largeLimit && !item.portalOnly && !item.backing) {
+    if (!plannedRoom && !broad && feature && (item===feature ? usageOf(item)>0 : output.length-usageOf(feature)>=ordinary)) return true;
+    if ((plannedRoom || broad) && largeLimit && !item.portalOnly && !item.backing) {
       const used=output.filter(s=>large.some(a=>a.assetId===s.assetId)).length;
       if (large.includes(item) ? usageOf(item)>0 || used>=largeLimit : output.length-used>=ordinary) return true;
     }
@@ -840,8 +848,25 @@ function solveZone(
       return backs.some(near) || output.some(near);
     };
     const lead = pool.find(c=>c.signature);
-    const metric = (i:number) => items.map(c=>c.dimensions[i]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
-    const pitch = metric(0) + (island ? 1.55 : .95);
+    const series = lead?.series && !around;
+    if (directed && series && !sides.some(s=>s.role==='seat' && s.hosts?.includes(lead.assetId)) &&
+        !large.includes(lead) && limit>=4) {
+      const yaw = alongX ? (directed.sign>0 ? Math.PI : 0) : -directed.sign*Math.PI/2;
+      const block = (lead.fixed && yaw!==0) ? undefined : seatingBlock(zone,lead.dimensions,
+        Math.min(limit,lead.remaining??limit),directed,
+        (b,h,work)=>clear(b.x,b.z,b.dx,b.dz,h,work?'approach':'singleRow'),admit);
+      if (block) {
+        for (const b of block.seats) add(lead,b,yaw);
+        for (const w of block.work) { workspaces.push(w); reserveWork?.(w); }
+        placePortals();
+        if (output.length<requested) notes.push('整组朝向目标，保留 '+block.rows+' 排 × '+block.columns+' 列和排间通道');
+        return finish();
+      }
+      notes.push('未找到能连通的多排多列整块位置，改试短排');
+    }
+    const metric = (i:number) => series ? lead.dimensions[i] :
+      items.map(c=>c.dimensions[i]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
+    const pitch = metric(0) + (island && !series ? 1.55 : .95);
     const rowDepth = metric(2);
     const frontage = plannedRoom && room ? indoorFrontage(room) : district ? (b:FloorBox) => {
       const r=Math.hypot(b.x,b.z);
@@ -854,6 +879,11 @@ function solveZone(
       const U = (axis ? width : depth)/2, V = (axis ? depth : width)/2;
       const offset = Math.min(V-rowDepth/2-.38, Math.max(rowDepth/2+1.12,V*(corridor ? .35 : .48)));
       const lines = [offset,-offset,0];
+      if (series && coarse && !primary?.fixed && !large.includes(primary ?? lead)) {
+        const rows = Math.max(1, Math.floor((V*2-.5)/(rowDepth+1.65)));
+        const step = (V*2-.5)/rows;
+        lines.splice(0,lines.length,...Array.from({length:rows},(_,i)=>(i-(rows-1)/2)*step));
+      }
       if (plannedRoom && coarse) {
         // The generic row pitch knows nothing about the depth of this kit.
         // Try aligning its back to the outer edge while drawing the front in.
@@ -868,7 +898,7 @@ function solveZone(
           }
         }
       }
-      for (let v=V-rowDepth/2-.34; v>.3; v-=coarse ? rowDepth+1.8 : .7) {
+      for (let v=V-rowDepth/2-.34; v>.3 && !(series && coarse); v-=coarse ? rowDepth+1.8 : .7) {
         if (!lines.some(t=>Math.abs(t-v)<.22)) lines.push(v,-v);
       }
       const step = coarse ? pitch : Math.max(.55,U/30);
@@ -954,11 +984,13 @@ function solveZone(
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
             let slots = slotsAt(yaw);
             if (!slots.length && (!island || plannedRoom || directed)) slots = slotsAt(yaw+Math.PI/2);
+            const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
+            if (paired && !slots.some(c=>c.item.role==='seat')) continue;
             const bodies = shelf ? [host,shelf.box] : [host];
             const approach=work;
             const commit=()=>{
               if (!admit([...bodies,...slots.map(s=>s.box)],[approach])) {
-                if (!slots.length || !admit(bodies,[approach])) return false;
+                if (paired || !slots.length || !admit(bodies,[approach])) return false;
                 slots.length=0;
               }
               add(item,host,yaw);
@@ -987,7 +1019,9 @@ function solveZone(
                 : (shelf?3:0) + slots.length*1.25 - rank(item)*.64;
               const surround = around ? (output.some(h=>h.rotationY===yaw) ? 0 : 5)
                 - .65*Math.hypot(host.x-around.x,host.z-around.z) : 0;
-              const score=mass + grouping + surround +
+              const rhythm = series && item===lead && !large.includes(item)
+                ? 4 + (aligned ? 4 : 0) + usageOf(item)*1.25 : 0;
+              const score=mass + grouping + surround + rhythm +
                 frontage(host,h) + gap*.43 - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
               proposals.push({score,commit});
               if (proposals.length>=80) break search;
@@ -1004,10 +1038,16 @@ function solveZone(
     };
     // Search the whole legal row set before spending the only free position
     // on a substitute or a visual partition. Passage reservations already apply.
-    if (lead) {
+    if (broad && largeLimit && limit>1) {
+      for (const shell of large.filter(s=>s!==lead)) {
+        if (output.length>=Math.min(limit-1,largeLimit)) break;
+        placeRows(alongX,true,shell);
+      }
+    }
+    if (lead && output.length<limit) {
       placeRows(alongX,true,lead);
-      if (!output.length) placeRows(alongX,false,lead);
-      if (!directed && !around && !output.length) placeRows(!alongX,false,lead);
+      if (!usageOf(lead)) placeRows(alongX,false,lead);
+      if (!directed && !around && !usageOf(lead)) placeRows(!alongX,false,lead);
     }
     placePortals();
     do {

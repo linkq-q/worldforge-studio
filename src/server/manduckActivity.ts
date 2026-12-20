@@ -47,6 +47,7 @@ export function stationBudget(
 ) {
   if (!requested) return 0;
   const room = map.sceneMode === 'indoor',
+    row = candidates.find(s => s.series && !s.companion && !s.backing),
     series = !room && (pattern === 'field' || pattern === 'grove');
   // Exclude water and sports surfaces before estimating the area for sets.
   // The final test still uses each model's full bounds, not this coarse grid.
@@ -65,7 +66,7 @@ export function stationBudget(
   }
   // Calibrated against ground-level furniture in the workshop and farm.
   // Don't charge the whole district for a single roof or tall landmark.
-  const maxCover = room
+  const maxCover = row ? Math.min(.28, zone.cover) : room
     ? Math.min(0.157, Math.max(0.115, zone.cover * 0.52))
     : Math.min(0.26, Math.max(0.17, zone.cover * (series ? 1.08 : 0.9)));
   // A building and its fitted foundation share one position on the same floor.
@@ -77,6 +78,14 @@ export function stationBudget(
   }
   const cost = [...usage.values()].reduce((a,b)=>a+b,0);
   const areaLeft = usable * maxCover - cost;
+  if (row) {
+    // Shared aisles. Charge the actual repeated module plus its paired seat
+    // instead of averaging it with fallback inventory or counting empty bays.
+    const seat = candidates.find(c => c.companion && c.role === 'seat' &&
+      (!c.hosts || c.hosts.includes(row.assetId)));
+    const area = row.dimensions[0]*row.dimensions[2] + (seat ? 2*seat.dimensions[0]*seat.dimensions[2] : 0);
+    return Math.max(0,Math.min(requested,Math.floor(areaLeft / Math.max(1.6,area))));
+  }
   const size = candidates
     .filter((s) => !s.companion && !s.backing && !s.portalOnly && (s.role !== 'seat' || series && s.planting) && s.role !== 'detail')
     .map((v) => v.dimensions[0] * v.dimensions[2])

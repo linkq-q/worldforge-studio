@@ -1,0 +1,350 @@
+import {
+  createMapObject,
+  detailStamp,
+  getMapBounds,
+  getMapObjectVisualAabbs,
+  getObjectWorldTransforms,
+  sampleTerrainHeight,
+  type DetailPlacement,
+  type EditableMap,
+  type MapAsset,
+  type MapObject,
+  type MapObjectAabb,
+  type WorldTransform
+} from './map';
+import { inspectModelSpace, type Aabb } from './modelBounds';
+import { roomContainsPoint } from './roomOutline';
+import type { Vec3 } from './protocol';
+
+export interface DressingPlan {
+  hosts: string[];
+  items: string[];
+  at: DetailPlacement['at'];
+  decor?: boolean;
+}
+
+export function isAutomaticDetail(object: MapObject) {
+  return (
+    !!object.dressing &&
+    !!object.parentId &&
+    !object.locked &&
+    object.visible &&
+    object.heightMode === 'fixed' &&
+    !object.behavior &&
+    !object.light &&
+    object.dressing.stamp === detailStamp(object)
+  );
+}
+
+function drawSequence(seed: number) {
+  let state = seed | 0;
+  return function draw() {
+    state = (Math.imul(1664525, state) + 1013904223) | 0;
+    return (state >>> 0) / 4294967296;
+  };
+}
+function shuffle<T>(values: readonly T[], draw: () => number) {
+  const next = values.slice();
+  for (let i = next.length - 1; i > 0; i--) {
+    const j = Math.floor(draw() * (i + 1));
+    [next[i], next[j]] = [next[j], next[i]];
+  }
+  return next;
+}
+
+type Geometry = ReturnType<typeof inspectModelSpace>;
+type Site = { x: number; y: number; z: number };
+type Surface = DetailPlacement['at'];
+const intersects = (a: Aabb, b: Aabb, margin = 0) =>
+  a.min.every((v, i) => v < b.max[i] + margin && b.min[i] < a.max[i] + margin);
+const width = (box: Aabb) => box.max[0] - box.min[0];
+const depth = (box: Aabb) => box.max[2] - box.min[2];
+const height = (box: Aabb) => box.max[1] - box.min[1];
+const covers = (b: Aabb, x: number, z: number) => b.min[0] <= x && b.max[0] >= x && b.min[2] <= z && b.max[2] >= z;
+
+// Require real raised edges on at least three sides of the low support.
+// Standing in front of a vertical back panel is not "inside".
+function recessed(g: Geometry, site: Site) {
+  const { x, y, z } = site;
+  let edges = 0;
+  for (const b of g.parts) {
+    if (b.max[1] <= y + 0.04 || b.min[1] > y + 0.24) continue;
+    if (z > b.min[2] && z < b.max[2]) {
+      if (b.min[0] >= x && b.min[0] - x < 1.5) edges |= 1;
+      if (b.max[0] <= x && x - b.max[0] < 1.5) edges |= 2;
+    }
+    if (x > b.min[0] && x < b.max[0]) {
+      if (b.min[2] >= z && b.min[2] - z < 1.5) edges |= 4;
+      if (b.max[2] <= z && z - b.max[2] < 1.5) edges |= 8;
+    }
+    if ([7, 11, 13, 14, 15].includes(edges)) return true;
+  }
+  return false;
+}
+
+function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number) {
+  const bounds = g.localBounds!;
+  const [sx, sy, sz] = world.scale;
+  const [w, h, d] = child;
+  if (at === 'under') {
+    // Place a side bay under a real overhang, preserving a walkable centre line.
+    const halfX = (width(bounds) * sx) / 2,
+      halfZ = (depth(bounds) * sz) / 2;
+    const usable = halfX - w / 2 - 0.2;
+    if (usable < w / 2 + 0.65 || halfZ < d / 2 + 0.45) return;
+    for (const sign of shuffle([-1, 1], draw)) {
+      for (const z of shuffle([-0.46, -0.19, 0.05, 0.31], draw)) {
+        for (const offset of [0.8, 0.5, 0.15]) {
+          const x = (sign * (w / 2 + 0.65 + offset * (usable - w / 2 - 0.65))) / sx;
+          const v = (z * halfZ) / sz;
+          if (!g.parts.some((p) => p.min[1] * sy > Math.max(1.8, h + 0.1) && covers(p, x, v))) continue;
+          const plinth = g.parts
+            .filter(
+              (p) =>
+                p.flatBoxTop &&
+                p.max[1] * sy <= 0.3 &&
+                covers(p, x - w / (2 * sx), v - d / (2 * sz)) &&
+                covers(p, x + w / (2 * sx), v + d / (2 * sz))
+            )
+            .reduce((y, p) => Math.max(y, p.max[1]), 0);
+          yield { x, y: plinth, z: v };
+        }
+      }
+    }
+    return;
+  }
+  // Inspect each real flat patch, not the top of the whole host. Free shelves
+  // below a sign, separate seat pads and recess floors remain distinct.
+  const options = g.parts.filter((p) => {
+    if (!p.flatBoxTop || width(p) * sx < w + 0.02 || depth(p) * sz < d + 0.02) return false;
+    const y = p.max[1] * sy;
+    if (at === 'seat') return y >= 0.23 && y <= 1.12 && y < height(bounds) * sy - 0.08;
+    if (at === 'inside') return y > 0.015 && y < height(bounds) * sy - 0.05;
+    return y >= 0.28 && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
+  });
+  const score = (p: Aabb) => Math.min(3, width(p) * depth(p)) + (at === 'top' ? Math.min(1, p.max[1]) * 0.4 : 0);
+  const candidates = shuffle(options, draw).sort((a, b) => score(b) - score(a));
+  for (const p of candidates.slice(0, 64)) {
+    const u = (width(p) - w / sx) / 2,
+      v = (depth(p) - d / sz) / 2;
+    const x0 = (p.min[0] + p.max[0]) / 2,
+      z0 = (p.min[2] + p.max[2]) / 2;
+    const positions = shuffle(
+      [
+        [-0.74, 0.52],
+        [0.75, 0.46],
+        [-0.56, -0.59],
+        [0.56, -0.52],
+        [-0.22, 0.25],
+        [0.23, -0.3],
+        [0, 0.05],
+        [0.07, 0.78]
+      ],
+      draw
+    );
+    for (const [i, j] of positions) {
+      const site = { x: x0 + i * u, y: p.max[1], z: z0 + j * v };
+      if (at === 'inside' && !recessed(g, site)) continue;
+      yield site;
+    }
+  }
+}
+
+// Share the exact same geometric test between generation and the editor.
+// Hold old positions until a replacement is proven safe, so a failed shuffle
+// never deletes a prop or displaces a later item into an occupied position.
+function solver(map: EditableMap, seed: number) {
+  const draw = drawSequence(seed);
+  const assets = new Map((map.assets ?? []).map((a) => [a.id, a]));
+  const objects = new Map(map.objects.map((o) => [o.id, o]));
+  const worlds = getObjectWorldTransforms(map);
+  const blockers = new Map(getMapObjectVisualAabbs(map).map((b) => [b.objectId, b]));
+  const frame = getMapBounds(map);
+  const cache = new Map<string, Geometry>();
+  const geometry = (asset: MapAsset) => {
+    let result = cache.get(asset.id);
+    if (!result) {
+      result = inspectModelSpace(asset.modelJson);
+      cache.set(asset.id, result);
+    }
+    return result;
+  };
+  function place(host: MapObject, item: MapAsset, info: Omit<DetailPlacement, 'stamp'>, old?: MapObject) {
+    const model = host.assetId && assets.get(host.assetId),
+      world = worlds.get(host.id);
+    if (
+      !model ||
+      !world ||
+      host.parentId ||
+      host.locked ||
+      !host.visible ||
+      host.foundation ||
+      host.roomOpeningId ||
+      host.behavior ||
+      Math.abs(world.rotation[0]) + Math.abs(world.rotation[2]) > 1e-5 ||
+      world.scale.some((n) => n <= 0)
+    )
+      return;
+    const g = geometry(model),
+      b = geometry(item).localBounds;
+    if (
+      !g.localBounds ||
+      !b ||
+      !g.parts.length ||
+      item.light ||
+      item.libraryMetadata?.landmark ||
+      [...(item.tags ?? []), ...(item.libraryMetadata?.tags ?? [])].some((t) =>
+        ['wall-mounted', 'role-structure', 'role-anchor', 'role-terrain'].includes(t)
+      )
+    )
+      return;
+    const [sx, sy, sz] = world.scale,
+      [ox, oy, oz] = world.position;
+    const cos = Math.cos(world.rotation[1]),
+      sin = Math.sin(world.rotation[1]);
+    const natural = item.libraryMetadata?.recommendedScale ?? 1;
+    const previous = old && worlds.get(old.id);
+    if (old && !previous) return;
+    const scale = previous?.scale[0] ?? natural;
+    const sizes = !old && info.decor ? [scale, scale * 0.8, scale * 0.62] : [scale];
+    for (const size of sizes) {
+      const w = width(b) * size,
+        d = depth(b) * size,
+        h = height(b) * size;
+      if (Math.max(w, d, h) > (info.at === 'under' ? 1.95 : 1.5) || w * d > 2.2 || Math.min(w, h, d) < 0.02) continue;
+      const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
+        dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
+      for (const s of sites(g, info.at, [w, h, d], world, draw)) {
+        let x = ox + s.x * sx * cos + s.z * sz * sin,
+          z = oz + s.z * sz * cos - s.x * sx * sin,
+          y = oy + s.y * sy;
+        if (
+          old &&
+          previous &&
+          Math.hypot(x - previous.position[0], y - previous.position[1], z - previous.position[2]) < 0.12
+        )
+          continue;
+        const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
+        if (info.at === 'under' && s.y === 0) {
+          if (Math.abs(ground - oy) > 0.16) continue;
+          y = ground;
+        }
+        if (
+          y < ground - 0.025 ||
+          y + h > frame.maxY ||
+          x - dx < frame.minX ||
+          x + dx > frame.maxX ||
+          z - dz < frame.minZ ||
+          z + dz > frame.maxZ
+        )
+          continue;
+        if (map.room && y + h > map.room.position[1] + map.room.size[1] - map.room.wallThickness) continue;
+        if (
+          [-dx, dx].some((u) =>
+            [-dz, dz].some((v) =>
+              map.room
+                ? !roomContainsPoint(map.room, x + u, z + v, 0.03)
+                : sampleTerrainHeight(map, x + u, z + v) > y + 0.025 ||
+                  (info.at === 'under' && !s.y && sampleTerrainHeight(map, x + u, z + v) < y - 0.05)
+            )
+          )
+        )
+          continue;
+        const local: Aabb = {
+          min: [s.x - w / 2 / sx, (y - oy + 0.003) / sy, s.z - d / 2 / sz],
+          max: [s.x + w / 2 / sx, (y - oy + h + 0.01) / sy, s.z + d / 2 / sz]
+        };
+        if (g.parts.some((p) => intersects(local, p))) continue;
+        const inset = info.decor && s.y > 0 ? Math.min(0.035, h * 0.08) : 0;
+        const box: MapObjectAabb = {
+          objectId: '',
+          min: [x - dx, y - inset, z - dz],
+          max: [x + dx, y + h - inset, z + dz]
+        };
+        let taken = false;
+        for (const p of blockers.values()) {
+          if (p.objectId !== host.id && p.objectId !== old?.id && intersects(box, p, 0.03)) {
+            taken = true;
+            break;
+          }
+        }
+        if (taken) continue;
+        const child = old ? { ...old } : createMapObject(item.name, item.id);
+        child.parentId = host.id;
+        child.designGroupId = host.designGroupId;
+        child.heightMode = 'fixed';
+        child.transform = {
+          position: [s.x, (y - inset - oy) / sy, s.z],
+          rotation: [0, 0, 0],
+          scale: [size / sx, size / sy, size / sz],
+          size: [1, 1, 1]
+        };
+        child.dressing = { ...info, stamp: detailStamp(child) };
+        blockers.set(child.id, { ...box, objectId: child.id });
+        return child;
+      }
+    }
+  }
+  return { draw, assets, objects, place };
+}
+
+export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: number, limit: number) {
+  const result: MapObject[] = [];
+  const { draw, assets, objects, place } = solver(map, seed);
+  const counts = new Map<string, number>();
+  for (const plan of plans) {
+    if (result.length >= limit) break;
+    const hosts = [...new Set(plan.hosts)].slice(0, 64);
+    const items = shuffle([...new Set(plan.items)].slice(0, 8), draw);
+    const order = shuffle(hosts, draw);
+    // Vary both the occupied subset and the first item in each little display.
+    const active = order.length < 2 ? 1 : Math.max(1, Math.round(order.length * (0.48 + 0.18 * draw())));
+    let filled = 0;
+    for (const id of order) {
+      if (filled >= active || result.length >= limit) break;
+      const host = objects.get(id);
+      if (!host) continue;
+      const before = result.length;
+      const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
+      const max = plan.at === 'under' ? 1 : hosts.length === 1 ? Math.min(3, items.length) : 1 + Number(draw() < 0.33);
+      const offered = shuffle(items, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
+      for (const itemId of offered) {
+        if (result.length >= limit || result.length - before >= max) break;
+        const item = assets.get(itemId);
+        if (!item || itemId === host.assetId || item.libraryMetadata?.enabled === false) continue;
+        const child = place(host, item, info);
+        if (!child) continue;
+        result.push(child);
+        counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
+      }
+      if (result.length > before) filled++;
+    }
+  }
+  return result;
+}
+
+export function shuffleDressing(map: EditableMap, seed: number) {
+  const { draw, assets, objects, place } = solver(map, seed);
+  const parents = new Set(map.objects.map((o) => o.parentId));
+  const updates = new Map<string, MapObject>();
+  const counts = new Map<string, number>();
+  for (const o of map.objects) if (o.dressing && o.parentId) counts.set(o.parentId, (counts.get(o.parentId) ?? 0) + 1);
+  for (const o of shuffle(map.objects.filter(isAutomaticDetail), draw)) {
+    const prev = objects.get(o.parentId!),
+      item = assets.get(o.assetId!);
+    if (!prev || prev.locked || !prev.visible || !item || parents.has(o.id)) continue;
+    const info = o.dressing!;
+    const order = shuffle(info.hosts, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
+    for (const id of order) {
+      const host = objects.get(id);
+      if (!host || host.assetId !== prev.assetId || host.designGroupId !== prev.designGroupId) continue;
+      const next = place(host, item, info, o);
+      if (!next) continue;
+      counts.set(prev.id, (counts.get(prev.id) ?? 1) - 1);
+      counts.set(host.id, (counts.get(host.id) ?? 0) + 1);
+      updates.set(o.id, next);
+      break;
+    }
+  }
+  return map.objects.map((o) => updates.get(o.id) ?? o);
+}

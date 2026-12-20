@@ -23,6 +23,18 @@ it('ships independent, reloadable, grounded props with real geometry, collision 
   expect(bundledProp('asset-unknown')).toBeUndefined();
   expect(manduckProps(false).some((a) => a.tags?.includes('wall-mounted'))).toBe(false);
 });
+it('offers genuinely compact items for seat pads and small counters without changing existing stock dimensions',()=>{
+ const all=manduckProps(true);
+ const compact=all.filter(a=>{
+   const b=calculateModelVisualBounds(a.modelJson);
+   return b.max[0]-b.min[0]<=.5 && b.max[2]-b.min[2]<=.5 && b.max[1]<.75 && !a.light;
+ });
+ expect(compact.length).toBeGreaterThanOrEqual(5);
+ expect(compact.some(a=>a.name.includes('爆米花'))).toBe(true);
+ expect(compact.some(a=>a.name.includes('卷'))).toBe(true);
+ expect(calculateModelVisualBounds(bundledProp('asset-da710105-stock-v1')!.modelJson).max[0]).toBeCloseTo(.4);
+});
+
 it('keeps every block connected by a face, including narrow hardware and the feet', () => {
   for (const prop of manduckProps(true)) {
     const { nodes } = prop.modelJson as {

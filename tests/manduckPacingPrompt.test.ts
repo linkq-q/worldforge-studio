@@ -58,6 +58,10 @@ it('allocates density once, ties growth to terrain, and bounds an authored sport
 it('keeps farm-scale water, planting rows, actual sizes and room to switch disguises', async () => {
   const { planner, script } = await capture('outdoor', '丰收农庄和鸭塘');
   expect(planner).toContain('水面');
+  expect(planner).toContain('宽面');
+  expect(script).toContain('carry-under');
+  expect(script).toContain('api.nest(');
+  expect(script).not.toContain('api.hang(');
   expect(script).toContain('pattern:"field"');
   expect(script).toContain('38–45%');
   expect(script).toContain('变身');
@@ -79,5 +83,10 @@ it('looks at the furnished floor, not a second mandatory quota for the upper sto
   expect(script).not.toContain('医院专用');
   expect(script).not.toMatch(/马桶|厕所/);
   expect(script).toContain('api.compose(');
+  expect(planner).toContain('多排多列');
+  expect(script).toContain('series:true');
+  expect(script).toContain('api.hang(');
+  expect(script).toContain('api.nest(');
+  expect(script).not.toMatch(/每区.*6–10款|每个活动区建议使用的不同模型数/);
   expect(result.codePlan?.density?.per100m2).toBe(7);
 });
