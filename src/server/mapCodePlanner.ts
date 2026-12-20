@@ -160,7 +160,7 @@ import { compareOutdoorDraftCirculation, measureOutdoorDraftCirculation, needsOu
 import { measureDryLandShare, MIN_DRY_LAND_SHARE, type MapLintIssue } from '../shared/mapLint';
 import { foundationSurfaceHeightAt, foundationWorldBoundary, measureFoundationAccess } from '../shared/mapFoundationAccess';
 import { describeMapRefineScope, scopeMapRefinement, type MapRefineScope } from '../shared/mapRefineScope';
-import type { VisualZoneRegion } from '../shared/visualDirection';
+import { markAutomaticStonePaving, type VisualZoneRegion } from '../shared/visualDirection';
 import {
   MAP_CODE_DISCOVERY_TIMEOUT_MS,
   MAP_CODE_FINAL_TIMEOUT_MS,
@@ -5469,6 +5469,11 @@ function executeMapCodePlanInternal(
   }
   if (mainMode && isManduckDraft && !indoorRoom && (mode==='final' || !requirements.size)) {
     const candidate=applyMapOperations(planningMap,operations);
+    const paving = !options.preserveFinishes && markAutomaticStonePaving(candidate.visualSemantics, planningMap.visualSemantics);
+    if (paving) {
+      candidate.visualSemantics = paving;
+      operations.push({ type: 'map.update', visualSemantics: paving });
+    }
     const water=reviewManduckWaterAndSnow(candidate,options.manduckIntent);
     const snow = pistes.finish(candidate, MAX_MAP_CODE_PLACEMENTS - operations.filter(op => op.type === 'object.add').length);
     if (water.berths.length || snow.gates.length) recordGenerationTrace('map.activity',{

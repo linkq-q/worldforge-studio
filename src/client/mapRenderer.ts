@@ -66,6 +66,8 @@ import type { Vec3 } from '../shared/protocol';
 import { buildIndoorContactShadows, drawIndoorEdgeShade } from './manduckContact';
 import { buildMapLocalLights, resolvedMapObjectLight } from './mapLocalLights';
 import { isPointInsidePlayableArea } from '../shared/mapLayout';
+import { isStonePaving } from '../shared/visualDirection';
+import { createStonePaving } from './manduckPaving';
 import { isPointInsideWaterBody, riverEdgePairs, riverPathSamples, sampleRiverProfile, waterBoundaryPoints, waterSurfaceLevelAt } from '../shared/mapWater';
 import { mapGuidePolyline } from '../shared/mapGuide';
 import type {
@@ -290,6 +292,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     snowLayer?.geometry.dispose();
     snowLayer?.material.dispose();
   };
+  const paving = createStonePaving(terrain.material as THREE.MeshStandardMaterial);
+  paving.update(map, DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE, sandFlow.snowSurface, snowLayer?.material);
   let roadBodies = buildRoadMaterialBodies(map);
   modelsRoot.add(roadBodies);
   let roadSurfaceOverlays = buildRoadSurfaceOverlays(map, DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE, terrain.geometry);
@@ -299,6 +303,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   let grassStyle = DEFAULT_RUNTIME_GRASS_STYLE;
   let terrainMaterialStyle = DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE;
   const rebuildRoadMaterials = (next: EditableMap): void => {
+    paving.update(next, terrainMaterialStyle, sandFlow.snowSurface, snowLayer?.material);
     roadBodies.removeFromParent();
     disposeObject(roadBodies);
     roadBodies = buildRoadMaterialBodies(next, terrainMaterialStyle);
@@ -631,6 +636,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       sandFlow.snowSurface.dispose();
       sandFlow.sandSurface.dispose();
       sandFlow.colorSurface.dispose();
+      paving.dispose();
       disposeSnowLayer();
       disposeObject(root);
     }
@@ -904,6 +910,7 @@ function buildRoadMaterialBodies(map: EditableMap, style = DEFAULT_RUNTIME_TERRA
   const placeSlab = roadSlabPlacement(map);
   for (const zone of map.visualSemantics.zones) {
     if (zone.materialId || zone.region?.kind !== 'path' || !zone.material || placed > 4500) continue;
+    if (map.sceneMode === 'outdoor' && !map.world && isStonePaving(zone)) continue;
     const recipe = detail[zone.material];
     if (!recipe) continue;
     const matrices = instances.get(zone.material) ?? [];
@@ -3685,6 +3692,7 @@ function drawTerrainRecipeDetails(
       continue;
     }
     if (zone.material === 'cobblestone' || zone.material === 'gravel') {
+      if (map.sceneMode === 'outdoor' && !map.world && isStonePaving(zone)) continue;
       const cobbled = zone.material === 'cobblestone';
       const spacing = (cobbled ? Math.max(0.32, region.width * 0.14) : Math.max(0.2, region.width * 0.09)) * detailScale;
       forEachPathSample(region.points, spacing, (sample) => {

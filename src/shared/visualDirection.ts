@@ -50,8 +50,8 @@ export interface VisualDirection {
 }
 
 export interface SceneVisualZone {
-  /** Ground paint clipped to the actual authored bowl. Never a mesh or obstacle. */
-  marking?: 'skate-bowl' | 'ski-cruise' | 'ski-sport';
+  /** Semantic ground finish. Never a separate obstacle. */
+  marking?: 'skate-bowl' | 'ski-cruise' | 'ski-sport' | 'stone-paving';
   materialId?: string;
   id: string;
   tags: VisualZoneTag[];
@@ -233,6 +233,31 @@ export function compileVisualDirection(input: VisualDirection): CompiledVisualDi
   };
 }
 
+// A plain wall pigment can supply the colour of a generated yard but not
+// its paving pattern. Never replace a textured swatch or a tiled brick path.
+function canPave(zone: SceneVisualZone) {
+  if (!zone.region || !zone.tags.includes('paving') || zone.intensity <= 0 || Object.values(zone.locks ?? {}).some(Boolean)) return false;
+  if (zone.material !== 'cobblestone' && !(zone.material === 'brick-paver' && zone.region.kind !== 'path')) return false;
+  if (!zone.materialId) return true;
+  const swatch = getMandalaMaterial(zone.materialId);
+  return swatch?.category === '砖石' && swatch.method === '原模型基色';
+}
+
+export function isStonePaving(zone: SceneVisualZone): boolean {
+  return zone.marking === 'stone-paving' && canPave(zone);
+}
+
+export function markAutomaticStonePaving(current: MapVisualSemantics, prior: MapVisualSemantics): MapVisualSemantics | undefined {
+  const existing = new Set(prior.zones.map(z => z.id));
+  let changed = false;
+  const zones = current.zones.map(zone => {
+    if (existing.has(zone.id) || zone.marking || !canPave(zone)) return zone;
+    changed = true;
+    return { ...zone, marking: 'stone-paving' as const };
+  });
+  return changed ? { ...current, zones } : undefined;
+}
+
 function normalizeVisualZone(value: unknown): SceneVisualZone | null {
   const raw = objectValue(value);
   const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
@@ -248,7 +273,7 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
   const material = TERRAIN_SURFACE_RECIPES.includes(raw.material as TerrainSurfaceRecipe)
     ? raw.material as TerrainSurfaceRecipe
     : undefined;
-  return {
+  const zone: SceneVisualZone = {
     id,
     tags,
     center: pairValue(raw.center, [0, 0]),
@@ -262,6 +287,8 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     ...(raw.marking==='skate-bowl' && region?.kind==='polygon' ? {marking:'skate-bowl' as const} : {}),
     ...(Object.keys(locks).length > 0 ? { locks } : {})
   };
+  if (raw.marking === 'stone-paving' && canPave(zone)) zone.marking = 'stone-paving';
+  return zone;
 }
 
 function normalizeVisualZoneRegion(value: unknown): VisualZoneRegion | null {
