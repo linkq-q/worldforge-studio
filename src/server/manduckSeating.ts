@@ -2,6 +2,21 @@ import type { ManduckZone } from '../shared/manduckPlan';
 import type { FloorBox } from './manduckFurnish';
 import type { Vec3 } from '../shared/protocol';
 
+// Two distinct, side-by-side focal points can share a central aisle. Keep
+// one common bank for a single stage, facing stages and very narrow rooms.
+export function seatingWing(zone: ManduckZone, face: [number, number], peer: [number, number], width: number) {
+  const dx = face[0] - zone.x, dz = face[1] - zone.z;
+  const px = peer[0] - zone.x, pz = peer[1] - zone.z;
+  const acrossX = Math.abs(dz) >= Math.abs(dx);
+  if (acrossX !== (Math.abs(pz) >= Math.abs(px)) || (acrossX ? dz * pz : dx * px) <= 0) return zone;
+  const [a, b] = acrossX ? [dx, px] : [dz, pz];
+  const span = acrossX ? zone.width : zone.depth;
+  const lane = 2.4, half = (span - lane) / 2;
+  if (a * b >= 0 || Math.abs(a - b) < span * 0.25 || half < width * 2 + 1.6) return zone;
+  const shift = Math.sign(a) * (half + lane) / 2;
+  return acrossX ? { ...zone, x: zone.x + shift, width: half } : { ...zone, z: zone.z + shift, depth: half };
+}
+
 // Search complete sight-facing blocks. The useful question is which columns
 // are clear for every row, not which individual chair scores highest.
 export function seatingBlock(

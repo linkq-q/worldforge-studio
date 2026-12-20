@@ -71,7 +71,7 @@ export function activityPlan(indoor: boolean) {
     'furnishing 给出候选[名称,宽,高,深]，mediumCandidates 是实测中件，uprightCandidates 是窄立面，availableModels 为其他候选。artistSizes 只补充美术指定的[名称,建议档,推荐宽,高,深]。库存缺什么，先用新建名额补本图特色建筑、生产装置和环境组，不跨题材凑数。'
   ];
   return [...common, ...(indoor ? [
-    '在入口、主场背景与侧厅选成组可读的墙饰。宽面大柜、长桌可与较小的同类成组。巨型主体考虑可站的宽沿或可利用的脚边，勿把全套道具合在一件模型里。',
+    '在入口、主场背景与侧厅选成组可读的墙饰。宽面大柜、长桌可与较小的同类成组。从远端也要认得主角，巨型主体应有宽沿或可利用的脚边。看清库存尺寸，远望的巨型道具用 api.place 的 dimensions 等比放大到预留空间，普通家具保持正常比例。勿把全套道具合在一件模型里。',
     '在给定外壳内做一处通高主场和相通的侧厅。用 links 指定必要的开口、屏风或门，保留门窗；单层可用成组的中岛和柜面界定区域。组内共用一条轴，组间可以转向。面向来客的一侧看得见入口，服务侧有操作空间。',
     '参考工坊，底层陈设投影约占12–18%，繁忙处与安静处有差别。不要沿每面墙排满或压住厅心天光。按题材用地毯标出一两块接待、展陈或休息区，湿区和炉边留素地。灯光有明确来源。',
     '默认单层。只有需要独立活动的侧厅才设局部夹层，给出楼上实际工位与用途，不能只放一块空观景板或复制一楼。尽量靠墙并与下方同区，检查上下净高。上层须有工位纵深、落脚点和俯瞰对象，工具能让L形或U形工作翼露出中庭。保留层间通道。'
@@ -100,7 +100,7 @@ export const moduleGuide = [
   '先做地形、必要地标和可落脚的高低活动面，区域中心与路线端点预留给玩家，不能摆地标。放组团之前每条路线调用 api.connect({id})。按策划区中心自动串联起点、必经区、终点，返回ID，默认宽1.6米。可加 width 或室外 surface。需精确对齐桥面、转角、观察点时改用 api.route({id,points:[[x,z],...],width:1.6,surface:"none"})，通过所有必经区，快慢线共享实际起终点，cut从watch起。不要重复画线。门口、落点和视点前后留净空。',
   '一次编排多个活动区（有夹层时先按区标高铺板） api.compose([{zone:"区ID",pattern:"island",items:[主体资产ID,...],companions:[座椅或矮箱ID,...],count:主体数},...])，单组等价 api.furnish({...})。给 zone 和 items 或 sets。返回已放主体与配套物ID数组，可能为空。一批内交齐每个活动的备选。只在区内挑位置和朝向，可省次件，缺口不硬填。不要用一堆手写坐标覆盖已成组的地方。',
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
-  '观众面向同一目标用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:20}。按规划件数与场地选短排模块（每段约宽3.2 × 深1.4米，前方+Z），同款多排多列，过半座位空着供变身，工具留通道。不要把整面看台做成一条长墙。',
+  '观众面向同一目标用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:20}。按规划件数与场地选短排模块（每段约宽3.2 × 深1.4米，前方+Z），同款多排多列，过半座位空着供变身，工具留通道。两个阵营各自面对并列目标时，同区在同一批 compose 里写两组，各用自己的 face。不要把整面看台做成一条长墙。',
   'pattern 可选 island 围合、wall 贴墙、stall 摊组、aisle 行列、yard 群落。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
   '家具定稿后统一 api.nest([{host:[桌ID,柜台ID],at:"top",items:[账本ID,杯ID,托盘ID]},{host:连座ID,at:"seat",items:[零食ID]}])。同一区内用 {zone:"作业区ID",at:"under",items:[货筐ID,工具箱ID]} 选所有标好承载面的设施。只想摆到特定款才写 host，支持一款或多款，选填 zone 限区。at 为 top 台面、seat 座面、inside 凹槽、under 棚下。按活动分配小物组合，优先已有模型。逐区核对已落位的承载物，尤其主角旁、摊内部和大件下方。主题活动在棚内时给对应区单独一条 under，留出中央可走空间。宽台给 3–5 种候选，商品各异但同类相聚。棚下用有分量的小货箱与器具。程序按真实可用面积分配并保留空位。纯摆件可加 decor:true，不要焊死在模型里。',
   '给新载体 tags 加 carry-top、carry-seat、carry-inside 或 carry-under，留相应的水平空面或敞开空间。小物宽深适配该处，座垫上的物品通常0.25–0.5米。座面或敞开的内槽若可承物，也可直接选作承载面，按题面决定内容。sets 的 goods:[商品ID,...] 可简写台面配套，不再重复 nest。不要把摆件放在车顶。'

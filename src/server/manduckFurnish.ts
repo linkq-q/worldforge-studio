@@ -10,11 +10,12 @@ import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type
 import { groveGround, groveSites, type GroveLine, type GroveTrunk } from './manduckGrove';
 import { fieldRow, streetAxes, streetFronts, surfaceAxes, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
-import { seatingBlock } from './manduckSeating';
+import { seatingBlock, seatingWing } from './manduckSeating';
 
 type Point = [number, number];
 interface PlacementChecks {
   face?: Point;
+  peer?: Point;
   around?: FloorBox;
   views?: [Point,Point][];
   arrivalYaw?: number;
@@ -184,7 +185,9 @@ export function furnishZone(
   const row = options?.cadence && options.explicitCount && candidates.find(c => c.series);
   if (row && footprintClass(row.dimensions[0], row.dimensions[2]) !== 'large' &&
       candidates.every(c => c === row || c.backing || c.companion || c.portalOnly)) {
-    return solveZone(map, footprint, candidates, occupied, pattern, requested, existing, spawn,
+    const bank = options.face && options.peer && requested >= 4
+      ? seatingWing(footprint, options.face, options.peer, row.dimensions[0]) : footprint;
+    return solveZone(map, bank, candidates, occupied, pattern, requested, existing, spawn,
       maxBackings, reserveWork, report, existing + requested, options);
   }
   // Only reconcile a conflict between two explicit intents: the requested

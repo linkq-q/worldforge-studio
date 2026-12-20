@@ -328,3 +328,39 @@ it('keeps the measured run after a planned medium bank resolves to a compact mod
   expect(run({ face: 'v', signature: 'chair', items: ['chair'], series: true, count: 12 }, false, [0, 8, 0])('chair').length)
     .toBeGreaterThanOrEqual(10);
 });
+
+it.each([false,true])('keeps two banks facing separate stages on their own side in either order (%s)',reverse=>{
+  const size:[number,number,number]=[60,13.5,28.32];
+  const map=createEmptyMap('观演厅','twins',size,'voxel','indoor',size);
+  const levelDesign=JSON.stringify({
+    idea:'面向不同演示台分区',zones:[
+      ['audience','两组观众',[0,3,34,17],0,[12,18,0],20],
+      ['front','两个演示台',[0,-10,34,8],0,[2,2,0],15]
+    ],watch:[-5,0,-10],routes:[['rush','fast','audience','front'],['back','hide','audience','front']]
+  });
+  const groups=['left','right'].map((face,i)=>{
+    const id=i?'show':'pew';
+    return '{zone:"audience",pattern:"aisle",series:true,items:["'+id+'"],signature:"'+id+'",face:'+face+',count:8}';
+  });
+  const code='function plan(api){ const left=api.place({assetId:"sign",groupId:"front",position:[-8,-10]});'+
+    'const right=api.place({assetId:"bar",groupId:"front",position:[8,-10]});api.compose(['+
+    (reverse?groups.reverse():groups).join(',')+']);}';
+  const result=executeMapCodePlan(code,map,stock,{scope:'scene',promptMode:'main',legacyApis:false,
+    requestMode:'generate',manduckIntent:'演示厅',levelDesign,spatialPolicy:'diagnose'});
+  const objects=applyMapOperations({...map,assets:stock},result.operations).objects;
+  for(const [i,id] of ['pew','show'].entries()){
+    const bank=objects.filter(o=>o.assetId===id);
+    expect(bank.length).toBeGreaterThanOrEqual(6);
+    expect(bank.every(o=>(i?1:-1)*o.transform.position[0]>(i?1.6:2)+.65)).toBe(true);
+    expect(new Set(bank.map(o=>o.transform.position[2])).size).toBeGreaterThan(1);
+  }
+});
+
+it('accepts the final station when the whole row rounds to the requested integer coverage',async()=>{
+  const { stationBudget }=await import('../src/server/manduckActivity');
+  const map=createEmptyMap('分区','test',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  const zone: ManduckZone={id:'fans',name:'座厅',x:0,z:0,width:32,depth:16,y:0,target:[0,18,0],cover:.18};
+  const seats=[{assetId:'unit',series:true,dimensions:[3.4,1.48,1.52] as [number,number,number]}];
+  expect(stationBudget(map,zone,seats,[],22,0,0)).toBe(18);
+  expect(stationBudget(map,{...zone,cover:0},seats,[],22,0,0)).toBe(0);
+});

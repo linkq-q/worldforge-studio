@@ -84,7 +84,10 @@ export function stationBudget(
     const seat = candidates.find(c => c.companion && c.role === 'seat' &&
       (!c.hosts || c.hosts.includes(row.assetId)));
     const area = row.dimensions[0]*row.dimensions[2] + (seat ? 2*seat.dimensions[0]*seat.dimensions[2] : 0);
-    return Math.max(0,Math.min(requested,Math.floor(areaLeft / Math.max(1.6,area))));
+    // Coverage is specified in whole percent. Keep a nearly complete
+    // station within that rounding error, never beyond the 28% ceiling.
+    const rounding = Math.min(area * .25, usable * Math.min(.005, .28 - maxCover));
+    return Math.max(0,Math.min(requested,Math.floor((areaLeft + rounding) / Math.max(1.6,area))));
   }
   const size = candidates
     .filter((s) => !s.companion && !s.backing && !s.portalOnly && (s.role !== 'seat' || series && s.planting) && s.role !== 'detail')

@@ -1995,6 +1995,7 @@ function executeMapCodePlanInternal(
   });
   const reservedBy = new Map<string,string>();
   const sharedSeries = new Set<string>();
+  const otherFocus = new WeakMap<FurnishInput, Point2>();
   const visualDetails = new Map<string, ReturnType<typeof assetVisualDetail>>();
   let designSemantics = spatialPlan ? manduckGroups(spatialPlan,map.box.size) : map.designSemantics;
   let designCallCount = spatialPlan ? 1 : 0;
@@ -3915,7 +3916,25 @@ function executeMapCodePlanInternal(
         } else if(reservedBy.get(id)!==group.zone && !(group.series===true && sharedSeries.has(id))) reportIssue({key:'signature:'+id,code:'scene.object-budget',
           message:'多区共用专属主体，已保留给首个指定区 '+reservedBy.get(id),repaired:false});
       }
-      for (const group of batch) ids.push(...api.furnish(group));
+      // Resolve both sight lines before allocating the first bank. Ordering
+      // otherwise decides which team gets the entire middle of the hall.
+      if (isManduckDraft && indoorRoom) {
+        const rows=batch.filter(g=>g?.pattern==='aisle' && g.series===true &&
+          typeof g.face==='string' && (g.count??0)>=4 && (g.items?.length || g.sets?.length));
+        for (const row of rows) {
+          const peers=rows.filter(g=>g!==row && g.zone===row.zone);
+          if (peers.length!==1 || peers[0].face===row.face) continue;
+          const id=peers[0].face;
+          const zone=spatialPlan?.zones.find(z=>z.id===id && z.id!==row.zone);
+          const p=placements.find(p=>p.referenceId===id && !p.attachment);
+          if (zone) otherFocus.set(row,[zone.x,zone.z]);
+          else if (p) otherFocus.set(row,[p.position[0],p.position[2]]);
+        }
+      }
+      for (const group of batch) {
+        try { ids.push(...api.furnish(group)); }
+        finally { otherFocus.delete(group); }
+      }
       return ids;
     },
     furnish(input: FurnishInput): string[] {
@@ -4096,7 +4115,7 @@ function executeMapCodePlanInternal(
           key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
         }), {
           explicitCount: input.count !== undefined, space, upperDecks, workAreas:levelWork, large, limitRepeats:options.manduckIntent!==undefined,
-          reserveSurface:activity?.reserveSurface, face, around, views:islandViews.get(zone.id),
+          reserveSurface:activity?.reserveSurface, face, peer:otherFocus.get(input), around, views:islandViews.get(zone.id),
           arrivalYaw: isManduckDraft && !indoorRoom && options.automaticEndpoints ? entry?.yaw : undefined,
           cadence:isManduckDraft, along:along||undefined, grove,
           physical: indoorRoom && !upperDecks ? physical : undefined
