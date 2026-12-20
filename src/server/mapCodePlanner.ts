@@ -40,7 +40,7 @@ import { DECK_POST_SIZE, deckPostCenters, foundationBoundary, foundationTopHeigh
 import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize';
 import { assetVisualDetail } from '../shared/assetVisualDetail';
 import { manduckGroups, parseManduckPlan, measureManduckPlan, zoneAt } from '../shared/manduckPlan';
-import { portalFor } from './manduckPortal';
+import { portalFor, sharedFrontage } from './manduckPortal';
 import { findCompanionSite, findLooseSite } from './manduckLoose';
 import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
 import { normalizeFinishChoice, roomLookBrief, type RoomFinishChoice } from '../shared/roomFinishLibrary';
@@ -2307,6 +2307,17 @@ function executeMapCodePlanInternal(
           reportIssue({key:'portal:'+key,code:'scene.cluster-adjusted',repaired:true,
             message:zone.name+' 中心 ['+center.join(',')+'] 被占，同区入口取 '+point.map(n=>n.toFixed(1)).join(', ')+'，保留地标。'});
         }
+      }
+      if (!isManduckDraft || options.automaticEndpoints===false || map.guides.some(g=>g.id===guide.id)) continue;
+      for (let i=keys.length-1;i>0 && guide.points.length<MAX_MAP_GUIDE_POINTS;i--){
+        const fromGallery=i===1 && keys[0]==='' ? spatialPlan.routes.find(r=>r.id===guide.id && r.kind==='cut')?.from : undefined;
+        const a=spatialPlan.zones.find(z=>z.id===(fromGallery??keys[i-1]));
+        const b=spatialPlan.zones.find(z=>z.id===keys[i]);
+        if(!a||!b||spatialPlan.clear?.some(k=>k===a.id||k===b.id))continue;
+        const turn=sharedFrontage(a,b,guide.points[i-1],guide.points[i],guide.width,occupied,room,!!fromGallery);
+        if(!turn)continue;
+        guide.points.splice(i,0,turn);
+        recordGenerationTrace('map.interior-turn',{guide:guide.id,from:a.id,to:b.id,turn});
       }
     }
     namedGuides.clear();

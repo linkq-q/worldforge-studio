@@ -20,7 +20,9 @@ export function seatingBlock(
       ? { x: zone.x + u, z: zone.z + v, dx: w / 2, dz: length / 2 }
       : { x: zone.x + v, z: zone.z + u, dx: length / 2, dz: w / 2 };
   type Column = { u: number; seats: FloorBox[]; work: FloorBox[] };
-  const pitch = d + 1.48,
+  // Keep the 1.20 m working strip plus clearance at both lips, even in
+  // the most compact bank. Rows used to lose a full rank to accumulated padding.
+  const pitch = d + 1.32,
     span = across - w - 0.4;
   if (limit < 4 || span < w + 1.15 || depth < pitch * 2) return;
   const proposals: { score: number; columns: Column[]; rows: number }[] = [];
@@ -29,7 +31,7 @@ export function seatingBlock(
   // only the rows that the route (or another protected area) really cuts.
   const near = -depth / 2 + d / 2 + 1.27,
     far = depth / 2 - d / 2 - 0.14;
-  const stride = d + 1.48;
+  const stride = pitch;
   for (const aisle of [1.6, 2.1, 2.5, 2.9, 3.35, 4.25]) {
     for (const gap of [1.18, 0.24]) {
       const axis = (w + aisle) / 2;
@@ -68,7 +70,7 @@ export function seatingBlock(
           // Favour a legible centre line over a few scattered extra pieces.
           const score =
             rows.length * width +
-            1.25 -
+            1.25 + (rows.length>=4 && width>=4 ? 1 : 0) -
             Math.abs(rows[0].v + rows.at(-1)!.v) * 0.055 -
             Math.abs(rows.length - width) * 0.14 -
             Math.abs(aisle - 2.55) * 0.1 +
