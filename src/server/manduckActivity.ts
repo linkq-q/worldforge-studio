@@ -205,13 +205,17 @@ export interface AlongStreet {
 }
 
 /** Trim polylines to one district, ignoring corridors that only graze the outside. */
-export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: number, depth: number) {
+export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: number, depth: number, compact = false) {
   const rows: AlongStreet[] = [];
   for (const { a, b, width } of axes) {
     const vx = b[0] - a[0],
       vz = b[1] - a[1],
       length = Math.hypot(vx, vz);
     if (length < pitch * 0.68) continue;
+    // The working bay projects 0.66 + 0.60 m ahead of a counter. Keep at
+    // least one metre to the centreline even with a facing bay on both sides.
+    const setback = compact ? Math.max(0.22, 1.26 + 1 - width / 2) : 0.75;
+    if (compact && setback >= 0.75) continue;
     const ex = vx / length,
       ez = vz / length;
     let lo = 0,
@@ -238,9 +242,9 @@ export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: numbe
       const yaw = Math.atan2(-nx, -nz);
       for (let j = 0; j < n; j++) {
         const k = j - (n - 1) / 2;
-        for (const extra of [0, 0.8, 1.6]) {
+        for (const extra of compact ? [0] : [0, 0.8, 1.6]) {
           // The collision solver reserves the full rotated AABB, including on bends.
-          const retreat = Math.max(0.75, width * 0.5) + depth * 0.5 + 0.75 + Math.abs(ex * ez) * pitch + extra;
+          const retreat = Math.max(0.75, width * 0.5) + depth * 0.5 + setback + Math.abs(ex * ez) * pitch + extra;
           const x = a[0] + ex * (base + k * pitch) + nx * retreat,
             z = a[1] + ez * (base + k * pitch) + nz * retreat;
           if (Math.abs(x - zone.x) > zone.width / 2 - 0.4 || Math.abs(z - zone.z) > zone.depth / 2 - 0.4) continue;

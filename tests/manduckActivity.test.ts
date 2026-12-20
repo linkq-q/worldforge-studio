@@ -185,3 +185,29 @@ it('budgets the whole floor across compose calls, keeps one truck and protects t
   expect(objects.length).toBeLessThanOrEqual(11);
   expect(r.diagnostics?.some((d) => d.message.includes('预留空间'))).toBe(true);
 });
+
+it('can tighten a setback for a complete booth on a wide marked street while preserving both walkways', () => {
+  const map = bazaar();
+  map.guides[0].points = [[-21.5, 24], [-21.5, -14]];
+  map.guides[0].width = 4.4;
+  const work: FloorBox[] = [];
+  const place = (wallDepth: number) => furnishZone(
+    map, { ...zone, x: -23, z: 6, width: 14, depth: 48 },
+    [
+      { ...stall, dimensions: [3.7, 2.85, 1.95], series: true, signature: true },
+      { ...back, dimensions: [3.4, 3.35, wallDepth] },
+      { ...seat, role: 'prop', dimensions: [.7, .8, .8] }
+    ], [], 'street', 5, 0, [0, 20], 6, b => work.push(b), undefined, { ...checks, along: 'walkway' }
+  );
+  const all = place(.75);
+  const shops = all.filter(x => x.assetId === 'host');
+  expect(shops.length).toBeGreaterThanOrEqual(3);
+  expect(new Set(shops.map(x => x.position[0])).size).toBe(1);
+  expect(all.filter(x => x.backing)).toHaveLength(shops.length);
+  expect(all.filter(x => x.companion)).toHaveLength(shops.length);
+  expect(work).toHaveLength(shops.length);
+  for (const site of work) expect(site.x + site.dx).toBeLessThanOrEqual(-21.5 - 1 + 1e-6);
+  for (const site of shops) expect(site.position[0] + 1.95 / 2).toBeLessThan(-21.5 - 2.2);
+  for (const site of all.filter(x => x.backing)) expect(site.position[0] - .375).toBeGreaterThanOrEqual(-30 + 1.65);
+  expect(place(2)).toHaveLength(0);
+});

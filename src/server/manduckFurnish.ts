@@ -794,10 +794,16 @@ function solveZone(
       return (along ? g.id===along : g.id!=='cut') ? streetAxes(l.line,l.radius*2) : [];
     });
     const sorted=(axis:number)=>items.map(a=>a.dimensions[axis]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
-    const rows=streetFronts(zone,axes,Math.max(2.5,sorted(0)+.95),sorted(2));
+    const pitch = Math.max(2.5, sorted(0) + .95), frontageDepth = sorted(2);
+    function* rows() {
+      yield* streetFronts(zone, axes, pitch, frontageDepth);
+      // Shift a whole line towards its own pavement only when the original
+      // setback fitted nothing. Never thread extra shops between existing ones.
+      if (street && !output.length) yield* streetFronts(zone, axes, pitch, frontageDepth, true);
+    }
     const candidatesFor = (part:'side'|'back',id:string) => candidates.some(v=>
       (part==='side'?v.companion:v.backing) && v.hosts?.includes(id));
-    for(const {x,z,yaw} of rows) {
+    for(const {x,z,yaw} of rows()) {
       if(output.length>=limit)break;
       const c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw));
       const footprint=(part:Furnishing,cx=x,cz=z)=>({
