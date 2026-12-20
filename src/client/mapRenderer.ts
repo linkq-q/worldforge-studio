@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { structureMesh, structureTile } from './structureSurface';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
+import { rugDimensions } from '../shared/rugDesign';
+import { loomTexture } from './rugLoom';
 import { ornamentedRugTexture } from './ornamentedRug';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { createRoomCutaway } from './roomCutaway';
@@ -3343,15 +3345,12 @@ function buildProceduralRugs(map: EditableMap): THREE.Group | null {
   const group = new THREE.Group();
   group.name = 'proceduralRugs';
   for (const rug of rugs) {
-    const availableWidth = Math.max(0.4, room.size[0] - room.wallThickness * 4);
-    const availableDepth = Math.max(0.4, room.size[2] - room.wallThickness * 4);
-    const width = Math.min(availableWidth * 0.94, room.size[0] * rug.size[0] * 1.4);
-    const depth = Math.min(availableDepth * 0.94, room.size[2] * rug.size[1] * 1.4);
+    const [width,depth]=rugDimensions(rug,room);
     const geometry = rug.shape === 'round'
       ? new THREE.CircleGeometry(Math.min(width, depth) / 2, 40)
       : new THREE.PlaneGeometry(width, depth);
     const material = new THREE.MeshStandardMaterial({
-      map: createRugTexture(rug, width, depth), roughness: 0.96, metalness: 0, side: THREE.DoubleSide
+      map: createRugTexture(rug, width, depth), alphaTest:rug.pattern==='patchwork'?.4:0, roughness: 0.96, metalness: 0, side: THREE.DoubleSide
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `proceduralRug:${rug.id}`;
@@ -3370,6 +3369,8 @@ function buildProceduralRugs(map: EditableMap): THREE.Group | null {
 }
 
 function createRugTexture(rug: ProceduralRug, width: number, depth: number): THREE.CanvasTexture {
+  if (rug.pattern==='ribbon'||rug.pattern==='patchwork'||rug.pattern==='pixels')
+    return loomTexture(rug,width,depth,seededRandom(rug.seed));
   if (!rug.materialId && (rug.pattern === 'compass' || rug.pattern === 'blossom' || rug.pattern === 'inlay')) {
     return ornamentedRugTexture(rug, width, depth, seededRandom(rug.seed));
   }

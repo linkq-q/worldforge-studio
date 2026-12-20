@@ -92,6 +92,7 @@ import {
 } from './mapCompositionPanel';
 import { manduckDraftMap, openManduckNavigation, openManduckRoutes } from './manduckRouteView';
 import './manduckRouteView.css';
+import './rugControls.css';
 import {
   bindMaterialTagScenePanel,
   renderMaterialTagScenePanel

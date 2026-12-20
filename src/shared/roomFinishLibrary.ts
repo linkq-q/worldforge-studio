@@ -361,7 +361,7 @@ export function roomLookBrief(seed: number) {
     );
   });
   return (
-    '室内用一次 api.roomFinishes({look:"ID",rugs:[]}) 搭配四面墙、地板和灯光。下列ID=墙纸/地板，可加wall或floor填其他ID单换，优先用户选择。与主体拉开明暗。\n' +
+    '室内用一次 api.roomFinishes({look:"ID"}) 搭配四面墙、地板和灯光。席间长毯和会客地毯由工具按家具位置铺，别手绘假毯。下列ID=墙纸/地板，可加wall或floor填其他ID单换，优先用户选择。与主体拉开明暗。\n' +
     pick.join('\n')
   );
 }

@@ -33,6 +33,11 @@ export interface SurfaceFinishRecipe {
 }
 
 export interface ProceduralRug {
+  /** Legacy sizes are room fractions. New templates are in metres. */
+  units?: 'm';
+  /** 8×8 joined carpet mask, and an independent four-colour drawing. */
+  tiles?: string;
+  pixels?: string;
   layer?: number;
   materialId?: string;
   id: string;
@@ -40,7 +45,7 @@ export interface ProceduralRug {
   center: [number, number];
   size: [number, number];
   rotation: 0 | 90;
-  pattern: 'border' | 'stripe' | 'geometric' | 'woven' | 'compass' | 'blossom' | 'inlay';
+  pattern: 'border' | 'stripe' | 'geometric' | 'woven' | 'compass' | 'blossom' | 'inlay' | 'ribbon' | 'patchwork' | 'pixels';
   palette: string[];
   seed: number;
 }
@@ -149,7 +154,8 @@ export function normalizeInteriorArtDirection(
           if (!rug || typeof rug !== 'object') return [];
           const raw = rug as Partial<ProceduralRug>;
           const shape = raw.shape === 'round' || raw.shape === 'runner' ? raw.shape : 'rectangle';
-          const pattern = raw.pattern === 'stripe' || raw.pattern === 'geometric' || raw.pattern === 'woven'
+          const pattern = raw.pattern === 'ribbon' || raw.pattern === 'pixels' || raw.pattern === 'patchwork'
+            || raw.pattern === 'stripe' || raw.pattern === 'geometric' || raw.pattern === 'woven'
             || raw.pattern === 'compass' || raw.pattern === 'blossom' || raw.pattern === 'inlay'
             ? raw.pattern
             : 'border';
@@ -159,7 +165,10 @@ export function normalizeInteriorArtDirection(
             ...(getMandalaMaterial(raw.materialId) ? {materialId: raw.materialId} : {}),
             shape,
             center: normalizePair(raw.center, [0, 0], -1, 1),
-            size: normalizePair(raw.size, shape === 'runner' ? [0.3, 0.75] : [0.55, 0.42], 0.12, 0.9),
+            ...(raw.units==='m'?{units: 'm' as const}:{}),
+            ...(typeof raw.tiles==='string' && /^[01]{64}$/.test(raw.tiles) && raw.tiles.includes('1') ? {tiles:raw.tiles}:{}),
+            ...(typeof raw.pixels==='string' && /^[0-3]{64}$/.test(raw.pixels)?{pixels:raw.pixels}:{}),
+            size: raw.units==='m'?normalizePair(raw.size,[5,4],.35,120):normalizePair(raw.size, shape === 'runner' ? [0.3, 0.75] : [0.55, 0.42], 0.12, 0.9),
             rotation: raw.rotation === 90 ? 90 : 0,
             pattern,
             palette: normalizePalette(raw.palette, palette),

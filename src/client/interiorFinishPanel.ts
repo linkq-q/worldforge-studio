@@ -3,6 +3,7 @@ import {
   roomLook, normalizeFinishChoice, type RoomFinishChoice,
   roomFinish, roomFinishColors, roomFinishStyle, roomFinishStyles
 } from '../shared/roomFinishLibrary';
+import { bindRugControls, rugControls } from './rugControls';
 import { drawRoomPattern } from './roomFinishPatterns';
 import { DEFAULT_SUN_POSITION, ROOM_WALLS, type EditableMap, type RoomSurface } from '../shared/map';
 import {
@@ -87,18 +88,32 @@ export function bindInteriorFinishPanel(
     map.interiorArtDirection = normalizeInteriorArtDirection(art, map.seed);
     callbacks.changed('表面配置已重新跟随 AI');
   });
+  const revealRug=(id?:string)=>{
+    const section=host.querySelector<HTMLDetailsElement>('[data-rug-section]');
+    if(section)section.open=true;
+    host.querySelectorAll<HTMLDetailsElement>('[data-rug-row]').forEach(row=>{row.open=row.dataset.rugRow===id});
+  };
+  bindRugControls(host,map.interiorArtDirection?.rugs??[],(id,change)=>{
+    commit(map,'rugs','已更新地毯图案',art=>{
+      const rug=art.rugs.find(r=>r.id===id);
+      if(rug)change(rug);
+    },callbacks);
+    revealRug(id);
+  });
   host.querySelector<HTMLButtonElement>('[data-add-procedural-rug]')?.addEventListener('click', () => {
     commit(map, 'rugs', '已添加独立地毯', (art) => {
       if (art.rugs.length >= 4) return;
       art.rugs.push(createRug(art));
       art.finishSettings.rugsEnabled = true;
     }, callbacks);
+    revealRug(map.interiorArtDirection?.rugs.at(-1)?.id);
   });
   host.querySelectorAll<HTMLButtonElement>('[data-remove-procedural-rug]').forEach((button) => {
     button.addEventListener('click', () => {
       commit(map, 'rugs', '已删除独立地毯', (art) => {
         art.rugs = art.rugs.filter((rug) => rug.id !== button.dataset.removeProceduralRug);
       }, callbacks);
+      revealRug();
     });
   });
   host.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-rug-field]').forEach((input) => {
@@ -107,6 +122,7 @@ export function bindInteriorFinishPanel(
         const rug = art.rugs.find((item) => item.id === input.dataset.rugId);
         if (rug) updateRugField(rug, input);
       }, callbacks);
+      revealRug(input.dataset.rugId);
     });
   });
 }
@@ -309,28 +325,29 @@ function renderFinishControls(
 function renderRugEditor(art: InteriorArtDirection | null): string {
   const rugs = art?.rugs ?? [];
   return `
-    <details class="inspector-disclosure compact">
+    <details class="inspector-disclosure compact" data-rug-section>
       <summary><span><b>独立地毯</b><small>${rugs.length}/4</small></span></summary>
       <button type="button" class="secondary small" data-add-procedural-rug ${rugs.length >= 4 || !art?.finishSettings.enabled ? 'disabled' : ''}>添加地毯</button>
       ${rugs.map((rug) => `
         <details class="inspector-disclosure compact" data-rug-row="${escapeHtml(rug.id)}">
-          <summary><span><b>${escapeHtml(rug.id)}</b><small>${rug.shape} · ${rug.pattern}</small></span></summary>
+          <summary><span><b>${rug.shape==='round'?'圆毯':rug.shape==='runner'?'长毯':'方毯'}</b><small>${rug.units==='m'?rug.size.map(v=>Number(v.toFixed(2))).join(' × ')+' 米':'随房间缩放'}</small></span></summary>
           <div class="triple">
             ${rugSelect(rug, 'shape', [['rectangle', '矩形'], ['round', '圆形'], ['runner', '长条']])}
             ${rugSelect(rug, 'pattern', [['border', '边框'], ['stripe', '条纹'], ['geometric', '几何'], ['woven', '编织'],
-              ['compass', '放射罗盘'], ['blossom', '杏叶花团'], ['inlay', '阶梯镶边']])}
+              ['compass', '放射罗盘'], ['blossom', '杏叶花团'], ['inlay', '阶梯镶边'],['ribbon','礼仪长毯'],['patchwork','自由拼接'],['pixels','像素画']])}
             ${rugSelect(rug, 'rotation', [['0', '0°'], ['90', '90°']])}
           </div>
           <div class="triple">
             ${rugNumber(rug, 'centerX', '中心 X', rug.center[0], -1, 1, 0.05)}
             ${rugNumber(rug, 'centerZ', '中心 Z', rug.center[1], -1, 1, 0.05)}
-            ${rugNumber(rug, 'sizeX', '宽度', rug.size[0], 0.12, 0.9, 0.01)}
+            ${rug.units==='m'?rugNumber(rug,'sizeX','宽（米）',+rug.size[0].toFixed(2),.35,120,.05):rugNumber(rug, 'sizeX', '宽度', rug.size[0], 0.12, 0.9, 0.01)}
           </div>
           <div class="triple">
-            ${rugNumber(rug, 'sizeZ', '深度', rug.size[1], 0.12, 0.9, 0.01)}
+            ${rug.units==='m'?rugNumber(rug,'sizeZ','深（米）',+rug.size[1].toFixed(2),.35,120,.05):rugNumber(rug, 'sizeZ', '深度', rug.size[1], 0.12, 0.9, 0.01)}
             <label><span>主颜色</span><input data-rug-field="color0" data-rug-id="${escapeHtml(rug.id)}" type="color" value="${rug.palette[0]}" /></label>
             <label><span>辅助颜色</span><input data-rug-field="color1" data-rug-id="${escapeHtml(rug.id)}" type="color" value="${rug.palette[1]}" /></label>
           </div>
+          ${rugControls(rug)}
           <button type="button" class="secondary danger small" data-remove-procedural-rug="${escapeHtml(rug.id)}">删除地毯</button>
         </details>
       `).join('') || '<p class="empty">当前没有独立地毯。</p>'}
@@ -416,13 +433,15 @@ function updateFinishField(finish: SurfaceFinishRecipe, input: HTMLInputElement 
 function createRug(art: InteriorArtDirection): ProceduralRug {
   return {
     id: `rug-${crypto.randomUUID().slice(0, 8)}`,
-    shape: 'rectangle', center: [0, 0], size: [0.55, 0.42], rotation: 0, pattern: 'border',
-    palette: art.palette.slice(0, 2), seed: Math.trunc(Math.random() * 0xffffffff) >>> 0
+    units:'m', layer: [0,1,2,3].find(k=>!art.rugs.some(r=>(r.layer??0)===k)),
+    shape:'runner', center:[0,0],size:[10,2],rotation:0,pattern:'ribbon',
+    palette:['#973039','#681f32','#e7c179'], seed: Math.trunc(Math.random() * 0xffffffff) >>> 0
   };
 }
 
 function updateRugField(rug: ProceduralRug, input: HTMLInputElement | HTMLSelectElement): void {
   const field = input.dataset.rugField;
+  if (field==='pattern'||field?.startsWith('color'))delete rug.materialId;
   if (field === 'shape') rug.shape = input.value as ProceduralRug['shape'];
   else if (field === 'pattern') rug.pattern = input.value as ProceduralRug['pattern'];
   else if (field === 'rotation') rug.rotation = input.value === '90' ? 90 : 0;

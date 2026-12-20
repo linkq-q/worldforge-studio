@@ -139,3 +139,16 @@ it('does not override authors, full carpet, disabled rugs, locked floors, clean 
   map.lighting.indoorPreset = 'clean-daylight';
   expect(pick()).toEqual([]);
 });
+
+it('sizes a runner from both actual seating banks, skips obstructed aisles and respects an opt-out', () => {
+  const { map, add, pick, boxes } = fixture();
+  map.lighting.indoorPreset = 'clean-daylight';
+  for (const x of [-10, -6]) for (const z of [-3, 0, 3]) add('听讲座', 'a', 'role-seat', x, z, 2, 1.3);
+  const [runner] = pick();
+  expect(runner).toMatchObject({ pattern: 'ribbon', shape: 'runner', rotation: 90, units: 'm', center: [-0.4, 0] });
+  expect(runner.size[1]).toBeGreaterThan(1.4);
+  expect(runner.size[1]).toBeLessThan(2);
+  expect(manduckRugs(map, boxes, '活动室不要地毯')).toHaveLength(0);
+  add('设备车', 'a', 'role-prop', -8, 0, 1, 1);
+  expect(pick()).toHaveLength(0);
+});

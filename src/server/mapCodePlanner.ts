@@ -5722,12 +5722,11 @@ function executeMapCodePlanInternal(
   }
   // Only finish a newly lit room after final grouping and the entry position are known.
   if (isManduckDraft && indoorRoom && spatialPlan && (mode === 'final' || !requirements.size) &&
-      !map.objects.length && !map.interiorArtDirection && !options.preserveFinishes &&
-      !/地毯|地垫|\b(?:rugs?|carpets?|mats?)\b/i.test(options.manduckIntent ?? '')) {
+      !map.objects.length && !map.interiorArtDirection && !options.preserveFinishes) {
     const finish = [...operations].reverse().find(op => op.type === 'interior.art-direction.set');
     if (finish?.artDirection && !finish.artDirection.rugs?.length) {
       const candidate = applyMapOperations(planningMap, operations);
-      const rugs = manduckRugs(candidate, getMapObjectVisualAabbs(candidate));
+      const rugs = manduckRugs(candidate, getMapObjectVisualAabbs(candidate),options.manduckIntent);
       if (rugs.length) finish.artDirection = { ...finish.artDirection, rugs };
     }
   }
@@ -6936,7 +6935,7 @@ This is one standalone parameterized room. Its size is user-owned and must not b
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
 ${indoorFootprintContract(room, requestMode)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
-${airborne && requestMode === 'generate' ? 'Pick a room kit with api.roomFinishes({look:"ID",rugs:[]}). Optional wall and floor keys take any kit ID independently. Keep the four walls consistent. If the user explicitly specified finishes or lighting, use {surfaces,rugs:[]} instead, with {recipe,materialId} for north, south, east, west, floor and ceiling.' : 'When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Use tile.stone or tile.ceramic for stone floors. A solid prop swatch is unsuitable for an entire floor or wall. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling.'} Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
+${airborne && requestMode === 'generate' ? 'Pick a room kit with api.roomFinishes({look:"ID"}). The tool fits runners into actual seating aisles and rugs under complete lounges. Optional wall and floor keys take any kit ID independently. Keep the four walls consistent. If the user explicitly specified finishes or lighting, use {surfaces,rugs:[]} instead, with {recipe,materialId} for north, south, east, west, floor and ceiling.' : 'When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Use tile.stone or tile.ceramic for stone floors. A solid prop swatch is unsuitable for an entire floor or wall. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling.'} Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
 ## Indoor coordinate API

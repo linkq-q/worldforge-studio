@@ -51,7 +51,7 @@ function fits(region: VisualZoneRegion, r: Form) {
 }
 
 /** First draft only. Consume final visual bounds once, without changing objects or navigation. */
-export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]): ProceduralRug[] {
+export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[], intent = ''): ProceduralRug[] {
   const { room, interiorArtDirection: art } = map,
     preset = map.lighting.indoorPreset;
   if (
@@ -65,7 +65,9 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]):
     !art.finishSettings.rugsEnabled ||
     art.finishSettings.carpetEnabled ||
     art.finishSettings.locked.length ||
-    (preset !== 'gallery' && preset !== 'warm-workshop')
+    /(?:不要|禁用|不放|无|禁止|不铺|去掉|取消|没有|without|no )[^，。；,;]{0,7}(?:地毯|地垫|红毯|rugs?|carpets?|mats?)/i.test(
+      intent
+    )
   )
     return [];
   const [cx, y, cz] = room.position,
@@ -112,7 +114,7 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]):
       o.locked ||
       tags.includes('role-screen') ||
       /楼梯|坡道|隔断|屏风|stairs?|ramp|partition/i.test(name) ||
-      /洗|浴|水池|水槽|灶|炉|烘|熔|加工|分拣|装卸|实验|厨房|检修|诊疗|生产|wet|wash|kitchen/i.test(use)
+      /洗|浴|厕|盥|便器|水池|水槽|灶|炉|烘|熔|加工|分拣|装卸|实验|厨房|检修|诊疗|生产|wet|wash|kitchen/i.test(use)
     ) {
       blocked.push(foot);
       return [];
@@ -123,12 +125,88 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]):
       /桌|席|长案|茶几|会客|沙发|围座|吧台|table|sofa|lounge/i.test(name) &&
       /餐|饮|茶|试吃|休息|迎宾|接待|会客|围座|雅座|阅读|lounge|lobby|dining|reception/i.test(use);
     const exhibit = anchor && preset === 'gallery' && foot.w * foot.d > 3;
-    return [{ ...foot, box, zone, name, seat, table, anchor, exhibit }];
+    const ordered = seat || /排座|旁听|听讲|观众|坐席|席位|课桌|连座|audience|lecture|pew/i.test(use);
+    const longX = Math.abs(Math.sin(o.transform.rotation[1])) > 0.707;
+    return [{ ...foot, box, zone, name, seat, table, anchor, exhibit, ordered, longX, asset: o.assetId }];
   });
+  // Find an actual shared aisle, not a free strip in another part of the
+  // building. A traversable stripe can separate seating banks without props.
+  const banks = new Map<string, typeof pieces>();
+  for (const p of pieces) {
+    if (!p.ordered) continue;
+    const key = p.zone + '/' + p.asset + '/' + p.longX;
+    const bank = banks.get(key) ?? [];
+    bank.push(p);
+    banks.set(key, bank);
+  }
+  let runner: { form: Form; score: number; zone: string } | undefined;
+  for (const bank of banks.values()) {
+    if (bank.length < 4) continue;
+    const { zone, longX } = bank[0],
+      region = groups.get(zone)?.region;
+    if (!region) continue;
+    const center = (b: Foot) => (longX ? b.z : b.x);
+    const length = (b: Foot) => (longX ? b.d : b.w);
+    const along = (b: Foot) => (longX ? b.x : b.z);
+    const breadth = (b: Foot) => (longX ? b.w : b.d);
+    const rows = new Set(bank.map((b) => Math.round(along(b) * 2)));
+    if (rows.size < 2) continue;
+    const columns = [...bank].sort((a, b) => center(a) - center(b));
+    const shape = hull(bank.map((s) => s.box));
+    for (let i = 2; i <= columns.length - 2; i++) {
+      const left = columns[i - 1],
+        right = columns[i];
+      const start = center(left) + length(left) / 2,
+        end = center(right) - length(right) / 2;
+      const clearWidth = end - start;
+      if (clearWidth < 1.24 || clearWidth > 6.5) continue;
+      const axis = (start + end) / 2,
+        span = breadth(shape);
+      if (span < 3.5) continue;
+      const width = Math.min(2.65, clearWidth - 0.37);
+      const extent = span + 0.52;
+      const r = {
+        round: false,
+        x: longX ? shape.x : axis,
+        z: longX ? axis : shape.z,
+        w: longX ? extent : width,
+        d: longX ? width : extent
+      };
+      if (!fits(region, r) || [...blocked, ...pieces].some((b) => clearance(r, b) < 0.1)) continue;
+      if (
+        [-1, 1].some((i) =>
+          [-1, 1].some((j) => !roomContainsPoint(room, r.x + (i * r.w) / 2, r.z + (j * r.d) / 2, 0.25))
+        )
+      )
+        continue;
+      const score = Math.min(i, columns.length - i) * 2 + width - Math.abs(center(shape) - axis);
+      if (!runner || score > runner.score) runner = { form: r, score, zone };
+    }
+  }
+  const ribbon: ProceduralRug[] = [];
+  if (runner) {
+    const r = runner.form;
+    ribbon.push({
+      id: 'aisle',
+      units: 'm',
+      pattern: 'ribbon',
+      layer: 0,
+      seed: map.seed >>> 0,
+      shape: 'runner',
+      rotation: r.d > r.w ? 90 : 0,
+      center: [((r.x - cx) * 2) / width, ((r.z - cz) * 2) / depth],
+      size: [Math.max(r.w, r.d), Math.min(r.w, r.d)],
+      palette:
+        preset === 'clean-daylight' && !/红毯|红地毯|red carpet/i.test(intent)
+          ? ['#25625f', '#16414c', '#e5bc7b']
+          : ['#982f40', '#631f2c', '#edc47b']
+    });
+  }
+  if (preset !== 'gallery' && preset !== 'warm-workshop') return ribbon;
   const choices: Choice[] = [];
   for (const a of pieces) {
     const region = groups.get(a.zone)?.region;
-    if (!region || !(a.exhibit || a.table)) continue;
+    if (!region || !(a.exhibit || a.table) || runner?.zone === a.zone) continue;
     const near = pieces.filter((b) => b !== a && b.zone === a.zone && gap(a, b) < 3.2);
     const seats = near.filter((b) => b.seat && !b.table && gap(a, b) < 1.35);
     if (!a.exhibit && !seats.length && !a.seat && !/组|连|围座/.test(a.name)) continue;
@@ -159,6 +237,7 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]):
             r = { x, z, w, d, round };
           if (
             !fits(region, r) ||
+            (runner && gap(r, runner.form) < 0.65) ||
             members.some((o) => clearance(r, o, true) > -0.12) ||
             blocked.some((o) => clearance(r, o) < 0.25)
           )
@@ -198,11 +277,12 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]):
   }
   choices.sort((a, b) => b.score - a.score);
   const main = choices[0];
-  if (!main) return [];
+  if (!main) return ribbon;
   const minor = choices.find(
     (r) => r.zone !== main.zone && r.area <= main.area * 0.72 && r.area >= main.area * 0.22 && gap(r, main) > 1.35
   );
-  return (minor ? [main, minor] : [main]).map((r, layer) => {
+  const placed = (minor && !runner ? [main, minor] : [main]).map((r, index): ProceduralRug => {
+    const layer = index + ribbon.length;
     const rotate = r.d > r.w,
       u = rotate ? r.d : r.w,
       v = rotate ? r.w : r.d;
@@ -225,4 +305,5 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]):
       size: [Math.max(0.12, u / (width * 1.4)), Math.max(0.12, v / (depth * 1.4))]
     };
   });
+  return [...ribbon, ...placed];
 }

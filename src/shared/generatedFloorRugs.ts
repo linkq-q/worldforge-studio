@@ -8,6 +8,7 @@ export function normalizedFloorRugs(rugs: readonly ProceduralRug[], room: readon
     rugs.some(r=>r.center.some((v,i)=>v+r.size[i]*1.4>1));
   const width=room[0], depth=room[2];
   return rugs.map((rug,index)=>{
+    if(rug.units==='m')return {...rug,layer:index};
     const size: [number,number] = [rug.size[0]/1.4, rug.size[1]/1.4];
     const center: [number,number] = [0,0];
     for(const i of [0,1]){
