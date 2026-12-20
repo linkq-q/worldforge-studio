@@ -117,24 +117,24 @@ export function manduckRelief(map: EditableMap, input: unknown, prompt?: string)
   return { type:'terrain.set', terrain:{...map.terrain,heights} };
 }
 
-function substrate(map: EditableMap, intent: string): { floor: string; zone: Pick<SceneVisualZone,'tags'|'materialId'> } {
-  const surfaces=map.visualSemantics.zones.filter(z=>z.region?.kind!=='path');
-  // Tiny decorative patches are poor evidence of the overall ground type.
-  function dominant(tag:'snow'|'sand'|'paving') {
-    const zones=surfaces.filter(z=>z.tags.includes(tag));
-    if (!zones.length) return false;
-    const [width,,depth]=map.box.size;
-    let count=0;
-    for (let i=-4;i<=4;i++) for (let j=-4;j<=4;j++) {
-      if (zones.some(z=>visualZoneWeight(z,i*width/9,j*depth/9)>.25)) count++;
-    }
-    return count>40;
+// Tiny decorative patches are poor evidence of the overall ground type.
+function dominant(map: EditableMap, tag:'snow'|'sand'|'paving') {
+  const zones=map.visualSemantics.zones.filter(z=>z.region?.kind!=='path' && z.tags.includes(tag));
+  if (!zones.length) return false;
+  const [width,,depth]=map.box.size;
+  let count=0;
+  for (let i=-4;i<=4;i++) for (let j=-4;j<=4;j++) {
+    if (zones.some(z=>visualZoneWeight(z,i*width/9,j*depth/9)>.25)) count++;
   }
-  if (snow.test(intent) || dominant('snow'))
+  return count>40;
+}
+
+function substrate(map: EditableMap, intent: string): { floor: string; zone: Pick<SceneVisualZone,'tags'|'materialId'> } {
+  if (snow.test(intent) || dominant(map,'snow'))
     return {floor:'#d1e1ea',zone:{tags:['snow']}};
-  if (sand.test(intent) || dominant('sand'))
+  if (sand.test(intent) || dominant(map,'sand'))
     return {floor:'#cbb684',zone:{tags:['sand']}};
-  if (hardscape.test(intent) || dominant('paving'))
+  if (hardscape.test(intent) || dominant(map,'paving'))
     return {floor:'#96948b',zone:{tags:['rocky'],materialId:'mandala-alchemy-stone-marble'}};
   if (eroded.test(intent) && !green.test(intent))
     return {floor:'#c3845c',zone:{tags:['sand']}};
@@ -148,10 +148,10 @@ function wornCourts(map: EditableMap, request: string) {
     snow.test(request) || sand.test(request) || eroded.test(request) || hasSportSurface(request) ||
     /水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
   const zones = map.visualSemantics.zones;
-  if (zones.some(z=>z.tags.includes('snow') || z.tags.includes('sand') || z.marking)) return;
+  if (dominant(map,'sand') || zones.some(z=>z.tags.includes('snow') || z.marking)) return;
   const neutral = new Set(['mandala-alchemy-stone-marble','mandala-farm-stone-cobblestone','mandala-farm-earth']);
   const work = (z:SceneVisualZone) => z.id.startsWith('code:') && z.region && z.intensity >= .75 &&
-    !Object.values(z.locks ?? {}).some(Boolean) && (z.tags.includes('paving') || z.tags.includes('soil')) &&
+    !Object.values(z.locks ?? {}).some(Boolean) && !z.tags.includes('sand') && (z.tags.includes('paving') || z.tags.includes('soil')) &&
     (!z.materialId || neutral.has(z.materialId)) && z.material !== 'asphalt' && z.material !== 'mud';
   const patches = zones.filter(work);
   if (patches.length < 2 || !patches.some(z=>z.region?.kind==='polygon')) return;

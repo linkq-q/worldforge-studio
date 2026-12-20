@@ -71,3 +71,27 @@ it('never restarts an asset after a backend error, an unclear failure or a parti
   await expect(generate(cancelling,signal.signal)).rejects.toThrow();
   expect(cancelling).toHaveBeenCalledTimes(1);
 });
+
+it('keeps multicolour props in new manduck drafts when a swatch would flatten every part',async()=>{
+  const part=(id:string,color:number,catalog='mandala-farm-fabric',finish={})=>({
+    id,mesh:{type:'box',color,params:{width:1,height:.5,depth:1},material:{materialId:catalog,...finish}},
+    tags:[{tag:'base',value:'fabric'},{tag:'catalog-material',value:catalog}]
+  });
+  const nodes=[part('field',0x174293),part('stripe',0xfff3cf),
+    part('tint',0x112233,undefined,{color:0xf3ce81}),part('trim',0x339955,'mandala-room-fabric'),
+    ...['mandala-farm-wood-birch','mandala-room-glass','mandala-alchemy-gold'].flatMap(id=>[part(id+'a',0x113355,id),part(id+'b',0x009988,id)])];
+  const saved=vi.fn(async(input)=>input.modelJson);
+  vi.stubGlobal('fetch',async()=>stream(JSON.stringify({stage:'result',modelJson:{nodes}})));
+  const create=createMapAssetGenerator({saveAsset:saved} as unknown as MapStore,createEmptyMap('test'),[],'gpt',null,new AbortController().signal,true);
+  const request={name:'篷布',prompt:'stripe',mode:'voxel' as const,tags:[]};
+  await create(request,()=>{});
+  await create({...request,plannedDimensions:[1,.5,1]},()=>{});
+  expect(saved.mock.calls[0][0].modelJson.nodes).toEqual(nodes);
+  const result=saved.mock.calls[1][0].modelJson.nodes;
+  for (const i of [0,1]){
+    expect(result[i].mesh.material?.materialId).toBeUndefined();
+    expect(result[i].mesh.color).toBe(nodes[i].mesh.color);
+    expect(result[i].tags).toEqual(nodes[i].tags);
+  }
+  expect(result.slice(2)).toEqual(nodes.slice(2));
+});

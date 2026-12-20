@@ -196,3 +196,24 @@ it('uses a single pale wearing surface on a green field and straightens only nea
   for(const intent of ['水泥广场', '高山滑雪场', '沙漠星球','滑板大赛']) expect(run(intent)[1].materialId).toBe(a.materialId);
   expect(m.visualSemantics.zones[0]).toEqual(a);
 });
+
+it('keeps a local sand bed independent of the finish on the surrounding work yards and paths',()=>{
+  const m=plain();
+  const spec={center:[0,0] as [number,number],radius:7,intensity:1};
+  const sand={...spec,id:'code:bed',tags:['sand' as const],region:{kind:'circle' as const,x:0,z:0,radius:4}};
+  const soil={...spec,id:'code:yard',tags:['soil' as const],material:'compacted-earth' as const,
+    region:{kind:'polygon' as const,points:[[-7,-8],[7,-8],[7,-4],[-7,-4]] as [number,number][]}};
+  const path={...soil,id:'code:path',region:{kind:'path' as const,points:[[0,-6],[0,-10]] as [number,number][],width:2}};
+  m.visualSemantics.zones=[sand,soil,path];
+  const worn=()=>applyMapOperations(m,manduckGroundBase(m,'活动场',[],'铺面活动场')).visualSemantics.zones;
+  const [base,bed,yard,line]=worn();
+  expect(yard.materialId).toBe('mandala-farm-earth');
+  expect(line.materialId).toBe(yard.materialId);
+  expect(base.tags).toContain('grass');
+  expect(bed.tags).toEqual(['sand']);
+  expect(bed.materialId).toBeUndefined();
+  m.visualSemantics.zones[0]={...sand,radius:60,region:{...sand.region,radius:60}};
+  const wide=worn();
+  expect(wide[0].tags).toContain('sand');
+  expect(wide[2].materialId).toBeUndefined();
+});
