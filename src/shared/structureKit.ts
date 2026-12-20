@@ -100,7 +100,8 @@ export function changeStructureKit(map: EditableMap, assets: readonly MapAsset[]
     if (!object.parentId || !roots.has(object.parentId) || !object.assetId) continue;
     const from = current.get(object.assetId);
     if (!from || assetKit(from) !== source) continue;
-    const slot = assetSlots(from,false).find(s => s==='rail' || s==='post');
+    const slot = assetSlots(from,false).find(s => s==='rail' || s==='post' ||
+      (s==='deck' && / · (?:边梁|柱头)$/.test(object.name)));
     if (!slot) continue;
     const asset = target.parts[slot];
     if (!asset) throw new Error('所选套装缺少对应的栏杆或支柱，已保留原套装');

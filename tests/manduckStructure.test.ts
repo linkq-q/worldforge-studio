@@ -1,0 +1,167 @@
+import { expect, it } from 'vitest';
+import { createEmptyMap, createMapObject, getMapObjectVisualAabbs, type MapAsset } from '../src/shared/map';
+import { normalizeMapFoundation } from '../src/shared/mapFoundation';
+import { structureKits, changeStructureKit } from '../src/shared/structureKit';
+import { manduckStructure } from '../src/server/manduckStructure';
+import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import type { ManduckPlan } from '../src/shared/manduckPlan';
+
+const family = (key:string):MapAsset[] => {
+  const box=(width:number,height:number,depth:number)=>({type:'box',params:{width,height,depth}});
+  return ['stairs','deck','post','rail'].map((slot,i)=>({
+    mode:'voxel',prompt:'木构',name:slot,createdAt:1,updatedAt:1,id:'asset-'+key+i,
+    tags:['kit-'+key,'slot:'+slot,'role-structure'],
+    colliderPlan:{version:1,boxes:[],sourceMeshCount:1,candidateCount:1,fallbackUsed:false},
+    modelJson:{nodes:i ? [{id:slot,mesh:i===1?box(4,.44,3):i===2?box(.32,3,.32):box(3,1,.12)}]:[
+      ...Array.from({length:12},(_,j)=>({id:'tread'+j,transform:{pos:[0,j*.25,j*.5-2.75]},mesh:box(2.4,.25,.5)})),
+      ...[-1,1].map((s,j)=>({id:'handrail_'+j,transform:{pos:[s*1.15,1.8,0]},mesh:box(.1,1,6)}))
+    ]}
+  }));
+};
+
+function setup(){
+  const m={...createEmptyMap('木构展厅','test',[40,11,32],'voxel','indoor',[40,11,32]),assets:family('loft')};
+  const deck=createMapObject('听书阁',m.assets[1].id);
+  deck.heightMode='fixed';
+  deck.transform.position=[0,3.8,-7];
+  deck.foundation=normalizeMapFoundation({shape:'polygon',points:[[-12,-5],[12,-5],[12,5],[-12,5]],
+    top:'level',thickness:.3,support:'deck',posts:'none',kit:'kit-loft',kitFinish:'surface',material:'timber'});
+  m.objects=[deck];
+  m.spawnPoints=[[-14,0,8]];
+  m.guides=[{id:'shortcut',name:'cut',points:[[0,-4],[0,7],[14,7]],curve:'polyline',tags:[],width:1.7,closed:false}];
+  const plan:ManduckPlan={idea:'楼上听书',watch:[6,3.8,-8],ignoredRoutes:[],routes:[
+    {id:'shortcut',kind:'cut',from:'upper',to:'hall'}
+  ],zones:[
+    {id:'upper',name:'听书阁',x:0,z:-7,y:3.8,width:24,depth:10,cover:.24,target:[6,8,0]},
+    {id:'hall',name:'入口',x:0,z:5,y:0,width:32,depth:14,cover:.23,target:[8,7,1]}
+  ]};
+  const run=(intent='木构展厅',budget=30)=>manduckStructure(m,[deck.id],structureKits(m.assets),budget,plan,intent).objects;
+  const stair=(intent?:string)=>run(intent).find(o=>o.foundation?.top==='steps');
+  const screen=(z:number,x=0,w=15)=>{
+    const s=createMapObject('侧屏',m.assets[2].id);
+    s.heightMode='fixed'; s.transform.position=[x,3.8,z];s.transform.scale=[w/.32,.65,1];
+    m.objects.push(s);
+  };
+  return {m,plan,deck,run,stair,screen};
+}
+
+it('fits one continuous kit stair to a cross-level shortcut without moving anything else',()=>{
+  const {m,deck,run}=setup(),before=JSON.stringify(m),next=run();
+  expect(JSON.stringify(m)).toBe(before);
+  const flights=next.filter(o=>o.foundation);
+  expect(flights).toHaveLength(1);
+  expect(flights[0].foundation).toMatchObject({kit:'kit-loft',walkSurface:'continuous',top:'steps',material:'timber'});
+  expect(flights[0].foundation!.depth).toBeGreaterThan(7.1);
+  expect(flights[0].transform.position[2]-flights[0].foundation!.depth/2).toBeCloseTo(-2);
+  expect(next.filter(o=>!o.foundation).every(o=>o.parentId===deck.id)).toBe(true);
+});
+
+it('requires the entire upper turning bay, leaves a lateral exit and never bridges a notch',()=>{
+  const near=setup(); near.screen(-3.9); expect(near.stair()).toBeUndefined();
+  const far=setup(); far.screen(-4.17); expect(far.stair()).toBeDefined();
+  const boxed=setup(); boxed.screen(-4.17); boxed.screen(-3,-4,5.2); boxed.screen(-3,4,5.2);
+  expect(boxed.stair()).toBeUndefined();
+  const cut=setup();
+  cut.deck.foundation!.points=[[-12,-5],[12,-5],[12,5],[.1,5],[.1,1],[-.1,1],[-.1,5],[-12,5]];
+  expect(cut.stair()).toBeUndefined();
+});
+
+it('keeps steps conditional and preserves reserved passages, specified exclusions and existing stairs',()=>{
+  const {plan,stair,m}=setup();
+  expect(stair('只许飞上夹层，不要楼梯')).toBeUndefined();
+  expect(stair('仅靠飞行上层')).toBeUndefined();
+  const old=stair()!;m.objects.push(old);
+  expect(stair()).toBeUndefined();
+  m.objects.pop();plan.routes[0].kind='fast';expect(stair()).toBeUndefined();
+  plan.routes[0].kind='cut';
+  m.guides.push({...m.guides[0],id:'rush',points:[[-12,1],[12,1]]});
+  expect(stair()).toBeUndefined();
+  m.guides.pop();plan.clear=['hall'];expect(stair()).toBeUndefined();
+  plan.clear=[];m.sceneMode='outdoor';expect(stair()).toBeUndefined();
+});
+
+it('attaches broad rim and separated posts only to eligible new decks, and keeps edits within budget',()=>{
+  const {run,m,plan}=setup();
+  expect(manduckStructure(m,[],structureKits(m.assets),25,plan,'展厅').objects).toEqual([]);
+  expect(run('展厅',1).length).toBeLessThanOrEqual(1);
+  const parts=run();
+  const posts=parts.filter(o=>o.assetId===m.assets[2].id);
+  expect(posts.length).toBeGreaterThan(0);
+  expect(parts.some(o=>o.name.endsWith('边梁'))).toBe(true);
+  const bounds=getMapObjectVisualAabbs({...m,objects:[...m.objects,...parts]});
+  for(const a of posts){
+    const b=bounds.find(b=>b.objectId===a.id)!;
+    expect(b.min[1]).toBeCloseTo(0);
+    expect(b.max[0]-b.min[0]).toBeGreaterThan(.5);
+    for(const c of posts)if(c!==a)expect(Math.hypot(a.transform.position[0]-c.transform.position[0],
+      a.transform.position[2]-c.transform.position[2])).toBeGreaterThan(5);
+  }
+  expect(run('不要柱子').some(o=>o.assetId===m.assets[2].id)).toBe(false);
+  m.objects.push(...parts);const replacement=family('jade');
+  changeStructureKit(m,[...m.assets,...replacement],'kit-loft',structureKits(replacement)[0]);
+  expect(parts.every(o=>o.assetId?.startsWith('asset-jade'))).toBe(true);
+});
+
+it('adds new indoor kit parts only in first-pass drafts without mutating stored layouts',()=>{
+  const {m}=setup();
+  m.objects=[];m.guides=[];
+  const levelDesign=JSON.stringify({idea:'听书阁与入口',watch:[6,3.8,-8],zones:[
+    ['upper','听书阁',[0,-7,24,10],3.8,[6,8,0],24],
+    ['hall','主厅',[0,5,24,14],0,[8,7,1],23],
+    ['in','入口',[-16,5,8,14],0,[2,3,0],20]
+  ],routes:[['fast','fast','in','hall'],['shortcut','cut','upper','hall']]});
+  const generate=(manduckIntent:string,preserveFinishes=false)=>{
+    const plan=executeMapCodePlan(`function plan(api){
+      api.gallery({zone:'upper',form:'straight'});
+      api.route({id:'shortcut',points:[[0,-4],[0,7],[14,7]],width:1.7,surface:'none'});
+    }`,m,m.assets,{scope:'scene',mode:'final',requestMode:'generate',promptMode:'main',legacyApis:false,
+      levelDesign,manduckIntent,preserveFinishes,spatialPolicy:'diagnose'});
+    return applyMapOperations(m,plan.operations).objects;
+  };
+  expect(generate('木构展厅').filter(o=>o.foundation?.top==='steps')).toHaveLength(1);
+  expect(generate('木构展厅，不加楼梯').some(o=>o.foundation?.top==='steps')).toBe(false);
+  expect(generate('木构展厅',true).some(o=>o.foundation?.top==='steps'||o.name.endsWith('边梁'))).toBe(false);
+  expect(m.objects).toEqual([]);
+});
+
+it('uses the resolved entrance for first-pass clearance, retaining a real origin spawn if the fast route is absent',()=>{
+  const {m}=setup();
+  m.objects=[];m.guides=[];m.spawnPoints=[[0,0,0]];
+  const levelDesign=JSON.stringify({idea:'听书阁与入口',watch:[6,3.8,-8],zones:[
+    ['upper','听书阁',[0,-7,24,10],3.8,[6,8,0],24],
+    ['hall','主厅',[0,9,24,12],0,[8,7,1],23],
+    ['in','入口',[-16,9,8,12],0,[2,3,0],20]
+  ],routes:[['fast','fast','in','hall'],['shortcut','cut','upper','hall']]});
+  const compiled=(statement:string)=>{
+    const plan=executeMapCodePlan(`function plan(api){
+      api.gallery({zone:'upper',form:'straight'});
+      api.route({id:'shortcut',points:[[0,-4],[0,7],[14,7]],width:1.7,surface:'none'});
+      ${statement}
+    }`,m,m.assets,{scope:'scene',mode:'final',requestMode:'generate',promptMode:'main',legacyApis:false,
+      levelDesign,manduckIntent:'木构展厅',spatialPolicy:'diagnose'});
+    return applyMapOperations(m,plan.operations);
+  };
+  const away=compiled("api.connect({id:'fast',width:2});");
+  expect(away.spawnPoints[0][0]).toBeCloseTo(-16);
+  expect(away.objects.filter(o=>o.foundation?.top==='steps')).toHaveLength(1);
+  for(const hold of [compiled(""),compiled("api.connect({id:'fast',width:2});api.spawn([0,0],0);")]){
+    expect(hold.spawnPoints[0][0]).toBeCloseTo(0);
+    expect(hold.objects.filter(o=>o.foundation?.top==='steps')).toHaveLength(0);
+  }
+});
+
+it('keeps a centred pier under a nine-metre bay when both end seats are occupied',()=>{
+  const {m,deck,run,plan}=setup();
+  deck.foundation!.points=[[-4.5,-5],[4.5,-5],[4.5,5],[-4.5,5]];
+  plan.routes=[];m.guides=[];
+  for(const x of [-3.1,3.1]){
+    const cabinet=createMapObject('长柜',m.assets[2].id);
+    cabinet.heightMode='fixed';
+    cabinet.transform.position=[x,0,-2.5];cabinet.transform.scale=[2.6/.32,.65,1/.32];
+    m.objects.push(cabinet);
+  }
+  const front=run().filter(o=>o.name.endsWith('承柱') && o.transform.position[2]>4);
+  expect(front).toHaveLength(1);
+  expect(front[0].transform.position[0]).toBeCloseTo(0);
+});

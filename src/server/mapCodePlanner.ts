@@ -61,6 +61,7 @@ import { briefForLayout, designCards, indoorStudy, moduleGuide, planShape } from
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
 import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
 import { deckAccessories } from './deckAccessories';
+import { manduckStructure } from './manduckStructure';
 import { assetKit, assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
 import { mapAssetSupportSurface, planMapObjectAttachment } from '../shared/mapAttachment';
 import { buildRawIndoorSceneCodeSystemPrompt, buildRawSceneCodeSystemPrompt } from './teacherCodePlanPrompts';
@@ -5337,6 +5338,19 @@ function executeMapCodePlanInternal(
       } else {
         reportIssue({key:'start',code:'code.route-unresolved',message:'快线起点不在入口或缺少站姿空间，保留原出生点。',repaired:false});
       }
+    }
+  }
+  // Use the resolved reference point, including a retained origin if a
+  // proposed entrance was unsafe. Never reserve a temporary default instead.
+  if (isManduckDraft && indoorRoom && spatialPlan && kits.length && !options.preserveFinishes) {
+    const deckIds=objectOperations.flatMap(({object})=>
+      object.foundation?.kit && object.foundation.support==='deck' && object.id ? [object.id] : []);
+    if (deckIds.length) {
+      const room = applyMapOperations(planningMap, operations);
+      const budget = MAX_MAP_CODE_PLACEMENTS - operations.filter(op=>op.type==='object.add').length;
+      const structure = manduckStructure(room, deckIds, kits, budget, spatialPlan, options.manduckIntent!);
+      for (const object of structure.objects) operations.push({type:'object.add',object});
+      if (structure.notes.length) recordGenerationTrace('map.structure',{notes:structure.notes});
     }
   }
   // Evaluate each extension on a copy of the completed layout. No extra
