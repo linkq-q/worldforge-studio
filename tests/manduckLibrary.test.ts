@@ -76,3 +76,16 @@ it('offers a closed architectural entrance in an indoor shortlist without sugges
   const ids=(list:typeof assets)=>list.filter(a=>!assetKit(a)).map(a=>a.id);
   expect(ids(indoor)).toEqual(ids(selectSceneAssets([...assets].reverse(),true,'包场放映厅')));
 });
+
+it('shortlists a few closed doors by setting and keeps the aisle and furniture budget intact', () => {
+  const stock = manduckSceneLibrary();
+  const doors = (scene: string, indoor = true) =>
+    selectSceneAssets(stock, indoor, scene).filter(a => a.tags?.includes('interior') && a.tags.includes('door'));
+  for (const [setting, material] of [['冷库超市的最后一天', '搪瓷'], ['红绒影剧院', '红绒'], ['大茶楼', '榉木'], ['仓库清仓', '卷帘']]) {
+    const offered = doors(setting);
+    expect(offered.length).toBeLessThanOrEqual(3);
+    expect(offered[0]?.name).toContain(material);
+    expect(offered.every(a => a.libraryMetadata?.rotation === 'fixed')).toBe(true);
+  }
+  expect(doors('冷库超市', false)).toHaveLength(0);
+});

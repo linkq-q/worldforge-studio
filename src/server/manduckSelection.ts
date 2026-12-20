@@ -101,18 +101,21 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
         tags.some((t) => t.startsWith('carry-') || t === 'wall-mounted');
       if (k < 0 && !match && !portable) return [];
       if (indoor && tags.some((t) => t === 'place-soil' || t === 'place-water') && match === 0) return [];
-      const score = (entrance ? 8 : 0) + match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
-      return [{ a, role, label, group, score, match }];
+      // Keep a neutral closed leaf available when the brief gives no style.
+      const entryScore = entrance ? (tags.includes('entrance') ? 9 : 8) : 0;
+      const score = entryScore + match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
+      return [{ a, role, label, group, score, match, entrance }];
     })
     .sort((a, b) => b.score - a.score || a.a.id.localeCompare(b.a.id));
   const counts = new Map<string, number>(),
     labels = new Set<string>();
   const selected: MapAsset[] = [];
-  for (const { a, role, label, group, match } of ranked) {
+  for (const { a, role, label, group, match, entrance } of ranked) {
     if (labels.has(label)) continue;
-    const key = group + '.' + role;
+    const key = entrance ? 'entry' : group + '.' + role;
     const count = counts.get(key) ?? 0;
-    if (count >= (match >= 3 ? 10 : role === 'detail' ? 8 : role === 'anchor' ? 4 : 6)) continue;
+    const budget = entrance ? 3 : match >= 3 ? 10 : role === 'detail' ? 8 : role === 'anchor' ? 4 : 6;
+    if (count >= budget) continue;
     counts.set(key, count + 1);
     labels.add(label);
     selected.push(a);
