@@ -340,9 +340,9 @@ function solveZone(
     }
   }
   if (!items.length && stations.length) items = stations.splice(0);
-  // Compact, explicitly offered worktops can replace the fourth identical
-  // bulky display. Keep them in their own physical class and below its budget.
-  const compact = map.sceneMode==='outdoor' && checks?.limitRepeats && zone.target[0] && items.length && !shallowRow
+  // Compact worktops can break a run of bulky displays. A measured series
+  // can also use its own small carrier even with no larger alternative.
+  const compact = map.sceneMode==='outdoor' && checks?.limitRepeats && zone.target[0] && (items.length || measuredRun) && !shallowRow
     ? fronts.filter(c=>{
       const [w,h,d]=c.dimensions;
       return !items.includes(c) && w*d>=1.5 && w*d<4 && h>=.65 && Math.min(w,d)>=.55 &&
@@ -543,7 +543,7 @@ function solveZone(
       if (large.includes(item) ? (!item.series && usageOf(item)>0) || used>=largeLimit : output.length-used>=ordinary) return true;
     }
     if (usageOf(item) >= (item.remaining ?? Infinity)) return true;
-    if (compact.includes(item) && compact.reduce((n,f)=>n+usageOf(f),0)>=Math.min(zone.target[0],Math.ceil(limit*.4))) return true;
+    if (compact.includes(item) && compact.reduce((n,f)=>n+usageOf(f),0)>=Math.min(zone.target[0],measuredRun ? limit : Math.ceil(limit*.4))) return true;
     if (avoidRepeat(item,x,z)) return true;
     if (item.repeatable || item.spacing===0 || (!item.detail && !shelves.length) || families <= 1) return false;
     if (usageOf(item) >= maxCopies) return true;

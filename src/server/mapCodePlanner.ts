@@ -985,7 +985,9 @@ async function generateMapCodeInner(
       ))
     : [];
   const players=targetPlayers(options.playerCount);
-  const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。给不同组留分散的掩体、可藏的空座和空台面，人数多时增加能绕行的大中型遮挡，勿用零碎摆件凑数。';
+  const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。留能绕到背面的宽掩体、空座和空台面。'+
+    (players>=12 ? '大局优先把可绕行的实心柜身、货堆或摊背等同主题大中件分散在至少三个活动区（按已有分区）。主要遮挡有约 1 米宽高和可站立的一侧，细杆与低矮装饰不算。' : '')+
+    '从出生点的鸭子眼高能一眼认出主角。用两侧成组的近景框住它，中央视线留开，避免正对空墙、遮挡板或货架背面。';
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets) : [];
   const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
@@ -1102,12 +1104,12 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? galleryGuide(indoorRoom,designPlan) : '',
       compileManduckSpace(designPlan,indoorRoom?'indoor':'outdoor').brief,
       structureKitBrief(reusableAssets,map.name+' '+prompt),
-      indoorRoom ? '室内围绕本区已落地的 role-anchor 组团，用 pattern:"island", around:地标返回值。需要整排同向时只用 face。' : '',
+      indoorRoom ? '室内围绕本区已落地的地标或服务台组团，用 pattern:"island", around:主体返回值。只需朝向就用 face，同一目标的不同方阵放进一次 compose。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
-        'Build the signature activity first. Alternate cover and pauses near active corridors. Use companions for low cover at the feet of medium hosts. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
+        'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
       '小物第二段优先用 api.nest，按语境选3–5款独立且能变身的配套。主体旁、台面、座位与空腔有线索也有空位。用户明确限制只放某种物品时服从。',
-      indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。大墙宜有跨数米的可读轮廓，颜色呼应主角。' : '',
+      indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。从入口可见的大墙优先安排一处跨数米的主题轮廓或窗组，呼应主色，避开头顶和门楣，别只挂零碎小灯。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
       indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the fly-in openings and the undercroft usable. Design JSON:\n' + levelDesign : ''

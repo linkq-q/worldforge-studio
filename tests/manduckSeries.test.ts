@@ -21,6 +21,7 @@ function unit(id: string, name: string, w: number, h: number, d: number, tags: s
   };
 }
 const stock = [
+  unit('trunk', '空收纳箱', 1.8, 1.4, 1.5, ['role-host','carry-inside']),
   unit('tool', '带轮工具斗', 1.1, 1.0, 2.15, ['role-prop','no-carry','cart']),
   unit('bench', '双人长凳', 2.6, .95, .75, ['role-seat','carry-seat']),
   unit('lead', '大会主台', 5, 3, 4, ['role-anchor']),
@@ -440,4 +441,12 @@ it('avoids framing every workstation with a duplicate non-carrier while preservi
   expect(equipment('tool').length).toBeLessThanOrEqual(equipment('bar').length);
   const dining = series('chair');
   expect(dining('chair').length).toBeGreaterThan(dining('bar').length);
+});
+
+it('uses the chosen small outdoor carrier for its actual floor area even when no medium alternative was offered', () => {
+  const rows = run({ pattern: 'yard', series: true, signature: 'trunk', items: ['trunk'], count: 4 }, true);
+  expect(rows('trunk')).toHaveLength(4);
+  expect(rows('trunk').every(x => x.transform.scale.every(v => v === 1))).toBe(true);
+  expect(() => run({ pattern: 'yard', series: true, signature: 'tool', items: ['tool'], count: 6 }, true))
+    .toThrow('empty_map_code_plan');
 });

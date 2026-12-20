@@ -90,6 +90,9 @@ it.each([4, 8, 16])(
     await runMapAgent('丰收日', map, [], { ...options, playerCount });
     expect(calls).toHaveLength(2);
     expect(JSON.parse(calls[0].messages[1].content).players).toBe(playerCount);
-    expect(calls[1].messages.map((m) => m.content).join('')).toContain(playerCount + ' 人局');
+    const layout=calls[1].messages.map((m) => m.content).join('');
+    expect(layout).toContain(playerCount + ' 人局');
+    expect(layout).toContain('眼高');
+    expect(layout.includes('分散在至少三个活动区')).toBe(playerCount===16);
   }
 );
