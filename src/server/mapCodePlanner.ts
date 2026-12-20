@@ -45,6 +45,7 @@ import { findLooseSite } from './manduckLoose';
 import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
 import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
 import { furnishingSets, viewingTarget } from './manduckSets';
+import { fieldRow, rowCrop, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { islandFocus } from './manduckIsland';
@@ -2185,6 +2186,7 @@ function executeMapCodePlanInternal(
   const islandViews = new Map<string, [Point2,Point2][]>();
   const isUpper = (y:number) => isManduckDraft && !!indoorRoom && y > indoorRoom.position[1]+.5;
   const furnished: FloorBox[] = [];
+  const stationCounts=new Map<string,number>();
   let skippedLoose = 0;
   const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false) => {
     const occupied: FloorBox[] = existingVisualAabbs().map(({min,max})=>({
@@ -3851,14 +3853,18 @@ function executeMapCodePlanInternal(
         const rare=sourceByAssetId.get(assetId)?.tags.includes('rare') ||
           asset?.libraryMetadata?.tags?.includes('rare') || asset?.tags?.includes('rare');
         const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || owner ? 2 : undefined;
-        const remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
+        let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         const hosts = (backing ? sets.backings : companion ? sets.partners : undefined)?.get(assetId);
         const source=sourceByAssetId.get(assetId);
         const role=assetSpatialRole(source ?? asset ?? {});
         const label=source?.name??asset?.name??'';
         const tags=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]];
-        const planting=options.manduckIntent!==undefined && mainMode && !companion && !backing && plantingRow(label,tags);
-        const spacing=options.manduckIntent===undefined ? undefined : planting ? 0 :
+        const inField=isManduckDraft && !indoorRoom && (input.pattern==='field' || fieldRow(zone.name));
+        const planting=options.manduckIntent!==undefined && mainMode && !companion && !backing &&
+          (plantingRow(label,tags) || inField && rowCrop(label));
+        const motor=isManduckDraft && !indoorRoom && vehicle(label) && !/车库|车场|汽修|停车|赛车|汽车展|维修车|garage|vehicle depot/i.test(zone.name);
+        if (motor) remaining=Math.min(remaining??Infinity,1-placements.filter(p=>p.assetId===assetId).length);
+        const spacing=options.manduckIntent===undefined ? undefined : planting ? 0 : motor ? 12 :
           furnishingGap(label,tags,role,profile?.detail??0,companion || backing);
         const neighbors=spacing ? placements.filter(p=>p.assetId===assetId && !p.attachment &&
           (p.heightMode==='terrain'||Math.abs(p.position[1]-zone.y)<1.6)).map((p):Point2=>[p.position[0],p.position[2]]) : undefined;
@@ -3868,6 +3874,18 @@ function executeMapCodePlanInternal(
       });
       const primary = typeof input.signature==='string' ? [libraryId(input.signature),...sets.items] : sets.items;
       const fronts=candidates(primary.slice(0,32),false);
+      const sides = candidates(sets.companions,false,true);
+      const backs = candidates(backingIds,true);
+      if (isManduckDraft && input.pattern==='street') {
+        // A missing model must not silently turn a requested set into a loose front.
+        const missingPartner = (host:string, requested:Map<string,string[]>, offered:typeof fronts) =>
+          [...requested.values()].some(ids=>ids.includes(host)) && !offered.some(v=>v.hosts?.includes(host));
+        for (const front of fronts) {
+          if (missingPartner(front.assetId, sets.partners, sides) || missingPartner(front.assetId, sets.backings, backs)) {
+            front.remaining = 0;
+          }
+        }
+      }
       const alternatives=fronts.filter(f=>f.dimensions[0]*f.dimensions[2]>=4 &&
         f.dimensions[0]*f.dimensions[2]<25 && !['anchor','detail','structure','seat','terrain'].includes(f.role));
       for(const f of alternatives) {
@@ -3882,8 +3900,7 @@ function executeMapCodePlanInternal(
           (!isManduckDraft || !sourceByAssetId.has(a.id)) &&
           a.libraryMetadata?.enabled!==false && a.libraryMetadata?.analysisStatus!=='pending') : undefined;
       const items = [...(jamb ? candidates([jamb.id],false).map(c=>({...c,portalOnly:true})) : []),
-        ...fronts.filter(f=>f.remaining===undefined || f.remaining>0), ...candidates(backingIds, true),
-        ...candidates(sets.companions,false,true)];
+        ...fronts.filter(f=>f.remaining===undefined || f.remaining>0), ...backs, ...sides];
       // Discovery must find the same deck as final assembly, or the generator
       // will discard the whole room's upper-floor model requests before Sol.
       const upperDecks = isUpper(zone.y) ? placements.filter(p=>
@@ -3907,7 +3924,8 @@ function executeMapCodePlanInternal(
         guides:upperDecks ? environment.guides.filter(g=>!groundConnections.has(g.id)) : environment.guides
       } : environment;
       const arrange = indoorRoom || options.legacyApis ? furnishZone : furnishOutdoorZone;
-      const faceId=isManduckDraft ? (input.face===undefined && !(indoorRoom && input.pattern==='island' && input.around) && !options.preserveHeading
+      const aligned = input.pattern==='street' || input.pattern==='field';
+      const faceId=isManduckDraft ? (input.face===undefined && !aligned && !(indoorRoom && input.pattern==='island' && input.around) && !options.preserveHeading
         ? viewingTarget(zone,spatialPlan.zones) : typeof input.face==='string' ? cleanText(input.face,120) : undefined) : undefined;
       const around = indoorRoom && isManduckDraft && input.pattern==='island' &&
         (input.around || !options.preserveHeading) ? islandFocus(zone.name,anchors,input.around,faceId) : undefined;
@@ -3939,14 +3957,21 @@ function executeMapCodePlanInternal(
       // Scripts may declare spawn after composing a zone. The existing discovery
       // pass already saw the entrance. Reserve it without setting or moving spawn.
       const entry = spawnRequest ?? options.discoveredEntry;
-      const sites = arrange(layout,apron===undefined?zone:{...zone,y:apron},items,occupied,input.pattern,count,existing,
+      const extent = apron===undefined ? zone : {...zone,y:apron};
+      const physical = isManduckDraft || indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : [];
+      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface) : count;
+      if (accepted < count) reportIssue({
+        key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
+      });
+      const sites = arrange(layout,extent,items,occupied,input.pattern,accepted,existing,
         entry?.point,backLimit,b => levelWork.push(b), (message: string) => reportIssue({
           key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
         }), {
           explicitCount: input.count !== undefined, space, upperDecks, workAreas:levelWork, large, limitRepeats:options.manduckIntent!==undefined,
           reserveSurface:activity?.reserveSurface, face, around, views:islandViews.get(zone.id),
           arrivalYaw: isManduckDraft && !indoorRoom && options.automaticEndpoints ? entry?.yaw : undefined,
-          physical: indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : undefined
+          cadence:isManduckDraft, along:typeof input.along==='string' ? input.along.trim().slice(0,96) : undefined,
+          physical: indoorRoom && !upperDecks ? physical : undefined
         });
       if (around) {
         const views=islandViews.get(zone.id) ?? [];
@@ -3954,6 +3979,7 @@ function executeMapCodePlanInternal(
         islandViews.set(zone.id,views);
       }
       if (!upperDecks) furnished.push(...occupied.slice(reserved));
+      stationCounts.set(zone.id,(stationCounts.get(zone.id)??0)+sites.filter(s=>!s.companion&&!s.backing).length);
       const original = sites.map(site=>site.assetId);
       const hosts = sites.map(({assetId,position,rotationY},index) => {
         const source=assetById.get(assetId);
@@ -3985,7 +4011,7 @@ function executeMapCodePlanInternal(
         return emitPlacement({assetId, position:upperDecks ? [position[0],zone.y,position[1]] : position,
           rotationY, scale, groupId:zone.id});
       });
-      const sharedStock = input.pattern==='stall' && Array.isArray(input.goods) ? input.goods.slice(0,8) : [];
+      const sharedStock = (input.pattern==='stall' || input.pattern==='street') && Array.isArray(input.goods) ? input.goods.slice(0,8) : [];
       if (sharedStock.length || sets.goods.size) {
         let counter=0, skipped=0;
         const stock=(i:number)=>sets.goods.get(original[i])??sharedStock;

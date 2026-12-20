@@ -7,6 +7,7 @@ import { footprintClass } from '../shared/assetPlacementSize';
 import { manduckWaterTest, mediumRange, type ManduckZone } from '../shared/manduckPlan';
 import type { Vec3 } from '../shared/protocol';
 import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type ManduckSpace } from './manduckSpace';
+import { fieldRow, streetAxes, streetFronts, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
 
 type Point = [number, number];
@@ -18,6 +19,8 @@ interface PlacementChecks {
   reserveSurface?: (x:number,z:number,dx:number,dz:number)=>boolean;
   /** Actual horizontal deck outlines at this zone's exact elevation. */
   upperDecks?: Point[][];
+  cadence?: boolean;
+  along?: string;
   explicitCount: boolean;
   large?: number;
   limitRepeats?: boolean;
@@ -28,8 +31,9 @@ interface PlacementChecks {
 export interface FurnishInput {
   zone: string;
   face?: string;
+  along?: string;
   around?: string;
-  pattern?: 'stall' | 'aisle' | 'yard' | 'island' | 'wall';
+  pattern?: 'stall' | 'aisle' | 'yard' | 'island' | 'wall' | 'street' | 'field';
   companions?: string[];
   items?: string[];
   sets?: { host: string; companions?: string[]; backs?: string[]; goods?: string[] }[];
@@ -215,6 +219,15 @@ function solveZone(
   checks?: PlacementChecks
 ) {
   const output: Site[] = [], backs: Site[] = [];
+  const street = pattern === 'street';
+  const rowsOnly = pattern === 'field';
+  if (street || rowsOnly) {
+    if (!checks?.cadence || map.sceneMode !== 'outdoor' || checks.face) {
+      report?.(zone.name + ' 成排工具仅用于室外，不能同时指定另一朝向，整组未放置。');
+      return output;
+    }
+    pattern = street ? 'stall' : 'aisle';
+  }
   const valid = candidates.filter(c => c.dimensions.every(n => n > 0 && Number.isFinite(n)) &&
     !['anchor', 'structure', 'terrain'].includes(c.role ?? ''));
   const partitions: Site[] = [];
@@ -326,6 +339,9 @@ function solveZone(
   const room = map.sceneMode === 'indoor' ? map.room : null;
   const floor = (x:number, z:number) => room ? decks ? zone.y : room.position[1] : sampleTerrainHeight(map, x, z);
   const indoors = room ? indoorFurnitureClearance(room) : undefined;
+  const paced = !!checks?.cadence && !room;
+  const margin = paced ? Math.min(1.65, Math.min(map.box.size[0],map.box.size[2])*.03) : .1;
+  const shore = paced ? Math.min(2.55,Math.min(zone.width,zone.depth)*.21) : 0;
   const { boundaries, wet } = manduckWaterTest(map);
   const lanes = map.guides.map((g) => ({ line: mapGuidePolyline(g, 48), radius: Math.max(g.width / 2, 0.75) }));
   const starts: Point[] = spawn ? [spawn] : getSpawnPoints(map).map(([x, , z]): Point => [x, z]);
@@ -408,8 +424,8 @@ function solveZone(
     if (
       Math.abs(x - zone.x) + dx > width / 2 ||
       Math.abs(z - zone.z) + dz > depth / 2 ||
-      Math.abs(x) + dx > map.box.size[0] / 2 - 0.1 ||
-      Math.abs(z) + dz > map.box.size[2] / 2 - 0.1
+      Math.abs(x) + dx > map.box.size[0] / 2 - margin ||
+      Math.abs(z) + dz > map.box.size[2] / 2 - margin
     )
       return false;
     const y = floor(x, z);
@@ -438,7 +454,7 @@ function solveZone(
       return indoors(x,z,dx,dz,Math.max(decks ? 1.8 : 0,height)+y-room.position[1]);
     }
     if (boundaries.some(line => line.some((p,i) =>
-      crossesFloorBox(x,z,dx,dz,line[(i || line.length)-1],p)))) return false;
+      crossesFloorBox(x,z,dx+shore,dz+shore,line[(i || line.length)-1],p)))) return false;
     for (const u of [-dx, 0, dx])
       for (const v of [-dz, 0, dz]) {
         if (
@@ -581,12 +597,12 @@ function solveZone(
         }
         if (item.fixed && angle !== 0) continue;
         const [w,h,d] = item.dimensions;
-        const turned = Math.abs(Math.sin(angle)) > Math.SQRT1_2;
-        const dx = (turned ? d : w)/2, dz = (turned ? w : d)/2;
+        const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+        const dx = (w*c + d*s)/2, dz = (w*s + d*c)/2;
         if (horizontal ? dz > host.dz : dx > host.dx) continue;
         const x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
         const z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
-        if (avoidRepeat(item,x,z) || !clear(x,z,dx,dz,h) || Math.abs(floor(x,z)-floor(host.x,host.z)) > .25) continue;
+        if (avoidRepeat(item,x,z) || !clear(x,z,dx,dz,h,street?'singleRow':'normal') || Math.abs(floor(x,z)-floor(host.x,host.z)) > .25) continue;
         slots.push({item, box:{x,z,dx,dz},angle});
         break;
       }
@@ -643,7 +659,118 @@ function solveZone(
       if (placed<flanks.length) notes.push('通往 '+link.b+' 的隔断实放 '+placed+'/'+flanks.length+'，缺少适配的屏风或安全位置');
     }
   };
-  if (orderedRoom || directed && pattern !== 'wall') {
+  // Rank rows between compatible activity edges before trying loose goods.
+  const field = !street && (rowsOnly || fieldRow(zone.name));
+  if(paced && !directed && field && (rowsOnly || fronts.some(i=>i.planting))){
+    const crops=fronts.filter(i=>i.planting && (i.remaining??1)>0);
+    let longest=0;
+    let direction:number|undefined;
+    const usedRows:number[]=[];
+    for(let pass=0;pass<Math.min(8,limit)&&output.length<limit;pass++){
+      let best:{item:Furnishing;boxes:FloorBox[];yaw:number;weight:number}|undefined;
+      for(const item of crops.slice().sort(candidateOrder).filter(available).slice(0,6)){
+        const [w,h,d]=item.dimensions;
+        const stock=Math.min(4,limit-output.length,(item.remaining??Infinity)-usageOf(item));
+        if(stock<2 || usageOf(item)>0)continue;
+        for(const {yaw,points} of plantingRows(zone,item)){
+          const angle=(yaw===0)===(w>=d)?0:1;
+          if(direction!==undefined && direction!==angle)continue;
+          const dx=(yaw?d:w)*.5,dz=(yaw?w:d)*.5;
+          let row:FloorBox[]=[];
+          const run=()=>{
+            if(row.length>=2) {
+              const centre=Math.min(...row.map(b=>Math.hypot(b.x,b.z)));
+              const familiar=usedRows.includes(yaw);
+              const weight=2.3*row.length+(item.signature&&!usageOf(item)?8:0)+(familiar?2:0)
+                -Math.min(6,usageOf(item))*1.7 - centre*.31;
+              if(!best||weight>best.weight) best={item,yaw,weight,boxes:row};
+            }
+            row=[];
+          };
+          for(const [x,z] of points){
+            const block= !clear(x,z,dx,dz,h,'singleRow') || repeatsDetail(item,x,z)
+              || sight && spawn && h>=1.25 && crossesFloorBox(x,z,dx+.35,dz+.35,spawn,sight.end);
+            if(block || row.length && Math.abs(floor(x,z)-floor(row[0].x,row[0].z))>.38)run();
+            if(!block)row.push({x,z,dx,dz});
+            if(row.length>=stock)run();
+          }
+          run();
+        }
+      }
+      if(!best || !admit(best.boxes)) break;
+      for(const box of best.boxes)add(best.item,box,best.yaw);
+      const [a,,b]=best.item.dimensions;
+      direction=(best.yaw===0)===(a>=b)?0:1;
+      usedRows.push(best.yaw);
+      longest=Math.max(longest,best.boxes.length);
+    }
+    if (longest || rowsOnly) {
+      notes.push(longest ? '沿共同种植轴安排 '+usedRows.length+' 排作物，单排最多 '+longest+' 件' : '种植带未容下完整一排，保持空位');
+      return finish();
+    }
+  }
+  // Set the frontage from the pavement, not the centre of the zone.
+  if(paced && !directed && !field && corridor){
+    const along = checks?.along;
+    const streets = map.visualSemantics.zones.flatMap(z => z.region?.kind==='path' && z.intensity>0 &&
+      (!along || z.id===along || z.id==='code:route:'+along) && z.tags.some(t=>t==='paving'||t==='soil')
+        ? streetAxes(z.region.points,z.region.width) : []);
+    const axes = streets.length ? streets : lanes.flatMap((l,i) => {
+      const g = map.guides[i];
+      return (along ? g.id===along : g.id!=='cut') ? streetAxes(l.line,l.radius*2) : [];
+    });
+    const sorted=(axis:number)=>items.map(a=>a.dimensions[axis]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
+    const rows=streetFronts(zone,axes,Math.max(2.5,sorted(0)+.95),sorted(2));
+    const candidatesFor = (part:'side'|'back',id:string) => candidates.some(v=>
+      (part==='side'?v.companion:v.backing) && v.hosts?.includes(id));
+    for(const {x,z,yaw} of rows) {
+      if(output.length>=limit)break;
+      const c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw));
+      const footprint=(part:Furnishing,cx=x,cz=z)=>({
+        x:cx,z:cz,dx:(part.dimensions[0]*c+part.dimensions[2]*s)/2,dz:(part.dimensions[0]*s+part.dimensions[2]*c)/2
+      });
+      for(const item of [...items].sort(candidateOrder)){
+        if(item.fixed&&yaw!==0 || repeatsDetail(item,x,z))continue;
+        const host=footprint(item);
+        if(!clear(x,z,host.dx,host.dz,item.dimensions[1],'singleRow'))continue;
+        if(sight && spawn && item.dimensions[1]>=1.25 && crossesFloorBox(x,z,host.dx+.35,host.dz+.35,spawn,sight.end))continue;
+        const candidates=backs.length<maxBackings ? shelves.filter(s=>compatible(s,item.assetId)&&available(s)) : [];
+        const backsAt=candidates.sort(candidateOrder).flatMap(p=>{
+          if(p.fixed&&yaw!==0 || item.assetId===p.assetId)return [];
+          const d=(item.dimensions[2]+p.dimensions[2])/2+1.4;
+          const b=footprint(p,x-Math.sin(yaw)*d,z-Math.cos(yaw)*d);
+          if(Math.abs(b.x-x)<b.dx+host.dx && Math.abs(b.z-z)<b.dz+host.dz ||
+            avoidRepeat(p,b.x,b.z) || Math.abs(floor(b.x,b.z)-floor(x,z))>.25 ||
+            !clear(b.x,b.z,b.dx,b.dz,p.dimensions[1],'singleRow')) return [];
+          return [{part:p,b}];
+        });
+        const shelf=backsAt[0],partner=sideSlots(host,item.assetId,yaw+Math.PI/2,1,yaw)[0];
+        const slot=partner && (!shelf || Math.abs(partner.box.x-shelf.b.x)>=partner.box.dx+shelf.b.dx+.18 ||
+          Math.abs(partner.box.z-shelf.b.z)>=partner.box.dz+shelf.b.dz+.18) ? partner : undefined;
+        if ((!slot && candidatesFor('side',item.assetId)) || (!shelf && candidatesFor('back',item.assetId))) continue;
+        // Leave a player-sized bay on the street-facing side, also on diagonal frontages.
+        const distance = Math.min((host.dx+.66)/Math.max(s,.001),(host.dz+.66)/Math.max(c,.001));
+        const work={x:x+Math.sin(yaw)*distance,z:z+Math.cos(yaw)*distance,dx:.6,dz:.6};
+        const bodies=[host,...(shelf?[shelf.b]:[]),...(slot?[slot.box]:[])];
+        if (bodies.some(b=>Math.abs(work.x-b.x)<b.dx+.6 && Math.abs(work.z-b.z)<b.dz+.6) ||
+          !clear(work.x,work.z,.6,.6,1.8,'approach')) continue;
+        if(!admit(bodies,[work]))continue;
+        workspaces.push(work);
+        reserveWork?.({...work});
+        add(item,host,yaw);
+        if(shelf)add(shelf.part,shelf.b,yaw);
+        if(slot)add(slot.item,slot.box,slot.angle);
+        break;
+      }
+    }
+    if (street || output.length) {
+      if(output.length < requested) notes.push(axes.length ? '沿街门面或操作位不足，未拆散其余整组设施' : '找不到对应街段，未散放设施');
+      return finish();
+    }
+  }
+
+  const district = paced && (corridor || !/树林|林间|树丛|林带|野花|草坡|花海|芦苇|荒野|雪坡|雪道|林地|山林|山脊|山谷|林缘|密林|forest|grove|riverbank|trail/i.test(zone.name));
+  if (orderedRoom || (directed || district) && pattern !== 'wall') {
     // A partition offered for this doorway is not another wall of cabinets.
     // Explicit pairs can still ask for this part as their working backdrop.
     const backRow = shelves.filter(c=>c.hosts || !valid.some(j=>j.portalOnly && j.assetId===c.assetId));
@@ -671,7 +798,12 @@ function solveZone(
     const metric = (i:number) => items.map(c=>c.dimensions[i]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
     const pitch = metric(0) + (island ? 1.55 : .95);
     const rowDepth = metric(2);
-    const frontage = plannedRoom && room ? indoorFrontage(room) : undefined;
+    const frontage = plannedRoom && room ? indoorFrontage(room) : district ? (b:FloorBox) => {
+      const r=Math.hypot(b.x,b.z);
+      const active=output.filter(s=>Math.hypot(b.x-s.position[0],b.z-s.position[1])<pitch*2.6);
+      const aligned=active.some(s=>Math.abs(b.x-s.position[0])<.05 || Math.abs(b.z-s.position[1])<.05);
+      return (aligned?2.5:0) - .20*r - (output.length && !active.length?1.65:0);
+    } : undefined;
     const stationRows = (axis:boolean, coarse:boolean, primary?:Furnishing): StationRow[] => {
       if (around) return islandRows(zone,around,pitch,rowDepth,coarse);
       const U = (axis ? width : depth)/2, V = (axis ? depth : width)/2;
@@ -743,7 +875,7 @@ function solveZone(
             const host = at(u,v,w,d);
             if (viewTarget && tall.some(b=>crossesFloorBox(b.x,b.z,b.dx,b.dz,[host.x,host.z],viewTarget))) continue;
             if (repeatsDetail(item,host.x,host.z) || repeatedPanel(item,host) || !clear(host.x,host.z,host.dx,host.dz,h)) continue;
-            const level = (b:FloorBox) => !directed || !!room || Math.abs(floor(b.x,b.z)-floor(host.x,host.z))<=.25;
+            const level = (b:FloorBox) => !district && !directed || !!room || Math.abs(floor(b.x,b.z)-floor(host.x,host.z))<=.25;
             const usable = (b:FloorBox) => level(b) && clear(b.x,b.z,b.dx,b.dz,1.8,'approach');
             let shelf: {item:Furnishing; box:FloorBox} | undefined;
             let work: FloorBox | undefined;
@@ -836,8 +968,8 @@ function solveZone(
     do {
       if (!placeRows(alongX,true)) break;
     } while(output.length<limit);
-    if (output.length<limit) placeRows(alongX,false);
-    if (!directed && !around && output.length<limit) placeRows(!alongX,false);
+    if (output.length<limit && (!district || output.length<Math.max(3,limit*.70))) placeRows(alongX,false);
+    if (!directed && !around && output.length<limit && (!district || output.length<Math.min(3,limit*.4))) placeRows(!alongX,false);
     if (around) {
       const sidesUsed=new Set(output.map(s=>s.rotationY)).size;
       if (sidesUsed<Math.min(3,limit)) notes.push('受朝向、净空或可用位置限制，围合只落在 '+sidesUsed+' 个方向');
@@ -1056,10 +1188,10 @@ function solveZone(
       ) < gap)) continue;
     }
     const face = facing(anchor?.x ?? x, anchor?.z ?? z);
-    let angle = trial >= 192 && trial % 2
+    let angle = paced && corridor ? face : trial >= 192 && trial % 2
       ? Math.round(face / (Math.PI / 2)) * (Math.PI / 2)
       : face + (fraction(n * .414213562) - .5) * (pattern === 'aisle' ? .24 : .62);
-    if (plantings.includes(item)) angle = pattern==='aisle' ? 0 : Math.round(face/(Math.PI/2))*(Math.PI/2);
+    if (plantings.includes(item)) angle = pattern==='aisle' || paced && fieldRow(zone.name) ? 0 : Math.round(face/(Math.PI/2))*(Math.PI/2);
     // An angled signature can be too wide for a strip along an aisle.
     if (plannedGround && corridor && item.signature && !output.length && trial>=128) angle = face;
     const yaw = item.fixed ? 0 : Math.atan2(Math.sin(angle), Math.cos(angle));

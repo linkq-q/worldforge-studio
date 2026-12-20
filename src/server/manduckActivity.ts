@@ -1,0 +1,197 @@
+import { manduckWaterTest, type ManduckZone } from '../shared/manduckPlan';
+import type { EditableMap } from '../shared/map';
+import type { FloorBox, Furnishing } from './manduckFurnish';
+
+export function fieldRow(label: string) {
+  return /(?:农田|田垄|蔬菜地|茶垄|梯田|果园|果林|果树|菜田|种植|农作|粮田|温室|葡萄|花圃|苗圃|茶园|茶畦|果蔬|麦垄|菜畦|瓜藤|玉米|orchard|vineyard|plantation|crop rows)/i.test(
+    label
+  );
+}
+
+export function rowCrop(label: string) {
+  return (
+    !/(?:车|筐|摊|笼|货|种子袋|采摘篮|推车|标牌|花盆)/.test(label) &&
+    /(?:畦|植株|垄|作物|藤架|葡萄|瓜架|棚架|篱架|玉米|稻田|麦田|果树|棉花田|蔬菜行|茶树|稻秧|果株|crop|planter bed|trellis|vine|corn stalk|fruit tree|tea bush)/i.test(
+      label
+    )
+  );
+}
+
+export function vehicle(label: string) {
+  return (
+    /(?:摩托|拖拉机|机动车|雪地车|叉车|轿车|卡车|皮卡车|汽车|三轮车|面包车|厢车|motorcycle|tractor|motorbike|truck|\bvan\b|automobile)/i.test(
+      label
+    ) && !/模型|售票|维修[台站]|玩具|停车棚/.test(label)
+  );
+}
+
+function planBounds(zone: ManduckZone, b: FloorBox) {
+  return (
+    Math.max(0, Math.min(zone.x + zone.width / 2, b.x + b.dx) - Math.max(zone.x - zone.width / 2, b.x - b.dx)) *
+    Math.max(0, Math.min(zone.z + zone.depth / 2, b.z + b.dz) - Math.max(zone.z - zone.depth / 2, b.z - b.dz))
+  );
+}
+
+/** Place whole stations against the area left by all earlier calls on this floor. */
+export function stationBudget(
+  map: EditableMap,
+  zone: ManduckZone,
+  candidates: Furnishing[],
+  physical: FloorBox[],
+  requested: number,
+  existing: number,
+  previous: number,
+  protectedSurface?: (x: number, z: number, dx: number, dz: number) => boolean
+) {
+  if (!requested) return 0;
+  const room = map.sceneMode === 'indoor',
+    crop = !room && fieldRow(zone.name);
+  // Exclude water and sports surfaces before estimating the area for sets.
+  // The final test still uses each model's full bounds, not this coarse grid.
+  const wet = !room && map.waterBodies.length ? manduckWaterTest(map).wet : undefined;
+  let usable = zone.width * zone.depth;
+  if (protectedSurface || wet) {
+    const cells = 12;
+    let dry = 0;
+    for (let i = 0; i < cells; i++)
+      for (let j = 0; j < cells; j++) {
+        const x = zone.x + ((i + 0.5) / cells - 0.5) * zone.width;
+        const z = zone.z + ((j + 0.5) / cells - 0.5) * zone.depth;
+        if (!wet?.(x, z) && !protectedSurface?.(x, z, 0.05, 0.05)) dry++;
+      }
+    usable *= dry / (cells * cells);
+  }
+  // Calibrated against ground-level furniture in the workshop and farm.
+  // Don't charge the whole district for a single roof or tall landmark.
+  const maxCover = room
+    ? Math.min(0.157, Math.max(0.115, zone.cover * 0.52))
+    : crop
+      ? 0.28
+      : Math.min(0.241, Math.max(0.17, zone.cover * 0.9));
+  const cost = physical.reduce((total, b) => {
+    if (b.ceiling !== undefined && b.ceiling > zone.y + 1.8) return total;
+    return total + Math.min(room ? 30 : protectedSurface ? 15 : 19, planBounds(zone, b));
+  }, 0);
+  const areaLeft = usable * maxCover - cost;
+  const size = candidates
+    .filter((s) => !s.companion && !s.backing && !s.portalOnly && s.role !== 'seat' && s.role !== 'detail')
+    .map((v) => v.dimensions[0] * v.dimensions[2])
+    .sort((a, b) => a - b);
+  const median = Math.max(3.8, Math.min(13, size[Math.floor(size.length * 0.5)] ?? 6));
+  const allowance =
+    median + (candidates.some((c) => c.backing) ? 1.8 : 0) + (candidates.some((c) => c.companion) ? 1 : 0);
+  const desired = Math.round(areaLeft / allowance);
+  const bySpace = Math.round(usable / (room ? 46 : crop ? 37 : 36)) - Math.max(previous, Math.floor(existing * 0.65));
+  const min =
+    previous || usable <= 16 || areaLeft <= 0 ? 0 : room ? Number(!existing) : Math.min(6, Math.ceil(usable / 104));
+  if (previous && !room && (crop || previous >= Math.ceil(usable / 68))) return 0;
+  if (previous && !room) return Math.max(0, Math.min(requested, bySpace, Math.ceil(desired * 0.75)));
+  return Math.min(requested, Math.max(min, Math.min(desired, bySpace)));
+}
+
+type PlanPoint = [number, number];
+export type StreetAxis = { a: PlanPoint; b: PlanPoint; width: number };
+export function streetAxes(line: PlanPoint[], width: number) {
+  const axes: StreetAxis[] = [];
+  let i = 0;
+  for (let j = 1; j < line.length; j++) {
+    const a = line[i],
+      b = line[j];
+    if (j === line.length - 1 || Math.hypot(b[0] - a[0], b[1] - a[1]) >= 9) {
+      axes.push({ a, b, width });
+      i = j;
+    }
+  }
+  return axes;
+}
+export interface AlongStreet {
+  x: number;
+  z: number;
+  yaw: number;
+  rank: number;
+}
+
+/** Trim polylines to one district, ignoring corridors that only graze the outside. */
+export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: number, depth: number) {
+  const rows: AlongStreet[] = [];
+  for (const { a, b, width } of axes) {
+    const vx = b[0] - a[0],
+      vz = b[1] - a[1],
+      length = Math.hypot(vx, vz);
+    if (length < pitch * 0.68) continue;
+    const ex = vx / length,
+      ez = vz / length;
+    let lo = 0,
+      hi = length;
+    for (const [x, c, r, t] of [
+      [a[0], zone.x, zone.width / 2, ex],
+      [a[1], zone.z, zone.depth / 2, ez]
+    ]) {
+      if (Math.abs(t) < 1e-8) {
+        if (Math.abs(x - c) > r) hi = -1;
+        continue;
+      }
+      const u = (c - r - x) / t,
+        v = (c + r - x) / t;
+      lo = Math.max(lo, Math.min(u, v));
+      hi = Math.min(hi, Math.max(u, v));
+    }
+    if (hi - lo < pitch * 0.6) continue;
+    const n = Math.min(30, Math.max(1, Math.floor((hi - lo + 0.6) / pitch)));
+    const base = (lo + hi) / 2;
+    for (const sign of [1, -1]) {
+      const nx = ez * sign,
+        nz = -ex * sign;
+      const yaw = Math.atan2(-nx, -nz);
+      for (let j = 0; j < n; j++) {
+        const k = j - (n - 1) / 2;
+        for (const extra of [0, 0.8, 1.6]) {
+          // The collision solver reserves the full rotated AABB, including on bends.
+          const retreat = Math.max(0.75, width * 0.5) + depth * 0.5 + 0.75 + Math.abs(ex * ez) * pitch + extra;
+          const x = a[0] + ex * (base + k * pitch) + nx * retreat,
+            z = a[1] + ez * (base + k * pitch) + nz * retreat;
+          if (Math.abs(x - zone.x) > zone.width / 2 - 0.4 || Math.abs(z - zone.z) > zone.depth / 2 - 0.4) continue;
+          rows.push({
+            x,
+            z,
+            yaw,
+            rank: 1.8 * extra + Math.abs(k) * 0.13 + Math.hypot(x, z) * 0.018 - 0.055 * (hi - lo)
+          });
+        }
+      }
+    }
+  }
+  return rows.sort((a, b) => a.rank - b.rank).slice(0, 180);
+}
+
+/** Runs of beds and trellises have a shared pitch. Move the entire run rather
+ * than giving each plant its own rotation or scattering partial stations. */
+export function plantingRows(zone: ManduckZone, model: Furnishing) {
+  const [w, , d] = model.dimensions,
+    span = Math.max(w, d),
+    pitch = Math.min(w, d) + 1.2;
+  const arrangements: Array<{ yaw: number; score: number; points: PlanPoint[] }> = [];
+  for (const alongX of [zone.width >= zone.depth, zone.width < zone.depth]) {
+    const yaw = w >= d === alongX ? 0 : Math.PI / 2;
+    if (yaw && model.fixed) continue;
+    const u = alongX ? zone.width : zone.depth,
+      v = alongX ? zone.depth : zone.width;
+    const extent = u / 2 - span / 2 - 0.25,
+      across = v / 2 - (pitch - 0.75) / 2 - 0.25;
+    if (extent < 0 || across < pitch / 2) continue;
+    const count = Math.min(12, Math.max(1, Math.ceil(extent)));
+    for (let i = 0; i <= count * 2; i++)
+      for (const from of [0, 0.5]) {
+        const side = extent * (i / count - 1);
+        const points: PlanPoint[] = [];
+        for (let j = -5; j <= 5; j++) {
+          const along = pitch * (j + from);
+          if (Math.abs(along) > across) continue;
+          points.push([zone.x + (alongX ? side : along), zone.z + (alongX ? along : side)]);
+        }
+        const radius = Math.hypot(zone.x + (alongX ? side : 0), zone.z + (alongX ? 0 : side));
+        arrangements.push({ yaw, score: radius, points });
+      }
+  }
+  return arrangements;
+}

@@ -1,0 +1,187 @@
+import { expect, it } from 'vitest';
+import { createEmptyMap, type MapAsset } from '../src/shared/map';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import type { ManduckZone } from '../src/shared/manduckPlan';
+import { furnishZone, type Furnishing, type FloorBox } from '../src/server/manduckFurnish';
+import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+
+const zone: ManduckZone = {
+  id: 'court',
+  name: '集市',
+  x: 0,
+  z: 0,
+  width: 50,
+  depth: 42,
+  y: 0,
+  target: [12, 24, 2],
+  cover: 0.22
+};
+const bazaar = () => {
+  const map = createEmptyMap('街市', 'street', [60, 16, 60]);
+  map.guides = [
+    {
+      id: 'walkway',
+      name: '步道',
+      points: [
+        [-21, -7],
+        [21, -7]
+      ],
+      width: 4,
+      curve: 'polyline',
+      closed: false,
+      tags: []
+    },
+    {
+      id: 'exit',
+      name: '出口',
+      points: [
+        [15, 8],
+        [15, 24]
+      ],
+      width: 3,
+      curve: 'polyline',
+      closed: false,
+      tags: []
+    }
+  ];
+  return map;
+};
+const stall: Furnishing = { assetId: 'host', dimensions: [3, 2, 2], role: 'host' };
+const back: Furnishing = { assetId: 'wall', dimensions: [2.5, 1.8, 1], backing: true, hosts: ['host'] };
+const seat: Furnishing = {
+  assetId: 'seat',
+  dimensions: [0.65, 0.95, 0.7],
+  companion: true,
+  role: 'seat',
+  hosts: ['host']
+};
+const checks = { explicitCount: true, limitRepeats: true, cadence: true };
+it('faces a named street with a complete shop, skips an infeasible set and never falls back to random spots', () => {
+  const reports: string[] = [],
+    work: FloorBox[] = [];
+  const run = (along: string, goods: Furnishing[], stock = 12) =>
+    furnishZone(
+      bazaar(),
+      { ...zone, name: '葡萄园商街' },
+      goods,
+      [],
+      'street',
+      8,
+      0,
+      [28, 28],
+      stock,
+      (b) => work.push(b),
+      (m) => reports.push(m),
+      { ...checks, along }
+    );
+  const placed = run('walkway', [stall, back, seat]);
+  const fronts = placed.filter((s) => s.assetId === 'host');
+  expect(fronts.length).toBeGreaterThanOrEqual(2);
+  expect(placed.filter((s) => s.assetId === 'seat')).toHaveLength(fronts.length);
+  expect(placed.filter((s) => s.assetId === 'wall')).toHaveLength(fronts.length);
+  expect(work).toHaveLength(fronts.length);
+  for (const {
+    position: [, z],
+    rotationY
+  } of fronts) {
+    expect(Math.abs(z + 7)).toBeGreaterThan(3);
+    expect(Math.abs(z + 7)).toBeLessThan(6);
+    expect(Math.cos(rotationY)).toBeCloseTo(Math.sign(-7 - z));
+  }
+  expect(run('unknown', [stall])).toEqual([]);
+  expect(run('walkway', [stall, back], 0)).toEqual([]);
+  expect(run('walkway', [stall, { ...back, role: 'structure' }])).toEqual([]);
+  expect(run('walkway', [stall, { ...seat, remaining: 0 }])).toEqual([]);
+  expect(reports.join('')).toContain('街');
+});
+it('uses the real AABBs for a diagonal street, preserving the front work spot', () => {
+  const map = bazaar();
+  map.guides[0].points = [
+    [-20, -14],
+    [20, 6]
+  ];
+  const bounds: FloorBox[] = [],
+    work: FloorBox[] = [];
+  const placed = furnishZone(
+    map,
+    zone,
+    [stall, { ...seat, dimensions: [0.8, 0.8, 1.2], role: 'prop' }],
+    bounds,
+    'street',
+    5,
+    0,
+    [28, 28],
+    0,
+    (b) => work.push(b),
+    undefined,
+    { ...checks, along: 'walkway' }
+  );
+  const hosts = placed.filter((s) => s.assetId === 'host');
+  expect(hosts.length).toBeGreaterThanOrEqual(1);
+  expect(work).toHaveLength(hosts.length);
+  for (const { rotationY } of hosts) expect(Math.abs(Math.sin(rotationY))).toBeCloseTo(1 / Math.sqrt(5));
+  for (const [i, b] of bounds.entries())
+    for (const c of [...bounds.slice(i + 1), ...work]) {
+      expect(Math.abs(b.x - c.x) >= b.dx + c.dx - 0.001 || Math.abs(b.z - c.z) >= b.dz + c.dz - 0.001).toBe(true);
+    }
+});
+it('keeps repeated crops in contiguous rows, does not turn a spare cart into a crop', () => {
+  const map = bazaar();
+  const vine = { ...stall, dimensions: [5, 2, 1.5] as [number, number, number], planting: true };
+  const other = { ...stall, assetId: 'cart' };
+  const run = (goods: Furnishing[]) =>
+    furnishZone(map, zone, goods, [], 'field', 8, 0, [28, 28], 0, undefined, undefined, checks);
+  const placed = run([vine, other]);
+  expect(placed.length).toBeGreaterThanOrEqual(2);
+  expect(placed.length).toBeLessThanOrEqual(4);
+  expect(new Set(placed.map((s) => s.assetId))).toEqual(new Set(['host']));
+  const steps = placed
+    .slice(1)
+    .map((s, i) => Math.hypot(s.position[0] - placed[i].position[0], s.position[1] - placed[i].position[1]));
+  expect(steps.every((n) => Math.abs(n - 2.7) < 0.01)).toBe(true);
+  expect(run([{ ...vine, remaining: 1 }, other])).toEqual([]);
+  expect(run([other])).toEqual([]);
+});
+it('budgets the whole floor across compose calls, keeps one truck and protects the reserved district', () => {
+  const map = createEmptyMap('田间节', 'farm', [60, 16, 60]);
+  const items = ['拖拉机', '农具架', '打谷机', '菜摊', '棚架', '小木亭'].map(
+    (name, i): MapAsset => ({
+      id: 'f' + i,
+      name,
+      tags: [],
+      prompt: name,
+      mode: 'voxel',
+      createdAt: 1,
+      updatedAt: 1,
+      modelJson: { nodes: [{ id: 'item', mesh: { type: 'box', params: { width: 3, depth: 2, height: 2 } } }] },
+      colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 1, fallbackUsed: false }
+    })
+  );
+  const levelDesign = JSON.stringify({
+    idea: '展示场和空坝',
+    zones: [
+      ['hall', '展示场', [7, 4, 22, 18], 0, [5, 34, 1], 24],
+      ['open', '休息', [-17, 4, 18, 18], 0, [3, 8, 0], 18]
+    ],
+    clear: ['open'],
+    watch: [0, 5, 7],
+    routes: [['main', 'fast', 'hall', 'open'], ['side', 'hide', 'hall', 'open']]
+  });
+  const src =
+    "function plan(api){const items=['f0','f1','f2','f3','f4','f5'];for(let n=0;n<3;n++)api.compose([{zone:'hall',items,pattern:'yard',count:30},{zone:'open',items,pattern:'yard',count:4}])}";
+  const r = executeMapCodePlan(src, map, items, {
+    scope: 'scene',
+    promptMode: 'main',
+    legacyApis: false,
+    requestMode: 'generate',
+    manduckIntent: '田间节',
+    levelDesign,
+    spatialPolicy: 'diagnose'
+  });
+  const objects = applyMapOperations(map, r.operations).objects;
+  expect(objects.length).toBeGreaterThan(2);
+  expect(objects.every((o) => o.transform.position[0] >= -4)).toBe(true);
+  expect(objects.filter((o) => o.assetId === 'f0').length).toBeLessThanOrEqual(1);
+  expect(objects.length).toBeLessThanOrEqual(11);
+  expect(r.diagnostics?.some((d) => d.message.includes('预留空间'))).toBe(true);
+});
