@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createGlassDrawPool } from './mapGlassQuality';
+import { indoorDaylight } from './manduckIndoorDaylight';
 import { RenderStyleManager } from '@voxel-studio/render-runtime';
 import { configureSunLight, configureOutdoorSunLight } from './lighting';
 import { OutdoorAtmosphereRuntime } from './outdoorAtmosphereRuntime';
@@ -83,7 +84,7 @@ export interface RenderSchemeTargets {
   hdriSky: Pick<HdriSkyController, 'apply' | 'clear'>;
   volumetricLight?: Pick<VolumetricLightRuntime, 'apply' | 'clear'>;
   rendered: (Pick<RenderedMap, 'setGrassStyle' | 'setLightingTimeOfDay'>
-    & Partial<Pick<RenderedMap, 'group' | 'objectGroups' | 'modelsRoot' | 'setColorPalette' | 'setSceneArt'>>) | null;
+    & Partial<Pick<RenderedMap, 'group' | 'objectGroups' | 'modelsRoot' | 'setColorPalette' | 'setSceneArt' | 'setIndoorDaylight'>>) | null;
   map?: EditableMap | null;
   updateLighting(): void;
 }
@@ -214,6 +215,8 @@ export class RenderSceneRuntime {
       this.map,
       this.rendered?.getActiveLightingBounds?.() ?? undefined
     );
+    // Keep dragging the editable sun live after the weather pass restores its base.
+    if (!this.currentScheme && indoorDaylight(this.map)) this.baseSunPosition.copy(this.sunLight.position);
   }
 
   /**
@@ -562,6 +565,7 @@ function rainUnit(sequence: number, salt: number): number {
  */
 export function applyRenderScheme(targets: RenderSchemeTargets, scheme: RenderScheme | null): void {
   const { scene, renderer, sunLight, hemisphereLight, styleManager, adapter, hdriSky } = targets;
+  targets.rendered?.setIndoorDaylight?.(!scheme);
   targets.rendered?.setSceneArt?.(null);
   targets.rendered?.setColorPalette?.(null);
   adapter.resetScopedCapabilities();
@@ -579,6 +583,13 @@ export function applyRenderScheme(targets: RenderSchemeTargets, scheme: RenderSc
     hemisphereLight.intensity = 1.6;
     sunLight.color.set(0xfff0ce);
     sunLight.intensity = 2.5;
+    const daylight = indoorDaylight(targets.map);
+    if (daylight) {
+      const warm = daylight === 'warm-workshop', clean = daylight === 'clean-daylight';
+      sunLight.color.set(clean ? 0xfff4de : warm ? 0xffdfa9 : 0xffecd1);
+      sunLight.intensity = clean ? 2.2 : warm ? 2.93 : 2.68;
+      hemisphereLight.intensity *= clean ? .88 : .92;
+    }
     configureRendererOutput(renderer, applySceneLightingContext(targets, 'noon', 1));
     adapter.applyColorGrade({ recipe: 'neutral' });
     adapter.applyPostQuality({ bloom: 'off', ssao: 'off', depthOfField: 'off' });

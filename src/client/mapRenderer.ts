@@ -3,6 +3,7 @@ import { structureMesh, structureTile } from './structureSurface';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { createRoomCutaway } from './roomCutaway';
+import { buildIndoorSkylights, indoorDaylight, indoorWindowPanes, indoorWindowSky } from './manduckIndoorDaylight';
 import { createGlassQualityControl } from './mapGlassQuality';
 import { mapOceanCoast, sampleCoastGrid, type CoastGrid, type OceanCoastField } from '../shared/oceanCoast';
 import {
@@ -144,6 +145,7 @@ export interface RenderedMap {
   setSandFlowStrength: (strength: number) => void;
   setRoomWallDisplayMode: (mode: RoomWallDisplayMode, camera: THREE.Camera) => void;
   setLightingTimeOfDay: (timeOfDay: VisualTimeOfDay) => void;
+  setIndoorDaylight?: (enabled: boolean) => void;
   setLightingQuality: (quality: number) => void;
   setLightingSoloObjectId: (objectId: string | null) => void;
   setLightingHelpersVisible: (visible: boolean) => void;
@@ -366,6 +368,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   // Only the new room presets opt into luminous glazing on actual window objects.
   const presetRoom = map.sceneMode==='indoor' && !!map.lighting.indoorPreset &&
     map.lighting.indoorPreset!=='workshop' && !map.renderSchemeId;
+  const daylight = indoorDaylight(map);
   const litWindows = new Set(presetRoom
     ? map.room?.openings.filter(o=>o.kind==='window').map(o=>o.id) : []);
   const instancing = await buildMapPrimitiveBatches(map.objects.flatMap((object) => {
@@ -381,8 +384,19 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     scene: options.scene ?? new THREE.Scene(),
     renderer: options.renderer,
     modelsRoot,
-    materialTagPolicy: map.materialTagPolicy
+    materialTagPolicy: map.materialTagPolicy,
+    indoorDaylight: !!daylight
   });
+  const dayPanes = daylight && indoorWindowPanes(daylight, instancing.getBatchMeshes());
+  const windowSky = daylight && roomShell && indoorWindowSky(map,roomShell.surfaceGroups,daylight);
+  let wallMode:RoomWallDisplayMode = 'full';
+  let useDaylight = !!daylight, windowIntensity = .42;
+  function updateDaylight() {
+    dayPanes?.update(useDaylight, windowIntensity);
+    windowSky?.(useDaylight,windowIntensity,wallMode);
+    roomShell?.skylights?.(useDaylight, windowIntensity);
+  }
+  updateDaylight();
   const primitiveBatchFinishedAt = performance.now();
   const paletteMaterials = new PaletteMaterialRuntime(
     instancing.runtimeIndex,
@@ -545,11 +559,20 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     setRoomWallDisplayMode: (mode, camera) => {
       roomShell?.setDisplayMode(mode, camera);
       cutaway?.update(mode === 'cutaway');
+      wallMode = mode;
+      windowSky?.(useDaylight,windowIntensity,mode);
+      roomShell?.skylights?.(useDaylight, windowIntensity);
+    },
+    setIndoorDaylight: enabled => {
+      useDaylight = enabled && !!daylight;
+      updateDaylight();
     },
     setLightingTimeOfDay: (value) => {
       artTimeOfDay = value;
       localLights.setTimeOfDay(value);
-      instancing.setWindowLight(value==='night' ? .06 : value==='evening' ? .22 : value==='morning' ? .34 : .42);
+      windowIntensity = value==='night' ? .06 : value==='evening' ? .22 : value==='morning' ? .34 : .42;
+      instancing.setWindowLight(windowIntensity);
+      updateDaylight();
     },
     setLightingQuality: (value) => {
       artQuality = value;
@@ -602,6 +625,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       paletteMaterials.clear();
       grass?.dispose();
       contacts?.dispose();
+      dayPanes?.dispose();
       instancing.dispose();
       sandFlow.snowSurface.dispose();
       sandFlow.sandSurface.dispose();
@@ -613,6 +637,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
 }
 
 interface RoomShellRender {
+  skylights?: ReturnType<typeof buildIndoorSkylights>;
   group: THREE.Group;
   surfaceGroups: Map<RoomSurface, THREE.Group>;
   setDisplayMode(mode: RoomWallDisplayMode, camera: THREE.Camera): void;
@@ -636,6 +661,7 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
     group.add(surfaceGroup);
   }
 
+  let skylights: ReturnType<typeof buildIndoorSkylights>;
   for (const segment of buildRoomShellSegments(map)) {
     const finish = activeInteriorSurfaceFinish(map.interiorArtDirection, segment.surface);
     const glass = finish?.recipe === 'glass.panel';
@@ -676,6 +702,8 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
       shadowMesh.castShadow = true;
       shadowMesh.receiveShadow = false;
       shadowShell.add(shadowMesh);
+      const daylight = segment.surface==='ceiling' && indoorDaylight(map);
+      if (daylight) skylights = buildIndoorSkylights(map,daylight,surfaceGroups.get('ceiling')!,shadowMesh);
     }
   }
 
@@ -717,7 +745,7 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
     }
   };
   setDisplayMode('full', new THREE.PerspectiveCamera());
-  return { group, surfaceGroups, setDisplayMode };
+  return { group, surfaceGroups, setDisplayMode, skylights };
 }
 
 // Unit-height slab in the segment's normalised space, so the shared scale/half-height logic still applies.

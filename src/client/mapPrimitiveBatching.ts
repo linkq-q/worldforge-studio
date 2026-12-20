@@ -32,6 +32,7 @@ export interface MapPrimitiveBatchInput {
 }
 
 export interface MapPrimitiveBatchOptions {
+  indoorDaylight?: boolean;
   scene: THREE.Scene;
   renderer?: THREE.WebGLRenderer;
   modelsRoot: THREE.Group;
@@ -162,6 +163,7 @@ export async function buildMapPrimitiveBatches(
       applyCoplanarDepthLayer(material, source);
       applyBaseRecipe(material, baseRecipe, mesh, effectRuntime, surfaceBindings);
       applyAuthoredMaterial(material, baseRecipe?.materialId);
+      if (baseRecipe?.windowTrim) material.userData.daylightTrim=true;
       const finish=getMandalaMaterial(baseRecipe?.paintedMetal);
       if (finish && material instanceof THREE.MeshStandardMaterial && !material.envMap) {
         material.metalness=finish.metalness ?? material.metalness;
@@ -202,7 +204,7 @@ export async function buildMapPrimitiveBatches(
 
   for (const input of inputs) {
     objectGroups.set(input.objectId, input.objectGroup);
-    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow, input.indoorMetal);
+    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.indoorMetal);
     await yieldIfNeeded();
     preparedTemplates.add(template);
     const batchableNodeIds = new Set<string>();
@@ -345,7 +347,7 @@ async function takeTemplate(
   templates: Map<string, Promise<PreparedTemplate>>,
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
-  litWindow=false,
+  litWindow:boolean|'daylight'=false,
   indoorMetal=false
 ): Promise<PreparedTemplate> {
   const key=asset.id+(litWindow ? ':window' : '')+(indoorMetal ? ':paint' : '');
@@ -382,7 +384,7 @@ async function prepareTemplate(
   asset: MapAsset,
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
-  litWindow:boolean,
+  litWindow:boolean|'daylight',
   indoorMetal:boolean
 ): Promise<PreparedTemplate> {
   const modelJson = enforceReadableFoliageColors(asset.modelJson);
@@ -417,6 +419,10 @@ async function prepareTemplate(
       delete part.materialTagRequiresRuntimeStandalone;
       part.materialTagBaseRecipe={key:'manduck:window:'+tint,windowGlass:tint};
       continue;
+    }
+    if (litWindow==='daylight' && mat?.materialId==='mandala-alchemy-wood-walnut') {
+      const recipe = part.materialTagBaseRecipe ?? {};
+      part.materialTagBaseRecipe = { ...recipe, key: `${recipe.key ?? 'default'}:window-trim`, windowTrim:true };
     }
     const finish = getMandalaMaterial(part.mesh?.material.materialId);
     if (finish) {

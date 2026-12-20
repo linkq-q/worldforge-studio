@@ -174,6 +174,8 @@ export function isIndoorLightingPreset(value: unknown): value is ManduckIndoorPr
 
 export interface MapLighting {
   indoorPreset?: 'workshop' | ManduckIndoorPreset;
+  /** Only new rooms with real windows opt in. Never infer this when loading an older preset. */
+  indoorDaylight?: true;
   sunPosition: Vec3;
   /** Opt-in stable point-light slots; absent retains legacy camera-selected lighting. */
   pointLightBudget?: number;
@@ -2122,6 +2124,8 @@ function normalizeLighting(input: Partial<MapLighting> | undefined): MapLighting
   return {
     sunPosition: validVec3(input?.sunPosition, DEFAULT_SUN_POSITION),
     ...(isIndoorLightingPreset(input?.indoorPreset) ? {indoorPreset:input.indoorPreset} : {}),
+    ...(input?.indoorDaylight === true && isIndoorLightingPreset(input.indoorPreset) && input.indoorPreset !== 'workshop'
+      ? { indoorDaylight: true as const } : {}),
     ...(typeof input?.pointLightBudget === 'number' && Number.isFinite(input.pointLightBudget)
       ? { pointLightBudget: clamp(Math.round(input.pointLightBudget), 1, MAX_MAP_POINT_LIGHT_BUDGET) }
       : {})

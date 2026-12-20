@@ -1,4 +1,4 @@
-import { ROOM_SURFACES, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
+import { DEFAULT_SUN_POSITION, ROOM_SURFACES, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
 import type { MapOperation } from '../shared/mapOperations';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { INTERIOR_SURFACE_RECIPES, type InteriorArtDirectionInput, type SurfaceFinishRecipe } from '../shared/interiorArtDirection';
@@ -72,6 +72,18 @@ function roomFinishes(theme: ManduckIndoorPreset, description: string) {
   return {floor,ceiling,north,south:wall,east:wall,west:wall};
 }
 
+// A ceiling aperture needs a daylight brief and at least one genuine exterior opening.
+// Keep theatre, underwater and explicit night settings intact even if the generated
+// script supplied ornamental windows. "Slightly dim" alone is not a veto.
+function wantsDaylight(map: EditableMap, prompt: string, operations: readonly MapOperation[]) {
+  const description=map.name+' '+prompt;
+  if (/(?:无|禁(?:止)?|不要|不设|不开|不留|没有|不加|不允许|封死|封闭)(?:任何|设置|开|加|留)?(?:天|侧|外|高|顶|落地)?窗|无自然光|无日照|不要阳光|避光|夜景|深夜|雨夜|夜晚|夜间|夜幕|午夜|星夜|夜场|黑夜|暗厅|黑箱|全封闭|地下室|地窖|酒窖|潜水舱|海底|深海|水下|太空|空间站|星舰|剧院|剧场|戏院|电影院|天文馆|windowless|no (?:skylights?|windows?|sunlight)|\b(?:night|midnight|underwater|submarine|cellar|theater|theatre)\b/i.test(description)) return false;
+  if (operations.some(op=>op.type==='sun.set') || map.lighting.sunPosition.some((v,i)=>v!==DEFAULT_SUN_POSITION[i])) return false;
+  let openings=map.room!.openings;
+  for (const op of operations) if (op.type==='room.set' && op.room.openings) openings=op.room.openings;
+  return openings.some(o=>o.kind==='window');
+}
+
 export function manduckIndoorLighting(map: EditableMap, prompt: string, operations: readonly MapOperation[]): MapOperation[] {
   if (map.sceneMode !== 'indoor' || !map.room || map.confirmedAt != null || map.objects.length ||
       map.renderSchemeId || map.interiorArtDirection || map.lighting.indoorPreset ||
@@ -88,8 +100,14 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   // The editor multiplies procedural colours by the box tint; avoid applying
   // the empty scene's brown tint a second time to the ceramic or plaster.
   const colors = Object.fromEntries(ROOM_SURFACES.filter(side=>!surfaces[side].materialId).map(side=>[side,'#ffffff']));
+  const daylight=surfaces.ceiling.recipe!=='glass.panel' && wantsDaylight(map,prompt,operations);
+  // Persist the real editable sun. A later user move remains authoritative.
+  const sun:MapOperation[] = daylight ? [
+    {type:'sun.set',point:[-8.55,31+map.room.size[1]*.35,theme==='clean-daylight' ? 7.6 : 8.85]}
+  ] : [];
   return [
-    {type:'map.update', lighting:{indoorPreset:theme}, colors},
+    {type:'map.update', lighting:{indoorPreset:theme,...(daylight ? {indoorDaylight:true} : {})}, colors},
+    ...sun,
     {type:'interior.art-direction.set',artDirection:{
       ...prior, surfaces, palette:surfaces.west.palette, finishSettings:{...prior?.finishSettings,uniformWalls:false}
     }}
