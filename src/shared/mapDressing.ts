@@ -66,18 +66,20 @@ const covers = (b: Aabb, x: number, z: number) => b.min[0] <= x && b.max[0] >= x
 
 // Require real raised edges on at least three sides of the low support.
 // Standing in front of a vertical back panel is not "inside".
-function recessed(g: Geometry, site: Site, fourSides = false) {
+function recessed(g: Geometry, site: Site, fourSides = false, floor?: Aabb) {
+  // A wide trough can have its sides several metres away. Only extend the
+  // search as far as the actual supporting panel and a narrow rim.
   const { x, y, z } = site;
   let edges = 0;
   for (const b of g.parts) {
     if (b.max[1] <= y + 0.04 || b.min[1] > y + 0.24) continue;
     if (z > b.min[2] && z < b.max[2]) {
-      if (b.min[0] >= x && b.min[0] - x < 1.5) edges |= 1;
-      if (b.max[0] <= x && x - b.max[0] < 1.5) edges |= 2;
+      if (b.min[0] >= x && (b.min[0] - x < 1.5 || (floor && b.min[0] <= floor.max[0] + 0.2))) edges |= 1;
+      if (b.max[0] <= x && (x - b.max[0] < 1.5 || (floor && b.max[0] >= floor.min[0] - 0.2))) edges |= 2;
     }
     if (x > b.min[0] && x < b.max[0]) {
-      if (b.min[2] >= z && b.min[2] - z < 1.5) edges |= 4;
-      if (b.max[2] <= z && z - b.max[2] < 1.5) edges |= 8;
+      if (b.min[2] >= z && (b.min[2] - z < 1.5 || (floor && b.min[2] <= floor.max[2] + 0.2))) edges |= 4;
+      if (b.max[2] <= z && (z - b.max[2] < 1.5 || (floor && b.max[2] >= floor.min[2] - 0.2))) edges |= 8;
     }
     if (edges === 15 || (!fourSides && [7, 11, 13, 14].includes(edges))) return true;
   }
@@ -119,7 +121,7 @@ function joinedBoards(parts: Geometry['parts'], scale: Vec3, child: Vec3) {
   return joined;
 }
 
-function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number) {
+function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, lowDeck: boolean) {
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
   const [w, h, d] = child;
@@ -158,7 +160,7 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
     const y = p.max[1] * sy;
     if (at === 'seat') return y >= 0.23 && y <= 1.12 && (y <= 0.72 || y < height(bounds) * sy - 0.08);
     if (at === 'inside') return y > 0.015 && y < height(bounds) * sy - 0.05;
-    return y >= 0.28 && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
+    return y >= (lowDeck ? 0.2 : 0.28) && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
   });
   const score = (p: Aabb) => {
     const y = p.max[1] * sy,
@@ -188,7 +190,11 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
     );
     for (const [i, j] of positions) {
       const site = { x: x0 + i * u, y: p.max[1], z: z0 + j * v };
-      if (at === 'inside' && !recessed(g, site)) continue;
+      if (at === 'inside') {
+        if (!recessed(g, site, false, p)) continue;
+        // Keep the entrance axis usable on full-size, walk-in shells.
+        if (width(p) * sx >= 4 && depth(p) * sz >= 2.4 && Math.abs(site.x - x0) * sx < w / 2 + 0.65) continue;
+      }
       // A bowl has a horizontal bottom too. It is only a candidate for
       // deliberate recess placement, not a spare stretch of countertop.
       if (at === 'top' && recessed(g, site, true)) continue;
@@ -211,6 +217,7 @@ function solver(map: EditableMap, seed: number) {
     .filter((g) => g.tags?.includes('route'))
     .map((g) => ({ line: mapGuidePolyline(g), half: g.width / 2 }));
   const cache = new Map<string, Geometry>();
+  const contents = new Map<string, Site[]>();
   const geometry = (asset: MapAsset) => {
     let result = cache.get(asset.id);
     if (!result) {
@@ -258,93 +265,113 @@ function solver(map: EditableMap, seed: number) {
     if (old && !previous) return;
     const scale = previous?.scale[0] ?? natural;
     const sizes = !old && info.decor ? [scale, scale * 0.8, scale * 0.62] : [scale];
-    for (const size of sizes) {
-      const w = width(b) * size,
-        d = depth(b) * size,
-        h = height(b) * size;
-      if (Math.max(w, d, h) > (info.at === 'under' ? 1.95 : 1.5) || w * d > 2.2 || Math.min(w, h, d) < 0.02) continue;
-      const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
-        dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
-      for (const s of sites(g, info.at, [w, h, d], world, draw)) {
-        let x = ox + s.x * sx * cos + s.z * sz * sin,
-          z = oz + s.z * sz * cos - s.x * sx * sin,
-          y = oy + s.y * sy;
-        if (
-          old &&
-          previous &&
-          Math.hypot(x - previous.position[0], y - previous.position[1], z - previous.position[2]) < 0.12
-        )
-          continue;
-        const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
-        if (info.at === 'under') {
-          const radius = Math.hypot(dx, dz);
+    const lowDeck =
+      info.at === 'top' && !!(model.tags?.includes('carry-top') || model.libraryMetadata?.tags?.includes('carry-top'));
+    // Try the original heading first. A quarter turn can fit a long item on
+    // a narrow shelf, but not under a nonuniformly scaled parent.
+    const canTurn =
+      (info.at === 'top' || info.at === 'inside') &&
+      item.libraryMetadata?.rotation !== 'fixed' &&
+      Math.abs(width(b) - depth(b)) > 0.01 &&
+      Math.abs(sx - sz) < 1e-4;
+    const placed = contents.get(host.id) ?? [];
+    for (const size of sizes)
+      for (const turn of canTurn ? [false, true] : [false]) {
+        const w = (turn ? depth(b) : width(b)) * size,
+          d = (turn ? width(b) : depth(b)) * size,
+          h = height(b) * size;
+        if (Math.max(w, d, h) > (info.at === 'under' ? 1.95 : 1.5) || w * d > 2.2 || Math.min(w, h, d) < 0.02) continue;
+        const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
+          dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
+        const candidates = sites(g, info.at, [w, h, d], world, draw, lowDeck);
+        const spread =
+          placed.length &&
+          (info.at === 'top' || info.at === 'inside') &&
+          Math.max(width(g.localBounds) * sx, depth(g.localBounds) * sz) > 6;
+        const distance = (s: Site) => Math.min(...placed.map((p) => Math.hypot((p.x - s.x) * sx, (p.z - s.z) * sz)));
+        const allowed = spread ? [...candidates].sort((a, b) => distance(b) - distance(a)) : candidates;
+        for (const s of allowed) {
+          let x = ox + s.x * sx * cos + s.z * sz * sin,
+            z = oz + s.z * sz * cos - s.x * sx * sin,
+            y = oy + s.y * sy;
           if (
-            map.spawnPoints.some((p) => Math.abs(p[1] - y) < 1.8 && Math.hypot(x - p[0], z - p[2]) < radius + 1.1) ||
-            lanes.some(({ line, half }) =>
-              line.some((q, j) => j > 0 && squaredDistanceToSegment([x, z], line[j - 1], q) < (half + radius) ** 2)
+            old &&
+            previous &&
+            Math.hypot(x - previous.position[0], y - previous.position[1], z - previous.position[2]) < 0.12
+          )
+            continue;
+          const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
+          if (info.at === 'under') {
+            const radius = Math.hypot(dx, dz);
+            if (
+              map.spawnPoints.some((p) => Math.abs(p[1] - y) < 1.8 && Math.hypot(x - p[0], z - p[2]) < radius + 1.1) ||
+              lanes.some(({ line, half }) =>
+                line.some((q, j) => j > 0 && squaredDistanceToSegment([x, z], line[j - 1], q) < (half + radius) ** 2)
+              )
+            )
+              continue;
+          }
+          if (info.at === 'under' && s.y === 0) {
+            if (Math.abs(ground - oy) > 0.16 || isNearWater(map, x, z, Math.hypot(dx, dz))) continue;
+            y = ground;
+          }
+          if (
+            y < ground - 0.025 ||
+            y + h > frame.maxY ||
+            x - dx < frame.minX ||
+            x + dx > frame.maxX ||
+            z - dz < frame.minZ ||
+            z + dz > frame.maxZ
+          )
+            continue;
+          if (map.room && y + h > map.room.position[1] + map.room.size[1] - map.room.wallThickness) continue;
+          if (
+            [-dx, dx].some((u) =>
+              [-dz, dz].some((v) =>
+                map.room
+                  ? !roomContainsPoint(map.room, x + u, z + v, 0.03)
+                  : sampleTerrainHeight(map, x + u, z + v) > y + 0.025 ||
+                    (info.at === 'under' && !s.y && sampleTerrainHeight(map, x + u, z + v) < y - 0.05)
+              )
             )
           )
             continue;
-        }
-        if (info.at === 'under' && s.y === 0) {
-          if (Math.abs(ground - oy) > 0.16 || isNearWater(map, x, z, Math.hypot(dx, dz))) continue;
-          y = ground;
-        }
-        if (
-          y < ground - 0.025 ||
-          y + h > frame.maxY ||
-          x - dx < frame.minX ||
-          x + dx > frame.maxX ||
-          z - dz < frame.minZ ||
-          z + dz > frame.maxZ
-        )
-          continue;
-        if (map.room && y + h > map.room.position[1] + map.room.size[1] - map.room.wallThickness) continue;
-        if (
-          [-dx, dx].some((u) =>
-            [-dz, dz].some((v) =>
-              map.room
-                ? !roomContainsPoint(map.room, x + u, z + v, 0.03)
-                : sampleTerrainHeight(map, x + u, z + v) > y + 0.025 ||
-                  (info.at === 'under' && !s.y && sampleTerrainHeight(map, x + u, z + v) < y - 0.05)
-            )
-          )
-        )
-          continue;
-        const local: Aabb = {
-          min: [s.x - w / 2 / sx, (y - oy + 0.003) / sy, s.z - d / 2 / sz],
-          max: [s.x + w / 2 / sx, (y - oy + h + 0.01) / sy, s.z + d / 2 / sz]
-        };
-        if (g.parts.some((p) => intersects(local, p))) continue;
-        const inset = info.decor && s.y > 0 ? Math.min(0.035, h * 0.08) : 0;
-        const box: MapObjectAabb = {
-          objectId: '',
-          min: [x - dx, y - inset, z - dz],
-          max: [x + dx, y + h - inset, z + dz]
-        };
-        let taken = false;
-        for (const p of blockers.values()) {
-          if (p.objectId !== host.id && p.objectId !== old?.id && intersects(box, p, 0.03)) {
-            taken = true;
-            break;
+          const local: Aabb = {
+            min: [s.x - w / 2 / sx, (y - oy + 0.003) / sy, s.z - d / 2 / sz],
+            max: [s.x + w / 2 / sx, (y - oy + h + 0.01) / sy, s.z + d / 2 / sz]
+          };
+          if (g.parts.some((p) => intersects(local, p))) continue;
+          const inset = info.decor && s.y > 0 ? Math.min(0.035, h * 0.08) : 0;
+          const box: MapObjectAabb = {
+            objectId: '',
+            min: [x - dx, y - inset, z - dz],
+            max: [x + dx, y + h - inset, z + dz]
+          };
+          let taken = false;
+          for (const p of blockers.values()) {
+            if (p.objectId !== host.id && p.objectId !== old?.id && intersects(box, p, 0.03)) {
+              taken = true;
+              break;
+            }
           }
+          if (taken) continue;
+          const child = old ? { ...old } : createMapObject(item.name, item.id);
+          child.parentId = host.id;
+          child.designGroupId = host.designGroupId;
+          child.heightMode = 'fixed';
+          child.transform = {
+            position: [s.x, (y - inset - oy) / sy, s.z],
+            rotation: [0, turn ? Math.PI / 2 : 0, 0],
+            scale: [size / sx, size / sy, size / sz],
+            size: [1, 1, 1]
+          };
+          child.dressing = { ...info, stamp: detailStamp(child) };
+          placed.push(s);
+          contents.set(host.id, placed);
+          blockers.set(child.id, { ...box, objectId: child.id });
+          return child;
         }
-        if (taken) continue;
-        const child = old ? { ...old } : createMapObject(item.name, item.id);
-        child.parentId = host.id;
-        child.designGroupId = host.designGroupId;
-        child.heightMode = 'fixed';
-        child.transform = {
-          position: [s.x, (y - inset - oy) / sy, s.z],
-          rotation: [0, 0, 0],
-          scale: [size / sx, size / sy, size / sz],
-          size: [1, 1, 1]
-        };
-        child.dressing = { ...info, stamp: detailStamp(child) };
-        blockers.set(child.id, { ...box, objectId: child.id });
-        return child;
       }
-    }
   }
   const surfaceArea = (host: MapObject, at: Surface) => {
     const model = host.assetId && assets.get(host.assetId),
@@ -422,6 +449,10 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
       const at = group.info.at;
       if (at === 'under') {
         display.max = area >= 36 ? 4 : area >= 14 ? 3 : area >= 6 ? 2 : 1;
+      } else if (at === 'inside' && area >= 6) {
+        display.max = 2;
+      } else if (at === 'top' && area >= 12) {
+        display.max = Math.min(6, 2 + Math.floor(area / 5));
       } else if (at === 'top') {
         display.max =
           area >= 4
@@ -436,7 +467,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     }
     if (!pending) break;
   }
-  for (let i = 1; i < 4 && result.length < limit; i++) {
+  for (let i = 1; i < 6 && result.length < limit; i++) {
     for (const display of displays) {
       if (result.length >= limit) break;
       if (display.max > i && display.placed.size === i && i < display.group.items.length) add(display);

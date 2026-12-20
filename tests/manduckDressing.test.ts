@@ -462,3 +462,63 @@ it('addresses matching tagged bays by activity without visiting adjacent zones o
     expect(placed.find(o=>o.id===child.parentId)).toMatchObject({assetId:'bay',designGroupId:'bay'});
   }
 });
+
+it('can furnish full size recessed carriers without interpreting ordinary walls as a container', () => {
+  const m = hall('tray'),
+    bottom = [0, 0, 0, 7, 0.65, 4],
+    back = [0, 0.65, -1.9, 7, 0.7, 0.2];
+  const tray = asset(
+    'tray',
+    [bottom, back, [-3.4, 0.65, 0, 0.2, 0.7, 4], [3.4, 0.65, 0, 0.2, 0.7, 4]],
+    ['carry-inside']
+  );
+  m.assets = [...assets, tray];
+  const contents = fillSurfaces(m, [plan(m, 'inside')], 28, 8);
+  expect(contents.length).toBe(2);
+  expect(contents.every((o) => Math.abs(o.transform.position[0]) > 0.85)).toBe(true);
+  expect(contents.every((o) => o.transform.position[1] === 0.65)).toBe(true);
+  m.assets = [
+    ...assets,
+    asset('tray', [bottom, back, [-5, 0.65, 0, 0.2, 0.7, 4], [5, 0.65, 0, 0.2, 0.7, 4]], ['carry-inside'])
+  ];
+  expect(fillSurfaces(m, [plan(m, 'inside')], 28, 8)).toHaveLength(0);
+});
+
+it('turns cargo only when needed for a marked low platform, protecting its size and fixed headings', () => {
+  const m = hall('cart');
+  const bag = asset('case', [[0, 0, 0, 0.95, 0.6, 0.44]]);
+  const parts = [
+    [0, 0, 0, 0.74, 0.26, 1.24],
+    [0, 0.26, -0.6, 0.74, 0.6, 0.04]
+  ];
+  const cart = asset('cart', parts, ['carry-top']);
+  m.assets = [...assets, bag, cart];
+  const put = () => fillSurfaces(m, [plan(m, 'top', ['case'])], 23, 1);
+  const [child] = put();
+  expect(child?.transform.rotation[1]).toBeCloseTo(Math.PI / 2);
+  expect(child.transform.position[1]).toBeCloseTo(0.26);
+  expect(child.transform.scale).toEqual([1, 1, 1]);
+  expect(isAutomaticDetail(child)).toBe(true);
+  cart.tags = [];
+  expect(put()).toHaveLength(0);
+  cart.tags = ['carry-top'];
+  bag.libraryMetadata = { ...assets[0].libraryMetadata, rotation: 'fixed' } as MapAsset['libraryMetadata'];
+  expect(put()).toHaveLength(0);
+});
+
+it('distributes the offered set across long counters without filling the middle of an ordinary desk', () => {
+  const m = hall('long');
+  const goods = ['p', 'q', 'r', 's', 't', 'u'].map((id) => asset(id, [[0, 0, 0, 0.72, 0.52, 0.49]]));
+  const ids = goods.map((a) => a.id);
+  const test = (w: number) => {
+    m.assets = [...assets, asset('long', [[0, 0, 0, w, 1, 1.4]], ['carry-top']), ...goods];
+    return fillSurfaces(m, [plan(m, 'top', ids)], 31, 10);
+  };
+  expect(test(3).length).toBeLessThanOrEqual(3);
+  const wide = test(16);
+  expect(wide.length).toBeGreaterThanOrEqual(5);
+  expect(new Set(wide.map((o) => o.assetId)).size).toEqual(wide.length);
+  const x = wide.map((o) => o.transform.position[0]);
+  expect(Math.min(...x)).toBeLessThan(-4);
+  expect(Math.max(...x)).toBeGreaterThan(4);
+});
