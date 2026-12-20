@@ -8,7 +8,7 @@ import { manduckWaterTest, mediumRange, type ManduckZone } from '../shared/mandu
 import type { Vec3 } from '../shared/protocol';
 import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type ManduckSpace } from './manduckSpace';
 import { groveGround, groveSites, type GroveLine, type GroveTrunk } from './manduckGrove';
-import { fieldRow, streetAxes, streetFronts, plantingRows } from './manduckActivity';
+import { fieldRow, streetAxes, streetFronts, surfaceAxes, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
 
 type Point = [number, number];
@@ -59,6 +59,7 @@ export interface Furnishing {
   signature?: boolean;
   portalOnly?: boolean;
   planting?: boolean;
+  repeatable?: boolean;
   trunk?: GroveTrunk;
   role?: string;
   fixed?: boolean;
@@ -262,7 +263,7 @@ function solveZone(
   const orderedRoom = map.sceneMode === 'indoor' && map.room && checks?.space &&
     (decks || Math.abs(zone.y - map.room.position[1]) < .5) && pattern !== 'wall';
   const plannedRoom=!!orderedRoom && !!checks?.limitRepeats;
-  if (orderedRoom && (pattern === 'aisle' || around) || directed && pattern !== 'wall') {
+  if (rowsOnly || orderedRoom && (pattern === 'aisle' || around) || directed && pattern !== 'wall') {
     // Benches explicitly included as fronts can form a waiting row. A single
     // loose chair still stays a companion and never takes a cabinet's place.
     fronts.push(...valid.filter(c => !c.backing && !c.companion && c.role === 'seat' && c.dimensions[0] >= 1.6));
@@ -323,9 +324,11 @@ function solveZone(
     }) : [];
   items.push(...compact);
   // Spend the small-item allowance only when the row has no real medium fronts.
+  if (rowsOnly) items=fronts.filter(i=>i.planting);
   if (grove) items=fronts.filter(c=>c.dimensions[0]*c.dimensions[2]<25 && c.dimensions[1]>=.45);
   const compactRow = shallowRow && items.length > 0;
-  const ordinary = compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
+  const ordinary = compactRow || rowsOnly && items.every(c=>c.dimensions[0]*c.dimensions[2]<4)
+    ? zone.target[0] : Math.max(0,mediumCap - existing);
   const limit = Math.min(64, requested, ordinary + largeLimit);
   if (limit <= 0) {
     if (requested > 0) report?.(zone.name + (compactRow ? ' 未规划小件位置，未追加浅柜。' : ' 已达中型物件上限，未追加主件。'));
@@ -515,7 +518,7 @@ function solveZone(
     if (usageOf(item) >= (item.remaining ?? Infinity)) return true;
     if (compact.includes(item) && compact.reduce((n,f)=>n+usageOf(f),0)>=Math.min(zone.target[0],Math.ceil(limit*.4))) return true;
     if (avoidRepeat(item,x,z)) return true;
-    if (item.spacing===0 || (!item.detail && !shelves.length) || families <= 1) return false;
+    if (item.repeatable || item.spacing===0 || (!item.detail && !shelves.length) || families <= 1) return false;
     if (usageOf(item) >= maxCopies) return true;
     // Worktops already show many small pieces from above at detail 0.25–0.5.
     return (item.detail ?? 0) >= .25 && output.some(o => o.assetId === item.assetId &&
@@ -692,15 +695,15 @@ function solveZone(
   // Rank rows between compatible activity edges before trying loose goods.
   const field = !street && (rowsOnly || fieldRow(zone.name));
   if(paced && !directed && field && (rowsOnly || fronts.some(i=>i.planting))){
-    const crops=fronts.filter(i=>i.planting && (i.remaining??1)>0);
+    const units=fronts.filter(i=>i.planting && (i.remaining??1)>0);
     let longest=0;
     let direction:number|undefined;
     const usedRows:number[]=[];
     for(let pass=0;pass<Math.min(8,limit)&&output.length<limit;pass++){
       let best:{item:Furnishing;boxes:FloorBox[];yaw:number;weight:number}|undefined;
-      for(const item of crops.slice().sort(candidateOrder).filter(available).slice(0,6)){
+      for(const item of units.slice().sort(candidateOrder).filter(available).slice(0,6)){
         const [w,h,d]=item.dimensions;
-        const stock=Math.min(4,limit-output.length,(item.remaining??Infinity)-usageOf(item));
+        const stock=Math.min(Math.max(w,d)<=1.45 ? 6 : 4,limit-output.length,(item.remaining??Infinity)-usageOf(item));
         if(stock<2 || usageOf(item)>0)continue;
         for(const {yaw,points} of plantingRows(zone,item)){
           const angle=(yaw===0)===(w>=d)?0:1;
@@ -720,7 +723,7 @@ function solveZone(
           for(const [x,z] of points){
             const block= !clear(x,z,dx,dz,h,'singleRow') || repeatsDetail(item,x,z)
               || sight && spawn && h>=1.25 && crossesFloorBox(x,z,dx+.35,dz+.35,spawn,sight.end);
-            if(block || row.length && Math.abs(floor(x,z)-floor(row[0].x,row[0].z))>.38)run();
+            if(block || row.length && Math.abs(floor(x,z)-floor(row[row.length-1].x,row[row.length-1].z))>Math.max(.38,(Math.min(w,d)+1.2)*.28))run();
             if(!block)row.push({x,z,dx,dz});
             if(row.length>=stock)run();
           }
@@ -728,23 +731,32 @@ function solveZone(
         }
       }
       if(!best || !admit(best.boxes)) break;
-      for(const box of best.boxes)add(best.item,box,best.yaw);
       const [a,,b]=best.item.dimensions;
       direction=(best.yaw===0)===(a>=b)?0:1;
+      for (const box of best.boxes) {
+        add(best.item,box,best.yaw);
+        // Reserve room between rows without testing a fictitious larger model on a slope.
+        const gap={...box, dx:box.dx+(direction===0?1.06:0), dz:box.dz+(direction===1?1.06:0)};
+        workspaces.push(gap);
+        reserveWork?.(gap);
+      }
       usedRows.push(best.yaw);
       longest=Math.max(longest,best.boxes.length);
     }
     if (longest || rowsOnly) {
-      notes.push(longest ? '沿共同种植轴安排 '+usedRows.length+' 排作物，单排最多 '+longest+' 件' : '种植带未容下完整一排，保持空位');
+      notes.push(longest ? '沿共同轴线安排 '+usedRows.length+' 排，单排最多 '+longest+' 件' : '未容下完整一排，保持空位');
       return finish();
     }
   }
   // Set the frontage from the pavement, not the centre of the zone.
   if(paced && !directed && !field && corridor){
     const along = checks?.along;
-    const streets = map.visualSemantics.zones.flatMap(z => z.region?.kind==='path' && z.intensity>0 &&
-      (!along || z.id===along || z.id==='code:route:'+along) && z.tags.some(t=>t==='paving'||t==='soil')
-        ? streetAxes(z.region.points,z.region.width) : []);
+    const streets = map.visualSemantics.zones.flatMap(z => {
+      if (!z.region || z.intensity<=0 || !z.tags.some(t=>t==='paving'||t==='soil')) return [];
+      if (along && z.id!==along && z.id!=='code:'+along.toLowerCase() && z.id!=='code:route:'+along) return [];
+      if (z.region.kind==='path') return streetAxes(z.region.points,z.region.width);
+      return street && along && z.region.kind==='polygon' ? surfaceAxes(z.region.points) : [];
+    });
     const axes = streets.length ? streets : lanes.flatMap((l,i) => {
       const g = map.guides[i];
       return (along ? g.id===along : g.id!=='cut') ? streetAxes(l.line,l.radius*2) : [];

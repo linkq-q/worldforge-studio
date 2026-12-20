@@ -1,6 +1,7 @@
 import { manduckWaterTest, type ManduckZone } from '../shared/manduckPlan';
+import { pointInPolygon } from '../shared/mapLayout';
 import type { EditableMap } from '../shared/map';
-import type { FloorBox, Furnishing } from './manduckFurnish';
+import type { FloorBox, Furnishing, FurnishInput } from './manduckFurnish';
 
 export function fieldRow(label: string) {
   return /(?:农田|田垄|蔬菜地|茶垄|梯田|果园|果林|果树|菜田|种植|农作|粮田|温室|葡萄|花圃|苗圃|茶园|茶畦|果蔬|麦垄|菜畦|瓜藤|玉米|orchard|vineyard|plantation|crop rows)/i.test(
@@ -41,11 +42,12 @@ export function stationBudget(
   requested: number,
   existing: number,
   previous: number,
-  protectedSurface?: (x: number, z: number, dx: number, dz: number) => boolean
+  protectedSurface?: (x: number, z: number, dx: number, dz: number) => boolean,
+  pattern?: FurnishInput['pattern']
 ) {
   if (!requested) return 0;
   const room = map.sceneMode === 'indoor',
-    crop = !room && fieldRow(zone.name);
+    series = !room && (pattern === 'field' || pattern === 'grove');
   // Exclude water and sports surfaces before estimating the area for sets.
   // The final test still uses each model's full bounds, not this coarse grid.
   const wet = !room && map.waterBodies.length ? manduckWaterTest(map).wet : undefined;
@@ -65,26 +67,30 @@ export function stationBudget(
   // Don't charge the whole district for a single roof or tall landmark.
   const maxCover = room
     ? Math.min(0.157, Math.max(0.115, zone.cover * 0.52))
-    : crop
-      ? 0.28
-      : Math.min(0.241, Math.max(0.17, zone.cover * 0.9));
-  const cost = physical.reduce((total, b) => {
-    if (b.ceiling !== undefined && b.ceiling > zone.y + 1.8) return total;
-    return total + Math.min(room ? 30 : protectedSurface ? 15 : 19, planBounds(zone, b));
-  }, 0);
+    : Math.min(0.26, Math.max(0.17, zone.cover * (series ? 1.08 : 0.9)));
+  // A building and its fitted foundation share one position on the same floor.
+  const usage = new Map<string, number>();
+  for (const b of physical) {
+    if (b.ceiling !== undefined && b.ceiling > zone.y + 1.8) continue;
+    const key = b.x + ':' + b.z;
+    usage.set(key,Math.max(usage.get(key) ?? 0, Math.min(room ? 30 : protectedSurface ? 15 : 19, planBounds(zone,b))));
+  }
+  const cost = [...usage.values()].reduce((a,b)=>a+b,0);
   const areaLeft = usable * maxCover - cost;
   const size = candidates
-    .filter((s) => !s.companion && !s.backing && !s.portalOnly && s.role !== 'seat' && s.role !== 'detail')
+    .filter((s) => !s.companion && !s.backing && !s.portalOnly && (s.role !== 'seat' || series && s.planting) && s.role !== 'detail')
     .map((v) => v.dimensions[0] * v.dimensions[2])
     .sort((a, b) => a - b);
-  const median = Math.max(3.8, Math.min(13, size[Math.floor(size.length * 0.5)] ?? 6));
+  const median = Math.max(series ? 1.6 : 3.8, Math.min(13, size[Math.floor(size.length * (series ? 0.25 : 0.5))] ?? 6));
   const allowance =
     median + (candidates.some((c) => c.backing) ? 1.8 : 0) + (candidates.some((c) => c.companion) ? 1 : 0);
   const desired = Math.round(areaLeft / allowance);
-  const bySpace = Math.round(usable / (room ? 46 : crop ? 37 : 36)) - Math.max(previous, Math.floor(existing * 0.65));
+  // Units in a series share a setback and access, unlike individual work bays.
+  if (series) return Math.max(0, Math.min(requested, desired));
+  const bySpace = Math.round(usable / (room ? 46 : 36)) - Math.max(previous, Math.floor(existing * 0.65));
   const min =
     previous || usable <= 16 || areaLeft <= 0 ? 0 : room ? Number(!existing) : Math.min(6, Math.ceil(usable / 104));
-  if (previous && !room && (crop || previous >= Math.ceil(usable / 68))) return 0;
+  if (previous && !room && previous >= Math.ceil(usable / 68)) return 0;
   if (previous && !room) return Math.max(0, Math.min(requested, bySpace, Math.ceil(desired * 0.75)));
   return Math.min(requested, Math.max(min, Math.min(desired, bySpace)));
 }
@@ -104,6 +110,42 @@ export function streetAxes(line: PlanPoint[], width: number) {
   }
   return axes;
 }
+
+/** A named, elongated surface can describe a frontage even without a navigation
+ * guide. Use its long axis only when it passes through the actual pavement. */
+export function surfaceAxes(points: PlanPoint[]): StreetAxis[] {
+  if (points.length<3 || points.length>256) return [];
+  let best: StreetAxis | undefined;
+  let area=Infinity, fill=0;
+  for (const [i,[x,z]] of points.entries()) {
+    const [a,b]=points[(i+1)%points.length];
+    fill += x*b-a*z;
+    const len=Math.hypot(a-x,b-z);
+    if (len<.01) continue;
+    const u=(a-x)/len, v=(b-z)/len;
+    let lo=Infinity,hi=-Infinity,left=Infinity,right=-Infinity;
+    for (const [p,q] of points) {
+      const s=p*u+q*v, t=q*u-p*v;
+      lo=Math.min(lo,s);hi=Math.max(hi,s);
+      left=Math.min(left,t);right=Math.max(right,t);
+    }
+    const long=hi-lo, across=right-left;
+    if(long*across>=area)continue;
+    area=long*across;
+    const center=(lo+hi)/2, offset=(left+right)/2;
+    const at=(s:number,t:number):PlanPoint=>[s*u-t*v,s*v+t*u];
+    best=long>=across?{a:at(lo,offset),b:at(hi,offset),width:across}
+      :{a:at(center,left),b:at(center,right),width:long};
+  }
+  if(!best || best.width<1) return [];
+  const {a,b,width}=best, length=Math.hypot(a[0]-b[0],a[1]-b[1]);
+  if(length<width*2.4 || Math.abs(fill)<area*1.2) return [];
+  for(let i=1;i<12;i++){
+    if(!pointInPolygon(a[0]+(b[0]-a[0])*i/12,a[1]+(b[1]-a[1])*i/12,points))return [];
+  }
+  return [{a,b,width:Math.abs(fill)/(length*2)}];
+}
+
 export interface AlongStreet {
   x: number;
   z: number;
@@ -169,7 +211,7 @@ export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: numbe
 export function plantingRows(zone: ManduckZone, model: Furnishing) {
   const [w, , d] = model.dimensions,
     span = Math.max(w, d),
-    pitch = Math.min(w, d) + 1.2;
+    pitch = Math.min(w, d) + (span<=1.45 ? 0.35 : 1.2);
   const arrangements: Array<{ yaw: number; score: number; points: PlanPoint[] }> = [];
   for (const alongX of [zone.width >= zone.depth, zone.width < zone.depth]) {
     const yaw = w >= d === alongX ? 0 : Math.PI / 2;
@@ -177,7 +219,7 @@ export function plantingRows(zone: ManduckZone, model: Furnishing) {
     const u = alongX ? zone.width : zone.depth,
       v = alongX ? zone.depth : zone.width;
     const extent = u / 2 - span / 2 - 0.25,
-      across = v / 2 - (pitch - 0.75) / 2 - 0.25;
+      across = v / 2 - Math.min(w,d) / 2 - 0.25;
     if (extent < 0 || across < pitch / 2) continue;
     const count = Math.min(12, Math.max(1, Math.ceil(extent)));
     for (let i = 0; i <= count * 2; i++)

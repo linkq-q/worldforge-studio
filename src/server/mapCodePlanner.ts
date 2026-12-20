@@ -3847,7 +3847,10 @@ function executeMapCodePlanInternal(
         const scale = (asset?.libraryMetadata?.recommendedScale ?? 1) * (profile?.scaleHint ?? 1);
         const rare=sourceByAssetId.get(assetId)?.tags.includes('rare') ||
           asset?.libraryMetadata?.tags?.includes('rare') || asset?.tags?.includes('rare');
-        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || owner ? 2 : undefined;
+        const serial = isManduckDraft && !indoorRoom && (input.pattern==='field' || natural) &&
+          (asset?.libraryMetadata?.repeatable || asset?.tags?.includes('repeatable') ||
+            asset?.libraryMetadata?.tags?.includes('repeatable') || sourceByAssetId.get(assetId)?.tags.includes('repeatable'));
+        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial) ? 2 : undefined;
         let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         const hosts = (backing ? sets.backings : companion ? sets.partners : undefined)?.get(assetId);
         const source=sourceByAssetId.get(assetId);
@@ -3860,15 +3863,18 @@ function executeMapCodePlanInternal(
         const trunk=plant==='tree' && asset ? groveTrunk(asset.modelJson,meters) : undefined;
         const inField=isManduckDraft && !indoorRoom && (input.pattern==='field' || fieldRow(zone.name));
         const planting=options.manduckIntent!==undefined && mainMode && !companion && !backing &&
-          (plantingRow(label,tags) || inField && rowCrop(label));
+          (plantingRow(label,tags) || inField && rowCrop(label) ||
+            serial && !natural && !vehicle(label));
         const motor=isManduckDraft && !indoorRoom && vehicle(label) && !/车库|车场|汽修|停车|赛车|汽车展|维修车|garage|vehicle depot/i.test(zone.name);
         if (motor) remaining=Math.min(remaining??Infinity,1-placements.filter(p=>p.assetId===assetId).length);
-        const spacing=options.manduckIntent===undefined ? undefined : planting ? 0 : motor ? 12 :
+        const repeatable = natural && plant==='tree' && !rare && asset?.libraryMetadata?.repeatable!==false;
+        const spacing=options.manduckIntent===undefined ? undefined : planting ? 0 :
+          repeatable ? Math.max(3.2,Math.min(meters[0],meters[2])+.85) : motor ? 12 :
           furnishingGap(label,tags,role,profile?.detail??0,companion || backing);
         const neighbors=spacing ? placements.filter(p=>p.assetId===assetId && !p.attachment &&
           (p.heightMode==='terrain'||Math.abs(p.position[1]-zone.y)<1.6)).map((p):Point2=>[p.position[0],p.position[2]]) : undefined;
         return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, signature:owner===zone.id, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
-          detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
+          repeatable, detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
           role}];
       });
       const primary = typeof input.signature==='string' ? [libraryId(input.signature),...sets.items] : sets.items;
@@ -3889,7 +3895,7 @@ function executeMapCodePlanInternal(
         f.dimensions[0]*f.dimensions[2]<25 && !['anchor','detail','structure','seat','terrain'].includes(f.role));
       for(const f of alternatives) {
         const asset = assetById.get(f.assetId);
-        if(asset?.tags?.includes('repeatable') || asset?.libraryMetadata?.tags?.includes('repeatable') ||
+        if(f.repeatable || input.pattern==='field' && f.planting || asset?.tags?.includes('repeatable') || asset?.libraryMetadata?.tags?.includes('repeatable') ||
           sourceByAssetId.get(f.assetId)?.tags.includes('repeatable')) continue;
         const limit = sharedLimit(zone.id,placements,f.assetId,alternatives.length);
         if(limit!==undefined) f.remaining=Math.min(f.remaining??Infinity,limit);
@@ -3958,7 +3964,7 @@ function executeMapCodePlanInternal(
       const entry = spawnRequest ?? options.discoveredEntry;
       const extent = apron===undefined ? zone : {...zone,y:apron};
       const physical = isManduckDraft || indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : [];
-      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface) : count;
+      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern) : count;
       if (accepted < count) reportIssue({
         key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
       });
