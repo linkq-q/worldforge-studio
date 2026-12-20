@@ -320,3 +320,11 @@ it('allows explicitly ordered single seats to form their own banks, while loose 
   for (const axis of [0, 2]) expect(new Set(seats.map(s=>s.transform.position[axis])).size).toBeGreaterThanOrEqual(2);
   expect(run({ ...group, items: ['chair', 'bar'], series: false })('chair')).toHaveLength(0);
 });
+
+it('keeps the measured run after a planned medium bank resolves to a compact module', () => {
+  const rows = run({ face: 'v', signature: 'chair', items: ['chair'], series: true, count: 20 }, false, [2, 20, 0]);
+  expect(rows('chair').length).toBeGreaterThanOrEqual(16);
+  expect(rows('chair').length).toBeLessThanOrEqual(20);
+  expect(run({ face: 'v', signature: 'chair', items: ['chair'], series: true, count: 12 }, false, [0, 8, 0])('chair').length)
+    .toBeGreaterThanOrEqual(10);
+});

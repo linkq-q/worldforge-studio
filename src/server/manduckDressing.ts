@@ -14,7 +14,7 @@ type Placement = {
 };
 type Slot = DetailPlacement['at'];
 export interface NestRequest {
-  host: string;
+  host?: string;
   items: string[];
   at?: Slot;
   zone?: string;
@@ -56,6 +56,7 @@ export function bindDressing(
 ) {
   const plans = new Map<string, DressingPlan>();
   for (const req of requests) {
+    if (!req.host && (!req.zone || !req.at || !slots.includes(req.at))) continue;
     let found = false;
     for (const p of placements) {
       if (
@@ -63,11 +64,14 @@ export function bindDressing(
         p.attachment ||
         p.foundation ||
         p.roomOpeningId ||
-        (req.host !== p.assetId && req.host !== p.referenceId) ||
+        (req.host && req.host !== p.assetId && req.host !== p.referenceId) ||
         (req.zone && req.zone !== p.designGroupId)
       )
         continue;
       const src = model(p.assetId);
+      // Zone-wide placement needs an explicit affordance on the host. An
+      // invalid or missing handle must never become a broader selection.
+      if (!req.host && ![...(src?.tags ?? []), ...(src?.libraryMetadata?.tags ?? [])].includes('carry-' + req.at)) continue;
       const at = src && surfaceFor(src, req.at);
       if (!at) continue;
       const items = req.items.filter((id) => id !== p.assetId && model(id));
@@ -85,7 +89,7 @@ export function bindDressing(
       plans.set(key, group);
       found = true;
     }
-    if (!found) note((model(req.host)?.name ?? '候选主体') + ' 未匹配到落位主体、可用表面或有效配件，保留空位。');
+    if (!found) note((req.host ? model(req.host)?.name ?? '候选主体' : req.zone + ' 区 ' + req.at) + ' 未匹配到落位主体、可用表面或有效配件，保留空位。');
   }
   return [...plans.values()];
 }

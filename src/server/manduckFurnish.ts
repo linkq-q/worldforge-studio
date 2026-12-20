@@ -311,7 +311,11 @@ function solveZone(
   }
   // A compact station may belong to the same programme as a much larger table.
   // Keep the original scale and only fall back to real, full-height furniture.
-  const stations = orderedRoom && zone.target[0] ? fronts.filter(item => {
+  // A measured run has passed stationBudget at its actual size. The
+  // designer's estimate for loose small objects is not a second row limit.
+  const measuredRun = checks?.cadence && checks.explicitCount && !rowsOnly &&
+    fronts.length === 1 && fronts[0].series && !large.includes(fronts[0]);
+  const stations = orderedRoom && (zone.target[0] || measuredRun) ? fronts.filter(item => {
     const [w,h,d] = item.dimensions;
     if (items.includes(item) || w*d >= 4 || h < .55) return false;
     // A full-height locker can make a small workstation when the generated
@@ -344,7 +348,7 @@ function solveZone(
   if (rowsOnly) items=fronts.filter(i=>i.planting);
   if (grove) items=fronts.filter(c=>c.dimensions[0]*c.dimensions[2]<25 && c.dimensions[1]>=.45);
   const compactRow = shallowRow && items.length > 0;
-  const ordinary = compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
+  const ordinary = measuredRun ? requested : compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
   // A series can mix narrow and wide units. Each row spends only its own
   // footprint class, with the requested count and free area capping the total.
   const rowStock = rowsOnly ? { small: zone.target[0], medium: Math.max(0,mediumCap - existing), large: largeLimit } : undefined;
@@ -353,7 +357,7 @@ function solveZone(
     if (requested > 0) report?.(zone.name + (compactRow ? ' 未规划小件位置，未追加浅柜。' : ' 已达中型物件上限，未追加主件。'));
     return output;
   }
-  const notes:string[] = compactRow ? ['无中型候选，使用原尺寸浅柜或操作台，未计入中型'] : [];
+  const notes:string[] = compactRow && !measuredRun ? ['无中型候选，使用原尺寸浅柜或操作台，未计入中型'] : [];
   if (!items.length && dedicatedPattern) {
     // Narrow upright cabinets often occupy less than 4 square metres. Report true area.
     items = fronts.filter(({dimensions:[w,h,d]}) => w*d >= .75 && w*d < 4 && h >= .55);
@@ -1182,7 +1186,7 @@ function solveZone(
   }
   // Only opt-in shop or shelf rows get a backing. A pair shares a line and facing,
   // with a standing-height work strip between each front and its own cabinet.
-  const budget = Math.min(limit, Math.floor(maxBackings), compactRow ? zone.target[0] - limit : limit);
+  const budget = Math.min(limit, Math.floor(maxBackings), compactRow && !measuredRun ? zone.target[0] - limit : limit);
   if (corridor && shelves.length && budget > 0) {
     const span = alongX ? width : depth, half = (alongX ? depth : width) / 2;
     const box = (u: number, v: number, w: number, d: number): FloorBox => ({
@@ -1457,7 +1461,7 @@ function solveZone(
     }
   }
   if (sides.length) for (const [i,host] of hostBoxes.entries()) {
-    if (compactRow && output.length + backs.length + companions.length >= zone.target[0]) break;
+    if (compactRow && !measuredRun && output.length + backs.length + companions.length >= zone.target[0]) break;
     const yaw = output[i].rotationY;
     const slots = sideSlots(host,output[i].assetId,yaw,1);
     if (!room && !slots.length) slots.push(...sideSlots(host,output[i].assetId,yaw+Math.PI/2,1));

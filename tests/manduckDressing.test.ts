@@ -433,3 +433,32 @@ it('budgets details by the usable horizontal patch, not the feet or arms of a na
     expect(new Set(items.map((o) => o.parentId)).size).toBe(items.length);
   }
 });
+
+it('addresses matching tagged bays by activity without visiting adjacent zones or guessing on an unknown host', () => {
+  const m = hall('work', 0);
+  const levelDesign = JSON.stringify({
+    idea: '修理棚',
+    zones: [
+      ['bay', '作业', [10, 0, 24, 24], 0, [10, 2, 1], 18],
+      ['side', '等候', [-12, 0, 18, 24], 0, [10, 2, 1], 18]
+    ],
+    watch: [0, 0, -10],
+    routes: [['p', 'fast', 'bay', 'side'],['q', 'hide', 'bay', 'side']]
+  });
+  const script = `function plan(api) {
+    api.nest([{zone:'bay',at:'under',items:['a','b']},{zone:'side',host:'typo',at:'under',items:['a']}]);
+    api.place({assetId:'bay',groupId:'side',position:[-14,0,8]});
+    api.place({assetId:'bay',groupId:'bay',position:[12,0,8]});
+    api.place({assetId:'work',groupId:'bay',position:[18,0,-6]});
+  }`;
+  const result = executeMapCodePlan(script,m,assets,{
+    levelDesign,manduckIntent:'修理棚',promptMode:'main',scope:'scene',
+    requestMode:'generate',spatialPolicy:'diagnose',legacyApis:false
+  });
+  const placed = applyMapOperations(m,result.operations).objects;
+  const children = placed.filter(isAutomaticDetail);
+  expect(children).toHaveLength(2);
+  for (const child of children) {
+    expect(placed.find(o=>o.id===child.parentId)).toMatchObject({assetId:'bay',designGroupId:'bay'});
+  }
+});

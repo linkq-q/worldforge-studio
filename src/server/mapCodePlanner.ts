@@ -2236,7 +2236,7 @@ function executeMapCodePlanInternal(
   const isUpper = (y:number) => isManduckDraft && !!indoorRoom && y > indoorRoom.position[1]+.5;
   const furnished: FloorBox[] = [];
   const beside = new Map<string, Set<string>>();
-  type NestInput = Omit<NestRequest,'host'> & {host:string | string[]};
+  type NestInput = Omit<NestRequest,'host'> & {host?:string | string[]};
   const nests:NestRequest[]=[];
   const hanging:HangingRequest[]=[];
   const stationCounts=new Map<string,number>();
@@ -3881,8 +3881,12 @@ function executeMapCodePlanInternal(
       record('nest');
       for(const req of (Array.isArray(input)?input:[input]).slice(0,32)){
         if(nests.length>=96)break;
-        if(!req||!req.host||!Array.isArray(req.items))continue;
+        if(!req||!Array.isArray(req.items))continue;
         const items=req.items.slice(0,8).filter(id=>typeof id==='string'&&!!id).map(libraryId);
+        if(req.host===undefined && typeof req.zone==='string' && req.zone && req.at){
+          nests.push({items,at:req.at,zone:req.zone,decor:req.decor===true});
+          continue;
+        }
         const hosts=Array.isArray(req.host)?req.host:[req.host];
         for(const host of hosts.slice(0,12)){
           if(typeof host!=='string'||!host||nests.length>=96)continue;
