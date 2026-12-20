@@ -63,6 +63,8 @@ import type { RuntimeIndex } from '@voxel-studio/render-runtime';
 import type { MapPrimitiveBatchStats } from './mapPrimitiveBatching';
 import type { MeshCollisionWorld } from './mapMeshCollision';
 import type { Vec3 } from '../shared/protocol';
+import { roomFinish } from '../shared/roomFinishLibrary';
+import { drawRoomPattern } from './roomFinishPatterns';
 import { buildIndoorContactShadows, drawIndoorEdgeShade, rugOffset } from './manduckContact';
 import { buildMapLocalLights, resolvedMapObjectLight } from './mapLocalLights';
 import { isPointInsidePlayableArea } from '../shared/mapLayout';
@@ -668,12 +670,13 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
     group.add(surfaceGroup);
   }
 
+  const swatches = new Map<RoomSurface, THREE.CanvasTexture>();
   let skylights: ReturnType<typeof buildIndoorSkylights>;
   for (const segment of buildRoomShellSegments(map)) {
     const finish = activeInteriorSurfaceFinish(map.interiorArtDirection, segment.surface);
     const glass = finish?.recipe === 'glass.panel';
     const parameters = {
-      color: finish?.materialId ? '#ffffff' : map.box.colors[segment.surface], map: createSurfaceTexture(map, segment.surface, segment),
+      color: finish?.materialId ? '#ffffff' : map.box.colors[segment.surface], map: roomTexture(map, segment.surface, swatches, segment),
       roughness: finish?.roughness ?? 0.82, metalness: 0, side: THREE.DoubleSide,
       // Keep dark indoor shells readable without flattening the authored light pools.
       emissive: segment.surface === 'floor' ? '#2b211d' : '#101519',
@@ -2612,6 +2615,7 @@ function deriveAssetTags(asset: MapAsset): string[] {
 }
 
 function applyRoomShellPalette(roomShell: RoomShellRender, map: EditableMap, palette: ColorPalette | null): void {
+  const swatches = new Map<RoomSurface, THREE.CanvasTexture>();
   for (const [surface, group] of roomShell.surfaceGroups) {
     group.traverse((child) => {
       const mesh = child as THREE.Mesh;
@@ -2619,7 +2623,7 @@ function applyRoomShellPalette(roomShell: RoomShellRender, map: EditableMap, pal
       const material = mesh.material as THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
       if (!material) return;
       const previous = material.map;
-      material.map = createSurfaceTexture(map, surface, undefined, DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE, palette ?? undefined);
+      material.map = roomTexture(map, surface, swatches, undefined, palette ?? undefined);
       if (previous) {
         material.map.repeat.copy(previous.repeat);
         material.map.offset.copy(previous.offset);
@@ -3103,6 +3107,29 @@ function createTerrainPropertyTexture(
   return texture;
 }
 
+function roomTexture(
+  map: EditableMap,
+  surface: RoomSurface,
+  swatches: Map<RoomSurface, THREE.CanvasTexture>,
+  segment?: RoomShellSegment,
+  palette?: ColorPalette
+): THREE.CanvasTexture {
+  const cached = swatches.get(surface);
+  const texture = cached ? cached.clone() :
+    createSurfaceTexture(map, surface, segment, DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE, palette);
+  if (!cached && roomFinish(activeInteriorSurfaceFinish(map.interiorArtDirection, surface)?.materialId)) {
+    swatches.set(surface, texture);
+  }
+  if (segment && segment.surface !== 'floor' && segment.surface !== 'ceiling' && map.room) {
+    const span = segment.surface === 'north' || segment.surface === 'south'
+      ? map.room.size[0]
+      : map.room.size[2];
+    texture.repeat.set((segment.uMax - segment.uMin) / span, (segment.yMax - segment.yMin) / map.room.size[1]);
+    texture.offset.set(segment.uMin / span + 0.5, segment.yMin / map.room.size[1]);
+  }
+  return texture;
+}
+
 function createSurfaceTexture(
   map: EditableMap,
   surface: MapSurface,
@@ -3113,9 +3140,12 @@ function createSurfaceTexture(
   surfaceWeight?: TerrainSurfaceWeightSampler
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
+  const finish = surface !== 'terrain' ? activeInteriorSurfaceFinish(map.interiorArtDirection, surface as RoomSurface) : undefined;
+  const swatch = roomFinish(finish?.materialId);
+  const [u,v] = swatch ? surfaceDimensions(map, surface as RoomSurface) : [1,1];
   const textureSize = surface === 'terrain' ? terrainTextureSize : SURFACE_TEXTURE_SIZE;
-  canvas.width = textureSize;
-  canvas.height = textureSize;
+  canvas.width = swatch ? Math.min(3072, Math.max(512, Math.ceil(54*u))) : textureSize;
+  canvas.height = swatch ? Math.min(3072, Math.max(512, Math.ceil(54*v))) : textureSize;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     // Vertex colors own the terrain palette; a neutral base keeps paint strokes
@@ -3128,17 +3158,22 @@ function createSurfaceTexture(
       drawTerrainRecipeDetails(ctx, map, canvas.width, canvas.height, 'color', terrainStyle);
       drawAuthoredTerrainFinishes(ctx, map, textureSize);
     }
-    const finish = surface !== 'terrain'
-      ? activeInteriorSurfaceFinish(map.interiorArtDirection, surface as RoomSurface)
-      : undefined;
-    if (finish) drawSurfaceFinish(ctx, finish, surfaceDimensions(map, surface as RoomSurface), canvas.width, canvas.height);
-    if (finish?.materialId) {
-      const [w, h] = surfaceDimensions(map, surface as RoomSurface);
-      const pattern = authoredPattern(ctx, finish.materialId, [textureSize / w, textureSize / h]);
-      if (pattern) { ctx.fillStyle = pattern; ctx.fillRect(0, 0, textureSize, textureSize); }
+    if (swatch && finish) {
+      drawRoomPattern(ctx,swatch,finish,[u,v]);
+      ctx.save();
+      ctx.scale(1,canvas.height/canvas.width);
+      drawIndoorEdgeShade(ctx,map,surface as RoomSurface,canvas.width);
+      ctx.restore();
+    } else {
+      if (finish) drawSurfaceFinish(ctx, finish, surfaceDimensions(map, surface as RoomSurface), canvas.width, canvas.height);
+      if (finish?.materialId) {
+        const [w, h] = surfaceDimensions(map, surface as RoomSurface);
+        const pattern = authoredPattern(ctx, finish.materialId, [textureSize / w, textureSize / h]);
+        if (pattern) { ctx.fillStyle = pattern; ctx.fillRect(0, 0, textureSize, textureSize); }
+      }
+      if (segment && finish?.recipe !== 'glass.panel') drawIndoorEdgeShade(ctx,map,segment.surface,textureSize);
+      if (surface !== 'terrain' || !surfaceWeight) drawSubtleGrid(ctx, canvas.width, canvas.height);
     }
-    if (segment && finish?.recipe !== 'glass.panel') drawIndoorEdgeShade(ctx,map,segment.surface,textureSize);
-    if (surface !== 'terrain' || !surfaceWeight) drawSubtleGrid(ctx, canvas.width, canvas.height);
     for (const stroke of map.paintStrokes) {
       if (stroke.surface !== surface && !(surface === 'terrain' && stroke.surface === 'floor')) continue;
       drawStroke(ctx, stroke, canvas.width, canvas.height);
@@ -3149,14 +3184,7 @@ function createSurfaceTexture(
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
-  if (surface === 'terrain') texture.anisotropy = 8;
-  if (segment && segment.surface !== 'floor' && segment.surface !== 'ceiling' && map.room) {
-    const span = segment.surface === 'north' || segment.surface === 'south'
-      ? map.room.size[0]
-      : map.room.size[2];
-    texture.repeat.set((segment.uMax - segment.uMin) / span, (segment.yMax - segment.yMin) / map.room.size[1]);
-    texture.offset.set(segment.uMin / span + 0.5, segment.yMin / map.room.size[1]);
-  }
+  if (surface === 'terrain' || swatch) texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }

@@ -1,5 +1,6 @@
 import { DEFAULT_SUN_POSITION, ROOM_SURFACES, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
 import type { MapOperation } from '../shared/mapOperations';
+import { finishRecipe, roomLook } from '../shared/roomFinishLibrary';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { INTERIOR_SURFACE_RECIPES, type InteriorArtDirectionInput, type SurfaceFinishRecipe } from '../shared/interiorArtDirection';
 
@@ -84,18 +85,29 @@ function wantsDaylight(map: EditableMap, prompt: string, operations: readonly Ma
   return openings.some(o=>o.kind==='window');
 }
 
-export function manduckIndoorLighting(map: EditableMap, prompt: string, operations: readonly MapOperation[]): MapOperation[] {
+export function manduckIndoorLighting(map: EditableMap, prompt: string, operations: readonly MapOperation[], lookId?: string): MapOperation[] {
   if (map.sceneMode !== 'indoor' || !map.room || map.confirmedAt != null || map.objects.length ||
       map.renderSchemeId || map.interiorArtDirection || map.lighting.indoorPreset ||
       operations.some(op=>op.type==='map.update' && op.lighting?.indoorPreset)) return [];
   const explicitSurface = /mandala-|#[0-9a-f]{6}|墙纸|壁纸|墙色|墙面|[白灰红黄蓝绿黑粉紫色]墙|地板|地砖|地面(?:材质|颜色|铺|用|刷)|天花板|顶棚|保留.*材质|wallpaper|flooring|floor finish|ceiling finish|(?:white|dark|blue|wood|oak|painted) (?:walls?|floor)/i;
   const explicitLight = /灯光|灯位|布光|照明|开灯|关灯|无灯|[冷暖白红蓝黄]光|明暗|昏暗|lighting|no lights/i;
-  if (explicitSurface.test(prompt) || explicitLight.test(prompt)) return [];
-  const theme = roomTheme(map.name) ?? roomTheme(prompt);
-  if (!theme) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
   const prior = [...operations].reverse().find(op=>op.type==='interior.art-direction.set')?.artDirection;
-  if (prior?.finishSettings?.locked?.length) return [];
-  const surfaces = roomFinishes(theme, map.name+' '+prompt);
+  if (prior?.finishSettings?.locked?.length || explicitSurface.test(prompt) || explicitLight.test(prompt)) return [];
+  const look = roomLook(lookId);
+  const theme = look?.light ?? roomTheme(map.name) ?? roomTheme(prompt);
+  if (!theme) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
+  const surfaces = roomFinishes(theme, look ? '' : map.name+' '+prompt);
+  if (look) {
+    surfaces.floor = finishRecipe(look.floor);
+    surfaces.north = finishRecipe(look.wall);
+    surfaces.south = surfaces.east = surfaces.west = {recipe:'plaster.soft',palette:look.paint.slice(),variation:.1};
+    if (theme === 'warm-workshop') surfaces.ceiling = {
+      recipe:'ceiling.panel',palette:['#cdb99c','#948470'],scale:2.45,jointWidth:.015,roughness:.9
+    };
+    if (look.id === 'bay') surfaces.ceiling = {
+      recipe:'ceiling.panel',palette:['#809fa9','#385661'],scale:2.1,jointWidth:.04
+    };
+  }
   if (prior?.surfaces?.ceiling?.recipe === 'glass.panel') surfaces.ceiling=prior.surfaces.ceiling;
   // The editor multiplies procedural colours by the box tint; avoid applying
   // the empty scene's brown tint a second time to the ceramic or plaster.

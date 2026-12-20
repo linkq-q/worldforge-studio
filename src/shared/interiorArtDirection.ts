@@ -1,4 +1,5 @@
 import type { RoomSurface } from './map';
+import { roomFinish } from './roomFinishLibrary';
 import { getMandalaMaterial } from './mandalaMaterials';
 
 export const INTERIOR_SURFACE_RECIPES = [
@@ -98,7 +99,8 @@ export function normalizeInteriorArtDirection(
       surface === 'floor' && legacyCarpet ? undefined : rawSurfaces[surface],
       DEFAULT_SURFACES[surface],
       seed + index * 97,
-      palette
+      palette,
+      surface
     )])) as Record<RoomSurface, SurfaceFinishRecipe>;
   const rawSettings = value.finishSettings && typeof value.finishSettings === 'object'
     ? value.finishSettings as Partial<InteriorFinishSettings>
@@ -221,21 +223,25 @@ function normalizeSurfaceFinish(
   value: Partial<SurfaceFinishRecipe> | undefined,
   fallback: InteriorSurfaceRecipe,
   seed: number,
-  palette: string[]
+  palette: string[],
+  surface?: RoomSurface
 ): SurfaceFinishRecipe {
+  const sample = roomFinish(value?.materialId);
+  const role = !surface || surface === 'ceiling' ? undefined : surface === 'floor' ? 'floor' : 'wall';
+  const preset = sample && sample.surface === role ? sample : undefined;
   const recipe = INTERIOR_SURFACE_RECIPES.includes(value?.recipe as InteriorSurfaceRecipe)
     ? value!.recipe as InteriorSurfaceRecipe
-    : fallback;
-  const catalog = getMandalaMaterial(value?.materialId);
+    : preset?.recipe ?? fallback;
+  const catalog = preset ?? getMandalaMaterial(value?.materialId);
   return {
     recipe,
     ...(catalog ? { materialId: catalog.id } : {}),
     seed: Math.trunc(clampNumber(value?.seed, seed, 0, 0xffffffff)) >>> 0,
-    scale: clampNumber(value?.scale, defaultScale(recipe), 0.08, 3),
+    scale: clampNumber(value?.scale, preset?.scale ?? defaultScale(recipe), 0.08, 3),
     rotation: value?.rotation === 90 ? 90 : 0,
-    palette: normalizePalette(value?.palette, palette),
-    jointWidth: clampNumber(value?.jointWidth, 0.018, 0, 0.12),
-    variation: clampNumber(value?.variation, 0.12, 0, 0.35),
+    palette: normalizePalette(value?.palette, preset?.palette ?? palette),
+    jointWidth: clampNumber(value?.jointWidth, preset?.jointWidth ?? 0.018, 0, 0.12),
+    variation: clampNumber(value?.variation, preset?.variation ?? 0.12, 0, 0.35),
     roughness: clampNumber(value?.roughness, catalog?.roughness ?? defaultRoughness(recipe), 0.2, 1)
   };
 }

@@ -1,3 +1,4 @@
+import { finishCollections, finishRecipe, roomFinish } from '../shared/roomFinishLibrary';
 import { ROOM_WALLS, type EditableMap, type RoomSurface } from '../shared/map';
 import {
   normalizeInteriorArtDirection,
@@ -164,7 +165,11 @@ function renderFinishControls(
 ): string {
   return `
     <label class="field compact"><span>材质</span><select data-finish-field="recipe" data-finish-target="${target}">
-      ${recipes.map((recipe) => `<option value="${recipe}" ${finish.recipe === recipe ? 'selected' : ''}>${recipeLabel(recipe)}</option>`).join('')}
+      ${recipes.map((recipe) => `<option value="${recipe}" ${!roomFinish(finish.materialId) && finish.recipe === recipe ? 'selected' : ''}>${recipeLabel(recipe)}</option>`).join('')}
+      ${target === 'carpet' ? '' : finishCollections.map(({name,looks}) => `<optgroup label="${name}">${looks.map(look => {
+        const swatch = look[target];
+        return `<option value="${swatch.id}" ${finish.materialId === swatch.id ? 'selected' : ''}>${look.label}</option>`;
+      }).join('')}</optgroup>`).join('')}
     </select></label>
     <div class="color-grid">
       <label><span>主颜色</span><input data-finish-field="palette" data-finish-index="0" data-finish-target="${target}" type="color" value="${finish.palette[0]}" /></label>
@@ -262,6 +267,12 @@ function cloneFinish(finish: SurfaceFinishRecipe): SurfaceFinishRecipe {
 function updateFinishField(finish: SurfaceFinishRecipe, input: HTMLInputElement | HTMLSelectElement): void {
   const field = input.dataset.finishField;
   if (field === 'recipe') {
+    const swatch = roomFinish(input.value);
+    if (swatch) {
+      Object.assign(finish, finishRecipe(swatch));
+      return;
+    }
+    delete finish.materialId;
     finish.recipe = input.value as InteriorSurfaceRecipe;
     if (finish.recipe === 'paint.solid') {
       finish.palette[1] = finish.palette[0];

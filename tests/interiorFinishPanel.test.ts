@@ -7,6 +7,20 @@ import {
 } from '../src/client/interiorFinishPanel';
 
 describe('interior finish editor panel', () => {
+  it('offers wall and floor swatches separately and keeps a saved pair selected', () => {
+    const map = createEmptyMap('room', 'look', [10, 3, 8], 'voxel', 'indoor', [10,3,8]);
+    map.interiorArtDirection = normalizeInteriorArtDirection({
+      surfaces:{north:{materialId:'room-wall-jade'},floor:{materialId:'room-floor-jade'}},
+      finishSettings:{uniformWalls:false}
+    });
+    const floor = renderRoomSurfaceFinishEditor(map,'floor');
+    const wall = renderRoomSurfaceFinishEditor(map,'north');
+    expect(wall).toContain('value="room-wall-jade" selected');
+    expect(floor).toContain('value="room-floor-jade" selected');
+    expect(wall).not.toContain('room-floor-');
+    expect(floor).not.toContain('room-wall-');
+  });
+
   it('starts a plain legacy room with the feature panel off without changing its map', () => {
     const map = createEmptyMap('plain room', 'plain-room', [10, 3, 8], 'voxel', 'indoor', [10, 3, 8]);
     expect(map.interiorArtDirection).toBeNull();
