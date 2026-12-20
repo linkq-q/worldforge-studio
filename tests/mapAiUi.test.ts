@@ -46,7 +46,9 @@ describe('map AI controls', () => {
     expect(source).toContain('planAssetLibraries(plan.options, plan.options.gameplayProfile)');
     expect(source).toContain('structureLibraryId: pending.structureLibraryId');
     expect(source).toContain('this.pendingCode = { suggestion, prompt, ...libraries }');
-    expect(source).toContain("planAssetLibraries(approved ?? this.mapAiLibraries, mode === 'generate' ? this.gameplayProfile(map) : undefined)");
+    expect(source).toContain("planAssetLibraries(approved ?? this.mapAiLibraries(map), mode === 'generate' ? this.gameplayProfile(map) : undefined)");
+    expect(source).toContain('this.mapAiUseSceneLibrary && this.sceneLibraryAvailable(map)');
+    expect(source).toContain('assetLibraryId:MANDUCK_SCENE_LIBRARY,reuseExistingAssets:this.mapAiAllowSceneLibrary');
   });
 
   it('separates planning and asset-generation providers', () => {
