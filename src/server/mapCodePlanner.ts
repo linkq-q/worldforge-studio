@@ -3,6 +3,8 @@ import { familyName, furnishingGap, plantingRow, safeSibling, stallDisplayCount 
 import { manduckDraft } from './manduckDraft';
 import { canShapeManduckGround } from './manduckTerrainForms';
 import { manduckTerrainBrief, manduckRelief, manduckGroundBase } from './manduckTerrain';
+import { createManduckPistes, type PisteBinding } from './manduckTerrainSki';
+import { reviewManduckWaterAndSnow } from './manduckTerrainCheck';
 import { isBuildingModule, sharedLimit, sharedUses, varietyBudget } from '../shared/manduckVariety';
 import { structureKitBrief } from '../shared/structureKit';
 import vm from 'node:vm';
@@ -2032,6 +2034,8 @@ function executeMapCodePlanInternal(
     && requestMode === 'generate' && !options.legacyApis;
   let activity:ReturnType<typeof activityGround>;
   const isManduckDraft = modular && options.manduckIntent !== undefined;
+  const pistes = createManduckPistes();
+  let pisteBindings = 0;
   if (isManduckDraft && options.roleBracketLines?.length) reportIssue({
     key:'role-arguments',code:'code.declaration-normalized',repaired:true,
     message:'已移除生成脚本中角色参数末尾 '+options.roleBracketLines.length+' 处多余的右方括号（行 '+options.roleBracketLines.join('、')+'）。'
@@ -2706,7 +2710,10 @@ function executeMapCodePlanInternal(
         emitSceneOperation(manduckRelief(currentEnvironmentMap(),aligned?.form??input,intent));
         if (aligned) reportIssue({key:'shelf-levels',code:'code.declaration-normalized',repaired:true,
           message:'按半米层级和站立净空对齐自动台面（米） '+aligned.summary+'。'});
-        if (intent!==undefined) activity=activityGround(input,map.name+' '+intent);
+        if (intent!==undefined) {
+          activity=activityGround(input,map.name+' '+intent);
+          if (input && typeof input==='object' && 'forms' in input) pistes.capture(input.forms);
+        }
       } catch (error) {
         if (!modular || options.manduckIntent===undefined || !(input && typeof input==='object' && 'forms' in input) ||
             !(error instanceof Error) || !error.message.startsWith('relief_')) throw error;
@@ -3765,6 +3772,12 @@ function executeMapCodePlanInternal(
     place(input: PlacementInput): string {
       record('place');
       return placeLoose(input);
+    },
+    gates(input?:PisteBinding) {
+      record('gates');
+      if (!mainMode || !isManduckDraft || indoorRoom || ++pisteBindings>24) return;
+      const pole = typeof input?.pole==='string' && input.pole.trim() ? libraryId(input.pole) : undefined;
+      pistes.bind({run:input?.run,pole});
     },
     cableway(input:CablewayInput) {
       record('cableway');
@@ -4847,7 +4860,7 @@ function executeMapCodePlanInternal(
     : mainMode
       ? Object.freeze({
         ...Object.fromEntries(MAIN_MAP_CODE_API_KEYS.map((key) => [key, (api as Record<string, unknown>)[key]])),
-        ...(options.manduckIntent!==undefined ? {cableway:api.cableway} : {}),
+        ...(options.manduckIntent!==undefined ? {cableway:api.cableway,gates:api.gates} : {}),
         ...(isManduckDraft ? {stock:api.stock} : {})
       })
     : map.sceneMode === 'outdoor' && !options.legacyApis
@@ -5032,6 +5045,9 @@ function executeMapCodePlanInternal(
   }
   if (mode === 'discovery') {
     const placedAssetIds = new Set(placements.flatMap((placement) => placement.assetId ? [placement.assetId] : []));
+    // A pole is placed only after binding its real foot geometry. Do not generate
+    // models for missing, untagged or superseded stretches of the height field.
+    for (const id of pistes.activePoles()) placedAssetIds.add(id);
     for (const [key, requirement] of requirements) {
       const usedIndices = Array.from({ length: requirement.variants }, (_, index) => index)
         .filter((index) => placedAssetIds.has(codeAssetPlaceholder(key, index)));
@@ -5415,6 +5431,18 @@ function executeMapCodePlanInternal(
     for (const issue of checked.issues) reportIssue({key:'solid:'+issue.objectIds.join(':'),
       code:issue.repaired?'scene.cluster-adjusted':'code.geometry-unresolved',
       message:issue.message, repaired:issue.repaired});
+  }
+  if (mainMode && isManduckDraft && !indoorRoom && (mode==='final' || !requirements.size)) {
+    const candidate=applyMapOperations(planningMap,operations);
+    const water=reviewManduckWaterAndSnow(candidate,options.manduckIntent);
+    const snow = pistes.finish(candidate, MAX_MAP_CODE_PLACEMENTS - operations.filter(op => op.type === 'object.add').length);
+    if (water.berths.length || snow.gates.length) recordGenerationTrace('map.activity',{
+      berths:water.berths, gates:snow.gates
+    });
+    operations.push(...water.operations,...snow.operations);
+    for(const message of [...water.warnings,...snow.warnings]) {
+      reportIssue({key:'activity:'+message,code:'code.geometry-unresolved',message,repaired:false});
+    }
   }
   if ((mode==='final' || !requirements.size) && spatialPlan && !options.legacyApis) {
     for (const [id,owner] of reservedBy) {
@@ -7562,6 +7590,7 @@ function placementObject(
     id: objectId,
     name: placement.name,
     assetId: placement.assetId,
+    ...(placement.cableRotation ? { cableRole:'suspended-line' as const } : {}),
     ...(placement.bridgeWaterId && !placement.assetId
       ? {bridgePart: placement.semantic === 'bridge abutment 桥台' ? 'abutment' as const : 'span' as const} : {}),
     locked: sceneMode === 'outdoor' && placement.role === 'structure' && !FLOATING_WATER_ASSET.test(placement.semantic),

@@ -244,6 +244,7 @@ export interface MapObjectBehavior {
 }
 
 export interface MapObject {
+  cableRole?: 'suspended-line';
   bridgePart?: 'span' | 'abutment';
   id: string;
   name: string;
@@ -1535,6 +1536,7 @@ export function getMapObjectAabbs(map: EditableMap): MapObjectAabb[] {
     const world = transforms.get(object.id);
     if (!world) continue;
     const asset = object.assetId ? assets.get(object.assetId) : undefined;
+    if (object.cableRole==='suspended-line' && !object.parentId && !object.foundation && object.heightMode==='fixed' && asset && displayCable(map,asset,world)) continue;
     const localBoxes = object.foundation
       ? foundationLocalColliderBoxes(object.foundation)
       : asset
@@ -1961,6 +1963,7 @@ function normalizeObject(input: Partial<MapObject>): MapObject {
     sourceGuideId: typeof input.sourceGuideId === 'string' && input.sourceGuideId.trim()
       ? input.sourceGuideId.trim().slice(0, 80)
       : undefined,
+    ...(input.cableRole === 'suspended-line' ? {cableRole:input.cableRole} : {}),
     ...(input.bridgePart === 'span' || input.bridgePart === 'abutment' ? {bridgePart:input.bridgePart} : {}),
     foundation: normalizeMapFoundation(input.foundation)
   };
@@ -2213,6 +2216,26 @@ function localWorldTransform(object: MapObject): WorldTransform {
     rotation: [...object.transform.rotation],
     scale: mulVec3(object.transform.scale, object.transform.size)
   };
+}
+
+// Only a tagged instance from the suspended span tool can bypass its
+// oversized world AABB. Recheck the mesh and ground in case the user
+// replaced the asset, thickened it, or lowered it after generation.
+function displayCable(map: EditableMap, asset: MapAsset, t: WorldTransform) {
+  const {min,max}=calculateModelVisualBounds(asset.modelJson);
+  const length=max[0]-min[0], height=max[1]-min[1], depth=max[2]-min[2];
+  if (length<12*Math.max(height,depth) || height<=0 || depth<=0 ||
+    Math.max(height*Math.abs(t.scale[1]),depth*Math.abs(t.scale[2]))>.12) return false;
+  const at=(x:number)=>addVec3(t.position,rotateEuler(mulVec3(t.scale,[x,(min[1]+max[1])/2,(min[2]+max[2])/2]),t.rotation));
+  const a=at(min[0]), b=at(max[0]);
+  const run=Math.hypot(a[0]-b[0],a[2]-b[2]);
+  if (run<5.95 || Math.abs(a[1]-b[1])>run+.01 || run>Math.hypot(map.box.size[0],map.box.size[2])+.2) return false;
+  const n=Math.ceil(run/.35);
+  for(let i=0;i<=n;i++){
+    const [x,y,z]=at(min[0]+length*i/n);
+    if(y-sampleTerrainHeight(map,x,z)<1.9)return false;
+  }
+  return true;
 }
 
 function transformBounds(bounds: Aabb, transform: WorldTransform): Aabb {

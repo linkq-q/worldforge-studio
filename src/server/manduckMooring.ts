@@ -67,7 +67,7 @@ function hullFits(b:Rect,edge:Point[]) {
   return waterBoundaryContainsPoint(edge,b.x,b.z) &&
     !edge.some((p,i)=>crosses(b,p,edge[(i+1)%edge.length]));
 }
-function identify(p:MooringPlacement,asset?:string):Contact|undefined {
+function identify(p:Pick<MooringPlacement,'contact'|'name'>,asset?:string):Contact|undefined {
   if(p.contact==='float') return p.contact;
   const names=[p.name,asset??''].map(s=>s.trim().replace(/[ _#-]*\d+$/,''));
   if(names.some(s=>/玩具|模型|仪器|零件|配件|装船|船厂|船坞|船桨|划桨|洒水车|运水车|消防水车|toy|miniature|model|instrument|shipyard|paddle|boat\s*house/i.test(s)))return;
@@ -600,4 +600,49 @@ export function solveManduckMooring(
     if(!placed)fail(mismatch+(contact==='float'?'同区水面不足或与岸上保护区冲突':explanation+'附近没有同区可接水的安全岸位'));
   }
   return result;
+}
+
+/** Look only for a free neighbouring disguise, never a berth somewhere upstream. */
+export function nearbyBoatSpace(map:EditableMap) {
+  const berths:{id:string; width?:number; length?:number; candidate?:Point}[]=[];
+  if(!map.waterBodies.length)return berths;
+  const assets=new Map(map.assets?.map(a=>[a.id,a]));
+  const vessels=map.objects.filter(o=>o.visible && o.assetId && !o.foundation &&
+    identify({name:o.name},assets.get(o.assetId)?.name)==='float');
+  if(!vessels.length)return berths;
+  const bounds=getMapObjectVisualAabbs(map);
+  const protectedBoxes=bounds.map(({min,max})=>face((min[0]+max[0])/2,(min[2]+max[2])/2,(max[0]-min[0])/2,(max[2]-min[2])/2));
+  const field=face(0,0,map.box.size[0]/2,map.box.size[2]/2);
+  const routes=map.guides.map(g=>({line:mapGuidePolyline(g,512),radius:g.width/2}));
+  const free:Free=b=>corners(b).every(p=>inside(field,p))&&!protectedBoxes.some(q=>overlaps(q,b))&&
+    !routes.some(r=>r.line.some((p,i)=>i>0&&crosses(expand(b,r.radius),p,r.line[i-1])));
+  const waters=map.waterBodies.filter(w=>w.type!=='ocean').map(w=>({w,edge:waterBoundaryPoints(w)}));
+  for(const o of vessels){
+    const {position,rotation,scale,size}=o.transform;
+    const body=waters.find(({edge})=>waterBoundaryContainsPoint(edge,position[0],position[2]));
+    if(!body)continue;
+    const candidate:typeof berths[number]={id:o.id};berths.push(candidate);
+    const asset=assets.get(o.assetId!);
+    if(o.parentId||rotation[0]||rotation[2]||!asset)continue;
+    const space=inspectModelSpace(asset.modelJson);
+    if(!space.parts.length||!space.localBounds)continue;
+    const {min,max}=space.localBounds;
+    const span=(i:number)=>Math.abs((max[i]-min[i])*size[i]*scale[i]);
+    const dx=span(0)/2,dz=span(2)/2;
+    if(!dx||!dz||Math.max(dx,dz)>Math.max(map.box.size[0],map.box.size[2])/2)continue;
+    const width=2*Math.min(dx,dz),length=2*Math.max(dx,dz);
+    Object.assign(candidate,{width,length});
+    const original=face(position[0],position[2],dx,dz,rotation[1]);
+    const hull=hullDraft(asset.modelJson,{name:o.name,assetId:o.assetId,position,rotationY:rotation[1],size,scale,referenceId:o.id,heightMode:o.heightMode??'fixed'},original);
+    const {w,edge}=body;
+    if(!tryFit(map,w,edge,original,'float',()=>true,false,undefined,hull))continue;
+    search:for(const gap of [.45,.8,1.25])for(const n of [0,-.1,.1,-.2,.2])for(const sign of [-1,1]){
+      const across=sign*(width+gap),along=length*n;
+      const [x,z]=dx<dz?world(original,across,along):world(original,along,across);
+      if(!tryFit(map,w,edge,{...original,x,z},'float',free,false,undefined,hull))continue;
+      candidate.candidate=[x,z];
+      break search;
+    }
+  }
+  return berths;
 }
