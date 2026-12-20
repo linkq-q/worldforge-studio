@@ -178,6 +178,12 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '�
   if (!codePlan) return '';
   const brief = parseManduckPlan(codePlan.levelDesign);
   const report = codePlan.manduckReport;
+  const variety = report?.variety;
+  const pool = variety?.candidateKinds;
+  const supply = variety && pool!==undefined
+    ? `<br>库存与新建候选 ${pool} 种。` +
+      (pool<variety.min ? `候选还少 ${variety.min-pool} 种，先检查分区选款。` :
+        variety.kinds<variety.min ? `落图还差 ${variety.min-variety.kinds} 种，检查搭配和空间。` : '') : '';
   const percent = (v:number) => Math.round(v*100)+'%';
   const failedAssetIssues = (suggestion.diagnostics ?? [])
     .filter((issue) => (issue.code === 'asset.generation-degraded' || issue.code === 'asset.unplaced') && !issue.repaired);
@@ -190,9 +196,12 @@ export function renderMapCodePlanSummary(suggestion: MapAiSuggestion, stage = '�
         <div class="inspector-body">
           ${codePlan.levelDesign ? `<p>${escapeHtml(brief?.idea ?? codePlan.levelDesign).replace(/\n/g, '<br>')}</p>` : ''}
           ${report ? `<p><b>${stage} · 中件实占与分区</b><br>按宽 × 深计中件（4 至不足 25 ㎡）。${report.zones.some(z=>z.floorY!==undefined)?'按规划楼层的站姿高度统计覆盖和眼高遮挡，未验证楼面完整性。':'覆盖合并各层投影，眼高遮挡按地表采样，不能单独判断夹层。'}伪装同款按邻近模型估算。</p>
-          ${report.variety ? `<p><b>场景模型 ${report.variety.instances} 件 · ${report.variety.kinds} 种</b>（同尺寸参考 ${report.variety.min}–${report.variety.max} 种）<br>前五款占 ${percent(report.variety.topShare)} · 去掉名称尾号估计 ${report.variety.families} 类，其中 ${report.variety.exclusive} 类只在一个区出现。<br>${report.zones.map(z=>escapeHtml(z.name)+' 独有 '+(report.variety.zones.find(v=>v.id===z.id)?.exclusive??0)).join(' · ')}</p>` : ''}
-          ${report.zones.map(z=>`<p><b>${escapeHtml(z.name)}${z.floorY!==undefined?` · ${z.floorY} 米`:''}</b>　中件 ${z.actual[1]} / ${z.mediumMin}–${z.mediumMax}<br>
-            覆盖 ${percent(z.coverage)}（计划 ${percent(z.coverTarget)}） · 眼高遮挡 ${percent(z.eyeCoverage)} · 同款邻居 ${z.nearTwins} 件</p>`).join('')}
+          ${variety ? `<p><b>${typeof variety.excludedModules==='number'?'陈设':'场景模型'} ${variety.instances} 件 · ${variety.kinds} 种</b>（参考 ${variety.min}–${variety.max} 种）${supply}
+            ${variety.excludedModules ? `<br>建筑组件 ${variety.excludedModules} 件另计，仍参与遮挡和占地。` : ''}
+            <br>前五款占 ${percent(variety.topShare)} · 按名称去尾号估计 ${variety.families} 类，其中 ${variety.exclusive} 类仅见于一个区。</p>` : ''}
+          ${report.zones.map(z=>`<p><b>${escapeHtml(z.name)}${z.floorY!==undefined?` · ${z.floorY} 米`:''}</b>${variety?`　独有 ${variety.zones.find(v=>v.id===z.id)?.exclusive??0} 类`:''}<br>
+            中件 ${z.actual[1]} / ${z.mediumMin}–${z.mediumMax} · 同款邻居 ${z.nearTwins} 件<br>
+            覆盖 ${percent(z.coverage)}（计划 ${percent(z.coverTarget)}） · 眼高遮挡 ${percent(z.eyeCoverage)}</p>`).join('')}
           <p><b>追逃路线 · 几何估算</b><br>${MANDUCK_ROUTE_CRITERIA}${report.circulation ? '以下为原始中心线估算，绕开障碍后的候选路径见「查看动线」。' : ''}</p>
           ${report.routes.map(r=>`<p>${escapeHtml(r.id)} · ${r.kind==='fast'?'快线':r.kind==='hide'?'绕行':'拦截'}　${r.linked?`${r.length} 米 · 高差 ${r.rise} 米 · 暴露 ${report.circulation?.watch.valid===false?'未知':percent(r.exposed)} · 疑似阻挡 ${r.blocked} / ${r.samples}`:'未连接目标区'}</p>`).join('')}
           ${report.findings.map(f=>`<p class="map-composition-quality-warning">${escapeHtml(f)}</p>`).join('')}` : ''}

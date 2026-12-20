@@ -3,7 +3,7 @@ import { familyName, furnishingGap, plantingRow, safeSibling, stallDisplayCount 
 import { manduckDraft } from './manduckDraft';
 import { canShapeManduckGround } from './manduckTerrainForms';
 import { manduckTerrainBrief, manduckRelief, manduckGroundBase } from './manduckTerrain';
-import { sharedLimit, sharedUses, varietyBudget } from '../shared/manduckVariety';
+import { isBuildingModule, sharedLimit, sharedUses, varietyBudget } from '../shared/manduckVariety';
 import { structureKitBrief } from '../shared/structureKit';
 import vm from 'node:vm';
 import { getMandalaMaterial, mapMaterialInstruction } from '../shared/mandalaMaterials';
@@ -868,7 +868,7 @@ function designInventory(assets: readonly MapAsset[], groundM2: number) {
   const furnishing: [string, ...Point3][] = [];
   const artistSizes: [string, string, ...Point3][] = [];
   for (const asset of assets) {
-    if (assetSlots(asset).length) continue;
+    if (isBuildingModule(asset)) continue;
     const measure = assetPlacementSize(asset);
     const size = measure.dimensions.map(contextNumber) as Point3;
     if (measure.scale !== 1 || (asset.libraryMetadata?.recommendedSizeClass &&
@@ -879,7 +879,7 @@ function designInventory(assets: readonly MapAsset[], groundM2: number) {
     else availableModels.push(asset.name);
   }
   // A staircase can be the biggest asset in an indoor kit. It cannot fill a district.
-  const props = assets.filter(asset => !assetSlots(asset).length)
+  const props = assets.filter(asset => !isBuildingModule(asset))
     .map(asset => ({name: asset.name, size: assetPlacementSize(asset).dimensions}));
   const medium = props.filter(({size:[w,h,d]}) => h >= .6 && footprintClass(w,d) === 'medium');
   const areas = medium.map(({size:[w,,d]}) => w*d).sort((a,b) => a-b);
@@ -963,7 +963,7 @@ async function generateMapCodeInner(
       ))
     : [];
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
-    new Set(reusableAssets.filter(a=>!assetSlots(a).length).map(a=>a.id)).size,assetRange.max);
+    new Set(reusableAssets.filter(a=>!isBuildingModule(a)).map(a=>a.id)).size,assetRange.max);
   const buildPerimeter = manduck && map.sceneMode === 'outdoor' && options.revisionMode !== 'first-pass';
   let levelDesign: string | undefined;
   if (manduck && options.approvedCode) {
@@ -1875,11 +1875,17 @@ function executeMapCodePlanInternal(
   const assetById = new Map(assets.map((asset) => [asset.id, asset]));
   const catalog = catalogHandles(assets);
   const skippedHandles = new Set<string>();
+  const requestedModels = options.manduckIntent!==undefined ? new Set<string>() : undefined;
   const overBudget = new Map<string,CodeAssetRequirement>();
   const libraryId = (id:string) => {
     if (typeof id !== 'string' || !id) throw new Error('invalid_map_code_asset_id');
-    if (assetById.has(id) || !id.startsWith('@')) return id;
+    if (assetById.has(id)) {
+      requestedModels?.add(id);
+      return id;
+    }
+    if (!id.startsWith('@')) return id;
     const found = catalog.get(id);
+    if (found) requestedModels?.add(found);
     // A mistyped short handle must not grant access to another library,
     // nor discard every valid module of a first draft. Never fuzzy-match IDs.
     if (!found && isManduckDraft && /^@[a-f0-9]{8}$/i.test(id)) {
@@ -2430,6 +2436,7 @@ function executeMapCodePlanInternal(
       record('stock');
       stock ??= manduckStock(assets,options.assetBindings);
       const ids=selectStock(stock,key,words);
+      for (const id of ids) requestedModels?.add(id);
       const name=typeof key==='string' ? key.slice(0,48) : '';
       if (!ids.length) reportIssue({key:'stock:'+name,code:'asset.unplaced',repaired:false,
         message:'库存组「'+name+'」没有匹配的候选，保留其他组，不跨用途选取。'});
@@ -5536,7 +5543,18 @@ function executeMapCodePlanInternal(
           message:'普通分区没有使用组合摆放，请检查主体间隙与通道是否保留。'});
       }
       const preview = manduckPreviewMap(validation?.previewMap ?? planningMap, dimensions, fitToDimensionsObjectIds);
-      const report = measureManduckPlan(preview, spatialPlan);
+      if (requestedModels) {
+        for (const family of options.assetBindings?.values() ?? [])
+          for (const asset of family) if (asset) requestedModels.add(asset.id);
+        for (const id of requestedModels) {
+          const asset=assetById.get(id);
+          if (!asset || isBuildingModule(asset)) requestedModels.delete(id);
+        }
+      }
+      // Library-only plans return directly from discovery. Other previews still
+      // contain placeholders and must not label them as retrieved models.
+      const report = measureManduckPlan(preview, spatialPlan,
+        mode==='discovery' && requirements.size ? undefined : requestedModels);
       validated.codePlan.manduckReport = report;
       recordGenerationTrace('map.manduck-plan', { mode, report });
     } else if (mainMode) {

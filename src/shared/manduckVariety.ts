@@ -1,3 +1,13 @@
+import type { MapAsset } from './map';
+import { assetKit, assetSlots, assetSpatialRole } from './mapAssetMetadata';
+
+/** A kit divider is cover, but it cannot satisfy a furnishing quota. Keep
+ * ordinary screens, standalone buildings and furniture in the count. */
+export function isBuildingModule(asset: MapAsset) {
+  return assetSlots(asset).length>0 || (!!assetKit(asset) && !!asset.libraryId &&
+    (assetSpatialRole(asset)==='screen' || /隔断|隔墙|屏风|partition|divider/i.test(asset.name)));
+}
+
 /** Reference bands, never a request to change the creator's spending limit. */
 export function varietyBudget(mode: 'indoor'|'outdoor', area: number, reusable: number, novel: number) {
   const [min,max] = mode==='indoor' ? (area<900 ? [35,55] : [75,110]) :

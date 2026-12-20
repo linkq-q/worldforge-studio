@@ -1,4 +1,4 @@
-import { varietyBudget, varietyStats } from './manduckVariety';
+import { isBuildingModule, varietyBudget, varietyStats } from './manduckVariety';
 import {
   getMapAssetLocalBounds,
   getMapObjectAabbs,
@@ -207,7 +207,7 @@ export function manduckWaterTest(map: EditableMap) {
 }
 
 /** Area is sampled on dry ground. Route exposure is a line-of-sight estimate, never a navmesh verdict. */
-export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
+export function measureManduckPlan(map: EditableMap, plan: ManduckPlan, candidates?: ReadonlySet<string>) {
   const body = MANDUCK_STANDING;
   const findings = plan.ignoredRoutes.map((key) => key + ' 未指定快线、绕行或拦截用途，未参与追逃评估。');
   const transforms = getObjectWorldTransforms(map);
@@ -221,7 +221,9 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
   const { wet } = manduckWaterTest(map);
   const [w, , d] = map.box.size;
   const sizes = new Map((map.assets ?? []).map((a) => [a.id, getMapAssetLocalBounds(a)]));
-  const members = models.map((o) => {
+  // Geometry above includes rails, posts and screens for coverage, occlusion and travel.
+  const modules = new Set(map.assets?.filter(isBuildingModule).map(a=>a.id));
+  const members = models.filter(o=>!modules.has(o.assetId!)).map((o) => {
     const { position, scale } = transforms.get(o.id)!;
     const b = sizes.get(o.assetId!);
     const kind = footprintClass(scale[0] * (b ? b.max[0] - b.min[0] : 1), scale[2] * (b ? b.max[2] - b.min[2] : 1));
@@ -425,7 +427,11 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan) {
   const indoor = map.sceneMode === 'indoor';
   const area = indoor && map.room ? map.room.size[0]*map.room.size[2] : w*d;
   const {min,max} = varietyBudget(indoor?'indoor':'outdoor',area,stats.kinds,0);
-  const variety = {...stats,min,max};
+  const selected = new Set(candidates);
+  for (const id of modules) selected.delete(id);
+  for (const member of members) selected.add(member.asset!);
+  const variety = {...stats,min,max,excludedModules:models.length-members.length,
+    ...(candidates ? {candidateKinds:selected.size} : {})};
   if(stats.kinds<min) findings.push('实际用款低于同尺寸参考下限 '+(min-stats.kinds)+' 种。优先为缺少独有设施的区补足不同主体，勿加密散件。');
   const shared=plan.zones.filter(z=>!plan.clear?.includes(z.id) && z.target.some(Boolean)
     && !stats.zones.find(item=>item.id===z.id)?.exclusive);

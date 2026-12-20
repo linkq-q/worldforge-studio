@@ -42,6 +42,53 @@ const routes = `
  api.route({id:'c',points:[[9,1],[-9,1]],width:2,surface:'none'});
 `;
 
+
+it('counts furnishings and retrieved choices separately while kit partitions still block sight and movement',()=>{
+  const map=createEmptyMap('书市','test',[60,16,60]);
+  const kit=[
+    {...asset('post',2,3,2), tags:['kit-market','slot:post']},
+    {...asset('screen',4,3,1), name:'谷仓隔断', libraryId:'hall', tags:['kit-loft','role-screen']}
+  ];
+  const cases=['a','b','c'].map(k=>({...asset('case-'+k,3,2,2),tags:['role-host','use-store']}));
+  const extra={...asset('asset-abcdef12-a',2,2,2),name:'彩绘屏风',tags:['role-screen']};
+  const result=executeMapCodePlan(`function plan(api){
+    ${routes}
+    api.place({assetId:'post',position:[-6,0]});
+    api.place({assetId:'screen',position:[-11,5]});
+    const furniture=api.stock('store.Mhost');
+    api.place({assetId:furniture[0],position:[-7,-6]});
+    api.place({assetId:'@abcdef12',position:[9,8]});
+  }`,map,[...kit,...cases,extra,asset('not-requested',4,3,1)],{...options,manduckIntent:'书市'});
+  const r=result.codePlan!.manduckReport!;
+  expect(r.variety).toMatchObject({instances:2,kinds:2,candidateKinds:4,excludedModules:2});
+  expect(r.zones[0].actual).toEqual([0,1,0]);
+  expect(r.routes[0].blocked).toBeGreaterThan(0);
+  expect(r.zones[0].eyeCoverage).toBeGreaterThan(0);
+  const summary=renderMapCodePlanSummary(result);
+  expect(summary).toContain('陈设 2 件 · 2 种');
+  expect(summary).toContain('候选 4 种');
+  expect(summary).toContain('建筑组件 2 件');
+  expect(summary).toContain('候选还少 76 种');
+});
+
+it('reports the candidate pool when an all-library draft ends at discovery, without counting placeholders as finished models',()=>{
+  const map=createEmptyMap('书市','test',[60,16,60]);
+  const count=(extra:string)=>{
+    const r=executeMapCodePlan(`function plan(api){
+      ${routes}
+      api.place({assetId:'case',position:[-6,0]});
+      api.place({assetId:'case',position:[-6,7]});
+      ${extra}
+    }`,map,models,{...options,mode:'discovery',manduckIntent:'书市'});
+    return r.codePlan!.manduckReport!.variety;
+  };
+  expect(count('')).toMatchObject({kinds:1,candidateKinds:1});
+  expect(count(`
+    api.requireAsset({key:'newdesk',name:'新桌',prompt:'红木书桌',role:'functional',dimensions:[2,1,2]});
+    api.place({assetId:api.asset('newdesk'),position:[8,4]});
+  `).candidateKinds).toBeUndefined();
+});
+
 it('keeps old prose readable and rejects malformed, duplicated or dangling design IDs', () => {
   expect(parseManduckPlan('旧策划')).toBeUndefined();
   expect(parseManduckPlan(' 故事\n```json\n' + levelDesign + '\n```')).toBeDefined();
