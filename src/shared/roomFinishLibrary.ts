@@ -106,10 +106,10 @@ function styleFor(pattern: WallPattern | FloorPattern): RoomFinishStyle {
   }
 }
 
-function swatch(
+function swatch<T extends WallPattern | FloorPattern>(
   id: string,
   surface: 'floor' | 'wall',
-  pattern: WallPattern | FloorPattern,
+  pattern: T,
   scale: number,
   palette: string
 ) {
@@ -242,6 +242,47 @@ export function roomFinish(id: unknown) {
   return typeof id === 'string' ? finishes.get(id) : undefined;
 }
 
+export interface RoomFinishChoice {
+  look?: string;
+  wall?: string;
+  floor?: string;
+}
+
+// Only known short keys cross the editor, planner and replay boundaries.
+export function normalizeFinishChoice(input: unknown): RoomFinishChoice | undefined {
+  if (!input || typeof input !== 'object') return;
+  const choice: RoomFinishChoice = {};
+  for (const key of ['look', 'wall', 'floor'] as const) {
+    const item = roomLook((input as RoomFinishChoice)[key]);
+    if (item) choice[key] = item.id;
+  }
+  return Object.keys(choice).length ? choice : undefined;
+}
+
+export const floorLabels: Record<FloorPattern, string> = {
+  slab: '大方砖',
+  octagon: '八角嵌砖',
+  mosaic: '拼花釉砖',
+  insert: '角嵌地砖',
+  chips: '水磨石',
+  tatami: '编织席',
+  planks: '长木板',
+  basket: '篮编拼木',
+  parquet: '细方拼木',
+  herring: '人字拼木',
+  checker: '双色棋盘',
+  offset: '错缝石板',
+  course: '横铺石材',
+  hex: '六角地砖'
+};
+
+export function resolveFinishChoice(automatic?: RoomFinishChoice, manual?: RoomFinishChoice) {
+  const look = roomLook(manual?.look) ?? roomLook(automatic?.look);
+  const select = (k: 'wall' | 'floor') =>
+    roomLook(manual?.[k]) ?? roomLook(manual?.look) ?? roomLook(automatic?.[k]) ?? look;
+  return { look, wall: select('wall')?.wall, floor: select('floor')?.floor };
+}
+
 export type RoomFinish = NonNullable<ReturnType<typeof roomFinish>>;
 export function finishRecipe(swatch: RoomFinish): Omit<SurfaceFinishRecipe, 'seed' | 'rotation'> {
   const { id, recipe, scale, palette, jointWidth, variation, roughness, finishStyle } = swatch;
@@ -311,10 +352,16 @@ export function recolorFinish(f: Pick<SurfaceFinishRecipe, 'finishStyle' | 'mate
 export function roomLookBrief(seed: number) {
   const pick = finishCollections.map(({ name, looks }, i) => {
     const index = Math.abs((seed | 0) + i) % looks.length;
-    return name + ' ' + [...looks.slice(index), ...looks.slice(0, index)].map((r) => r.id + '=' + r.label).join(' ');
+    return (
+      name.split(' · ')[0] +
+      ' ' +
+      [...looks.slice(index), ...looks.slice(0, index)]
+        .map((r) => r.id + '=' + r.label + '/' + floorLabels[r.floor.pattern])
+        .join(' ')
+    );
   });
   return (
-    '室内用一次 api.roomFinishes({look:"所选ID",rugs:[]}) 选择已制好的整套重点墙、侧墙、地板和灯光。与主体明暗拉开，亮器物配深背景。按用途选，服从用户指定的表面和照明。\n' +
+    '室内用一次 api.roomFinishes({look:"ID",rugs:[]}) 搭配四面墙、地板和灯光。下列ID=墙纸/地板，可加wall或floor填其他ID单换，优先用户选择。与主体拉开明暗。\n' +
     pick.join('\n')
   );
 }

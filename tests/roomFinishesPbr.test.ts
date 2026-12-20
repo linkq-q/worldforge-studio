@@ -76,7 +76,7 @@ describe('reusable architectural finishes', () => {
       expect(saved.interiorArtDirection!.finishSettings.locked).toContain(key === 'north' ? 'walls' : 'floor');
       expect(saves).toBe(4);
     }
-    expect(m.interiorArtDirection!.surfaces.east).toEqual(before.interiorArtDirection!.surfaces.east);
+    expect(m.interiorArtDirection!.surfaces.east.palette).toEqual(m.interiorArtDirection!.surfaces.north.palette);
   });
   it('restores each of the supporting wall colours with one action after saving', () => {
     let room = make();

@@ -52,7 +52,8 @@ describe('editable finish library', () => {
     const f = saved.interiorArtDirection!;
     expect(f.surfaces.north.materialId).toBe(roomLook('bay')!.wall.id);
     expect(f.surfaces.floor.materialId).toBe(roomLook('bay')!.floor.id);
-    expect(f.surfaces.west.palette).not.toEqual(f.surfaces.north.palette);
+    expect(f.surfaces.west.palette).toEqual(f.surfaces.north.palette);
+    expect(f.finishSettings.uniformWalls).toBe(true);
     expect(saved.lighting).toMatchObject({ indoorPreset: 'clean-daylight', indoorDaylight: true });
     expect(saved.renderSchemeId).toBeNull();
     expect(activeInteriorSurfaceFinish(f, 'floor')?.palette[0]).toBe('#91b3b7');

@@ -2,17 +2,20 @@ import { createMapObject, getMapObjectVisualAabbs, getRoomShellAabbs, getSpawnPo
 import { isSpawnPositionSafe } from '../shared/mapSpawnSafety';
 import { isPointInsideWaterBody } from '../shared/mapWater';
 import type { MapAiSuggestion, MapOperation } from '../shared/mapOperations';
+import { normalizeFinishChoice, type RoomFinishChoice } from '../shared/roomFinishLibrary';
+import { manduckIndoorLighting } from './manduckRoomFinish';
 import { validateMapSuggestion } from './mapSuggestionValidation';
 
 /** Label the blockout. Never execute a partial script or clear an existing scene. */
-export function manduckDraft(map: EditableMap, reason: string): MapAiSuggestion {
+export function manduckDraft(map: EditableMap, reason: string, choice?: RoomFinishChoice, prompt=''): MapAiSuggestion {
   const room=map.sceneMode==='indoor' ? map.room : null;
   const [cx,floor,cz]=room?.position??[0,0,0];
   const [w,h,d]=room?.size??map.box.size;
   const solids=[...getMapObjectVisualAabbs(map),...(room?getRoomShellAabbs(map):[])];
   const spawn=getSpawnPoints(map);
   const operations: MapOperation[]=[];
-  if(room) operations.push({type:'map.update',lighting:{indoorPreset:'workshop'}});
+  if(room && normalizeFinishChoice(choice)) operations.push(...manduckIndoorLighting(map,prompt,[],undefined,choice));
+  else if(room) operations.push({type:'map.update',lighting:{indoorPreset:'workshop'}});
   // Two offset runs, a central spine and a perimeter loop.
   const nx=w>32?2:1, nz=d>24?4:3;
   const cellW=w/(2*nx+1), cellD=d/(nz+1);

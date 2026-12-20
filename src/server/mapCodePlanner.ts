@@ -43,7 +43,7 @@ import { manduckGroups, parseManduckPlan, measureManduckPlan, zoneAt } from '../
 import { portalFor } from './manduckPortal';
 import { findCompanionSite, findLooseSite } from './manduckLoose';
 import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
-import { roomLook, roomLookBrief } from '../shared/roomFinishLibrary';
+import { normalizeFinishChoice, roomLookBrief, type RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
 import { manduckRugs } from './manduckRugs';
 import { furnishingSets, viewingTarget } from './manduckSets';
@@ -258,6 +258,7 @@ interface LayoutPreferences {
   roleBracketLines?:number[];
   manduckIntent?: string;
   uniqueObjects?: string[];
+  roomFinishes?: RoomFinishChoice;
   automaticEndpoints?: boolean;
   preserveFinishes?: boolean;
   preserveHeading?: boolean;
@@ -265,6 +266,7 @@ interface LayoutPreferences {
 
 export interface MapCodePlannerOptions extends MapRefineScope {
   uniqueObjects?: string[];
+  roomFinishes?: RoomFinishChoice;
   /** Derived once from the creator input; discovery and final replay must agree. */
   layoutPreferences?: LayoutPreferences;
   gameplayProfile?: 'manduck' | 'generic';
@@ -943,7 +945,7 @@ export async function generateMapCodeSuggestion(
   }
   options.signal?.throwIfAborted();
   options.onProgress?.({phase:'complete',label:reason+'，已切换为可编辑模板'});
-  return enclose(manduckDraft(map,reason));
+  return enclose(manduckDraft(map,reason,options.roomFinishes,prompt));
 }
 
 async function generateMapCodeInner(
@@ -975,6 +977,7 @@ async function generateMapCodeInner(
     : [];
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
     new Set(reusableAssets.filter(a=>!isBuildingModule(a)).map(a=>a.id)).size,assetRange.max);
+  const roomFinishes = manduck && indoorRoom ? normalizeFinishChoice(options.roomFinishes) : undefined;
   const buildPerimeter = manduck && map.sceneMode === 'outdoor' && options.revisionMode !== 'first-pass';
   let levelDesign: string | undefined;
   if (manduck && options.approvedCode) {
@@ -1020,6 +1023,7 @@ async function generateMapCodeInner(
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
     manduckIntent: intentText,
     uniqueObjects: normalizeUniqueObjects(options.uniqueObjects),
+    roomFinishes,
     automaticEndpoints: !explicitEndpoints(intentText),
     preserveHeading: /朝向|面向|朝[东西南北]|旋转|角度|方位|facing|orientation|rotation/i.test(intentText),
     preserveFinishes: /mandala-|指定材质|纯色|原色|纯灰|大理石|marble|solid colou?r|#[a-f0-9]{6}/i.test(intentText),
@@ -1067,6 +1071,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
     prompt.trim().slice(0, userPromptMaxChars),
     manduck ? uniqueObjectsPrompt(options.uniqueObjects) : '',
     manduck && indoorRoom ? roomLookBrief(map.seed) : '',
+    roomFinishes ? '用户已选择 '+JSON.stringify(roomFinishes)+'，本地固定应用。只搭配空缺项。' : '',
     manduck && map.sceneMode === 'outdoor' && !buildPerimeter ? '系统会沿四边随地形落下整圈围墙。不要重复围合或把功能带挤在墙脚，预留能绕行的窄边距。' : '',
     buildPerimeter ? 'The engine will enclose all four outer edges with a dedicated thematic fence outside your asset and density quotas. Do not request perimeter modules or duplicate this ring. Keep its strip clear and leave space for the player inside it.' : '',
     designPlan ? [
@@ -1805,7 +1810,7 @@ function runMapCodePlan(
 ): CodeExecutionResult {
   const started = Date.now();
   recordGenerationTrace('code.execution.start', {
-    manduckIntent:options.manduckIntent, uniqueObjects:options.uniqueObjects,
+    manduckIntent:options.manduckIntent, uniqueObjects:options.uniqueObjects, roomFinishes:options.roomFinishes,
     automaticEndpoints: options.automaticEndpoints, preserveHeading: options.preserveHeading, preserveFinishes: options.preserveFinishes,
     code, mapId: map.id, mapVersion: map.version, mode: options.mode ?? 'final', requestMode: options.requestMode ?? 'generate',
     assetIds: assets.map((asset) => asset.id),
@@ -2366,7 +2371,7 @@ function executeMapCodePlanInternal(
     furnished.push({...box,x:next[0],z:next[1]});
     return ref;
   };
-  let chosenLook: string | undefined;
+  let chosenLook: RoomFinishChoice | undefined;
   let spatialQueryCount = 0;
   const spatialAabbs = (internal = false): MapObjectAabb[] => {
     if (!internal && ++spatialQueryCount > MAX_SPATIAL_QUERIES) throw new Error('map_code_spatial_query_limit');
@@ -2469,10 +2474,10 @@ function executeMapCodePlanInternal(
     get room() {
       return indoorRoom ? Object.freeze({ ...indoorRoom, openings: Object.freeze([...roomOpenings]) }) : null;
     },
-    roomFinishes(input: InteriorArtDirectionInput & {look?: string}): void {
+    roomFinishes(input: InteriorArtDirectionInput & RoomFinishChoice): void {
       record('roomFinishes');
       requireIndoorRoom(indoorRoom);
-      if (isManduckDraft && !options.preserveFinishes) chosenLook = roomLook(input.look)?.id;
+      if (isManduckDraft && !options.preserveFinishes) chosenLook = normalizeFinishChoice(input) ?? chosenLook;
       if (modular && !options.preserveFinishes && !map.interiorArtDirection?.finishSettings?.locked?.length) {
         const safe=manduckRoomFinish(input);
         if (safe.changed.length) {
@@ -5399,7 +5404,7 @@ function executeMapCodePlanInternal(
   }
   if (indoorRoom && requestMode==='generate' && options.promptMode==='main' && scope==='scene' && options.levelDesign) {
     if (options.manduckIntent === undefined) operations.push({type:'map.update',lighting:{indoorPreset:'workshop'}});
-    else if (!options.preserveFinishes) operations.push(...manduckIndoorLighting(map,options.manduckIntent,operations,chosenLook));
+    else if (!options.preserveFinishes || options.roomFinishes) operations.push(...manduckIndoorLighting(map,options.manduckIntent,operations,chosenLook,options.roomFinishes));
   }
   recordGenerationTrace('layout.before-relations', { mode, operations });
   if (designCallCount > 0 || map.designSemantics.groups.length > 0) {
@@ -6768,7 +6773,7 @@ This is one standalone parameterized room. Its size is user-owned and must not b
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
 ${indoorFootprintContract(room, requestMode)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
-${airborne && requestMode === 'generate' ? 'Choose one coordinated room preset with api.roomFinishes({look:"ID",rugs:[]}) from the room list in this request. If the user explicitly specified finishes or lighting, use {surfaces,rugs:[]} instead, with {recipe,materialId} for north, south, east, west, floor and ceiling.' : 'When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Use tile.stone or tile.ceramic for stone floors. A solid prop swatch is unsuitable for an entire floor or wall. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling.'} Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
+${airborne && requestMode === 'generate' ? 'Pick a room kit with api.roomFinishes({look:"ID",rugs:[]}). Optional wall and floor keys take any kit ID independently. Keep the four walls consistent. If the user explicitly specified finishes or lighting, use {surfaces,rugs:[]} instead, with {recipe,materialId} for north, south, east, west, floor and ceiling.' : 'When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Use tile.stone or tile.ceramic for stone floors. A solid prop swatch is unsuitable for an entire floor or wall. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling.'} Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
 ## Indoor coordinate API

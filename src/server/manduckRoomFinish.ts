@@ -1,6 +1,6 @@
 import { DEFAULT_SUN_POSITION, ROOM_SURFACES, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
 import type { MapOperation } from '../shared/mapOperations';
-import { finishRecipe, roomLook } from '../shared/roomFinishLibrary';
+import { finishRecipe, normalizeFinishChoice, resolveFinishChoice, type RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { INTERIOR_SURFACE_RECIPES, type InteriorArtDirectionInput, type SurfaceFinishRecipe } from '../shared/interiorArtDirection';
 
@@ -85,22 +85,28 @@ function wantsDaylight(map: EditableMap, prompt: string, operations: readonly Ma
   return openings.some(o=>o.kind==='window');
 }
 
-export function manduckIndoorLighting(map: EditableMap, prompt: string, operations: readonly MapOperation[], lookId?: string): MapOperation[] {
+export function manduckIndoorLighting(map: EditableMap, prompt: string, operations: readonly MapOperation[],
+  automatic?: string | RoomFinishChoice, selected?: RoomFinishChoice): MapOperation[] {
   if (map.sceneMode !== 'indoor' || !map.room || map.confirmedAt != null || map.objects.length ||
-      map.renderSchemeId || map.interiorArtDirection || map.lighting.indoorPreset ||
-      operations.some(op=>op.type==='map.update' && op.lighting?.indoorPreset)) return [];
+      map.renderSchemeId || map.interiorArtDirection) return [];
+  const manual=normalizeFinishChoice(selected);
+  const existingLight=map.lighting.indoorPreset || operations.some(op=>op.type==='map.update' && op.lighting?.indoorPreset);
+  if (existingLight && !manual) return [];
   const explicitSurface = /mandala-|#[0-9a-f]{6}|墙纸|壁纸|墙色|墙面|[白灰红黄蓝绿黑粉紫色]墙|地板|地砖|地面(?:材质|颜色|铺|用|刷)|天花板|顶棚|保留.*材质|wallpaper|flooring|floor finish|ceiling finish|(?:white|dark|blue|wood|oak|painted) (?:walls?|floor)/i;
   const explicitLight = /灯光|灯位|布光|照明|开灯|关灯|无灯|[冷暖白红蓝黄]光|明暗|昏暗|lighting|no lights/i;
   const prior = [...operations].reverse().find(op=>op.type==='interior.art-direction.set')?.artDirection;
-  if (prior?.finishSettings?.locked?.length || explicitSurface.test(prompt) || explicitLight.test(prompt)) return [];
-  const look = roomLook(lookId);
+  if (prior?.finishSettings?.locked?.length || (!manual && (explicitSurface.test(prompt) || explicitLight.test(prompt)))) return [];
+  // Explicit controls win even if the script forgot the call or picked a different kit.
+  const ai = typeof automatic==='string' ? {look:automatic} : automatic;
+  const {look,wall,floor}=resolveFinishChoice(explicitSurface.test(prompt) ? undefined : ai,manual);
   const theme = look?.light ?? roomTheme(map.name) ?? roomTheme(prompt);
-  if (!theme) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
-  const surfaces = roomFinishes(theme, look ? '' : map.name+' '+prompt);
+  if (!theme && !wall && !floor) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
+  const keepLight=existingLight || explicitLight.test(prompt) || (manual && !manual.look);
+  const surfaces = roomFinishes(theme ?? 'gallery', look ? '' : map.name+' '+prompt);
+  if (manual && !manual.look && prior?.surfaces) Object.assign(surfaces,prior.surfaces);
+  if (floor) surfaces.floor=finishRecipe(floor);
+  if (wall) surfaces.north=surfaces.south=surfaces.east=surfaces.west=finishRecipe(wall);
   if (look) {
-    surfaces.floor = finishRecipe(look.floor);
-    surfaces.north = finishRecipe(look.wall);
-    surfaces.south = surfaces.east = surfaces.west = finishRecipe(look.lining);
     if (theme === 'warm-workshop') surfaces.ceiling = {
       recipe:'ceiling.panel',palette:['#cdb99c','#948470'],scale:2.45,jointWidth:.015,roughness:.9
     };
@@ -112,16 +118,16 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   // The editor multiplies procedural colours by the box tint; avoid applying
   // the empty scene's brown tint a second time to the ceramic or plaster.
   const colors = Object.fromEntries(ROOM_SURFACES.filter(side=>!surfaces[side].materialId).map(side=>[side,'#ffffff']));
-  const daylight=surfaces.ceiling.recipe!=='glass.panel' && wantsDaylight(map,prompt,operations);
+  const daylight=!keepLight && surfaces.ceiling.recipe!=='glass.panel' && wantsDaylight(map,prompt,operations);
   // Persist the real editable sun. A later user move remains authoritative.
   const sun:MapOperation[] = daylight ? [
     {type:'sun.set',point:[-8.55,31+map.room.size[1]*.35,theme==='clean-daylight' ? 7.6 : 8.85]}
   ] : [];
   return [
-    {type:'map.update', lighting:{indoorPreset:theme,...(daylight ? {indoorDaylight:true} : {})}, colors},
+    {type:'map.update', ...(!keepLight && theme ? {lighting:{indoorPreset:theme,...(daylight ? {indoorDaylight:true} : {})}} : {}), colors},
     ...sun,
     {type:'interior.art-direction.set',artDirection:{
-      ...prior, surfaces, palette:surfaces.west.palette, finishSettings:{...prior?.finishSettings,uniformWalls:false}
+      ...prior, surfaces, palette:surfaces.west.palette, finishSettings:{...prior?.finishSettings,uniformWalls:!!wall}
     }}
   ];
 }

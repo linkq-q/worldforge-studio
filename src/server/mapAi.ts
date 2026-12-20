@@ -1,3 +1,4 @@
+import type { RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { mapMaterialInstruction } from '../shared/mandalaMaterials';
 import {
   applyMapOperations,
@@ -98,6 +99,7 @@ export interface MapAiOptions {
   /** Optional user-authored preference for focal assets. */
   focusPrompt?: string;
   uniqueObjects?: string[];
+  roomFinishes?: RoomFinishChoice;
   /** Select the standard planner contract or the outdoor 12-API minimal contract. */
   codePromptMode?: MapCodePromptMode;
   gameplayProfile?: 'manduck' | 'generic';

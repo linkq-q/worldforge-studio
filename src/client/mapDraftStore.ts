@@ -1,3 +1,4 @@
+import type { RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { normalizeMap, type EditableMap } from '../shared/map';
 import type { CodePlanPreviewPayload, MapAiSuggestion } from '../shared/mapOperations';
 import type {
@@ -25,6 +26,7 @@ export interface BrowserMapPlan {
   options: {
     focusPrompt: string;
     uniqueObjects?: string[];
+    roomFinishes?: RoomFinishChoice;
     minNewAssets: number;
     maxNewAssets: number;
     reuseExistingAssets: boolean;

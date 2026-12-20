@@ -1,7 +1,9 @@
 import {
-  finishCollections, finishRecipe, isRoomFinishStyle, recolorFinish,
+  finishCollections, finishRecipe, isRoomFinishStyle, recolorFinish, floorLabels,
+  roomLook, normalizeFinishChoice, type RoomFinishChoice,
   roomFinish, roomFinishColors, roomFinishStyle, roomFinishStyles
 } from '../shared/roomFinishLibrary';
+import { drawRoomPattern } from './roomFinishPatterns';
 import { ROOM_WALLS, type EditableMap, type RoomSurface } from '../shared/map';
 import {
   normalizeInteriorArtDirection,
@@ -112,9 +114,13 @@ export function bindInteriorFinishPanel(
 export function renderRoomSurfaceFinishEditor(map: EditableMap, surface: RoomSurface): string {
   if (surface === 'ceiling') return '<p class="empty">天花板暂不纳入表面装修编辑。</p>';
   const art = map.interiorArtDirection;
-  if (!art) return '<p class="empty">请先在地图设置中开启“墙面、地板与地毯”。</p>';
+  const kit=`<label class="field compact"><span>整套搭配</span>
+    <select data-finish-field="look" data-finish-target="${surface==='floor'?'floor':'wall'}">
+      <option value="">套用到四墙和地板…</option>${makeOptions('look')}
+    </select></label>`;
+  if (!art) return kit+'<p class="empty">选择整套开始装修，也可以在地图设置中开启墙面与地板。</p>';
   if (surface === 'floor') {
-    return `
+    return kit + `
       <details class="inspector-disclosure compact" open>
         <summary><span><b>硬质地板</b><small>${art.finishSettings.floorEnabled ? '开启' : '关闭'}</small></span></summary>
         ${renderFinishControls(art.surfaces.floor, 'floor', FLOOR_RECIPES)}
@@ -125,7 +131,7 @@ export function renderRoomSurfaceFinishEditor(map: EditableMap, surface: RoomSur
       </details>
     `;
   }
-  return `
+  return kit + `
     <label class="field compact"><span>应用范围</span><select data-selected-wall-scope>
       <option value="room" ${art.finishSettings.uniformWalls ? 'selected' : ''}>整个房间</option>
       <option value="surface" ${art.finishSettings.uniformWalls ? '' : 'selected'}>仅${surfaceLabel(surface)}</option>
@@ -151,6 +157,21 @@ export function bindRoomSurfaceFinishEditor(
   host.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('[data-finish-field]').forEach((input) => {
     input.addEventListener(input.tagName === 'BUTTON' ? 'click' : 'change', () => {
       const target = input.dataset.finishTarget as 'wall' | 'floor' | 'carpet';
+      if(input.dataset.finishField==='look'){
+        const kit=roomLook(input.value);
+        if(!kit)return;
+        const first=!map.interiorArtDirection && !map.lighting.indoorPreset && !map.renderSchemeId;
+        commit(map,'walls','已套用四墙和地板',(art)=>{
+          const s=art.finishSettings;
+          s.enabled=s.floorEnabled=s.wallsEnabled=s.uniformWalls=true;
+          s.carpetEnabled=false;
+          if(!s.locked.includes('floor'))s.locked.push('floor');
+          copyFinishToWalls(art,{...finishRecipe(kit.wall),rotation:0,seed:map.seed});
+          art.surfaces.floor={...finishRecipe(kit.floor),rotation:0,seed:map.seed};
+          if(first)map.lighting.indoorPreset=kit.light;
+        },callbacks);
+        return;
+      }
       const lock: InteriorFinishLock = target === 'wall' ? 'walls' : target;
       commit(map, lock, '已更新房间表面材质', (art) => {
         const finish = target === 'carpet' ? art.finishSettings.carpet : art.surfaces[surface];
@@ -161,11 +182,54 @@ export function bindRoomSurfaceFinishEditor(
   });
 }
 
-const floorLabels = {
-  slab:'大方砖', octagon:'八角嵌砖', mosaic:'拼花釉砖', insert:'角嵌地砖', chips:'水磨石',
-  tatami:'编织席', planks:'长木板', basket:'篮编拼木', parquet:'细方拼木', herring:'人字拼木',
-  checker:'双色棋盘', offset:'错缝石板', course:'横铺石材', hex:'六角地砖'
-};
+const makeOptions=(kind:keyof RoomFinishChoice, selected?:string)=>finishCollections.map(({name,looks})=>
+  `<optgroup label="${name}">${looks.map(look=>{
+    const label=kind==='floor' ? floorLabels[look.floor.pattern]+' · '+look.label : look.label;
+    return `<option value="${look.id}" ${look.id===selected?'selected':''}>${label}</option>`;
+  }).join('')}</optgroup>`).join('');
+
+// A selection only captures the creator's explicit choices. Blank slots
+// remain free for the planner and do not carry over to a different map.
+export function renderFinishPicker(value:RoomFinishChoice={},disabled=false,open=false) {
+  const pair=roomLook(value.look);
+  const option=(kind:keyof RoomFinishChoice,label:string)=>{
+    const empty=kind==='look'?'交给 AI':pair?'沿用整套':'交给 AI';
+    return `<label class="field compact"><span>${label}</span><select data-room-choice="${kind}" ${disabled?'disabled':''}>
+      <option value="">${empty}</option>${makeOptions(kind,value[kind])}
+    </select></label>`;
+  };
+  return `<details class="inspector-disclosure compact" data-room-picker ${open?'open':''}>
+    <summary><span><b>墙纸与地板</b><small>${value.wall||value.floor?'自由搭配':pair?.label??'交给 AI'}</small></span></summary>
+    ${option('look','整套搭配')}${option('wall','墙纸 · 四面墙')}${option('floor','地板')}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      ${(['wall','floor'] as const).map(k=>{
+        const sample=(roomLook(value[k])??pair)?.[k];
+        return sample?`<canvas width="260" height="146" data-choice-sample="${sample.id}" style="width:100%;border-radius:6px"></canvas>`:
+          '<small style="margin:auto">AI 选择</small>';
+      }).join('')}
+    </div>
+    <small>${pair?'整套带推荐灯光，单项可替换。':'单换材质保留灯光。生成后可单改一面墙。'}</small>
+  </details>`;
+}
+
+export function bindFinishPicker(host:ParentNode,value:RoomFinishChoice|undefined,change:(value?:RoomFinishChoice)=>void) {
+  host.querySelectorAll<HTMLSelectElement>('[data-room-choice]').forEach(input=>input.addEventListener('change',()=>{
+    const key=input.dataset.roomChoice;
+    if(key==='look'||key==='wall'||key==='floor') {
+      change(normalizeFinishChoice({...(key==='look' ? {} : value), [key]:input.value}));
+    }
+  }));
+  const details=host.querySelector<HTMLDetailsElement>('[data-room-picker]');
+  const preview=()=>{
+    if(!details?.open)return;
+    details.querySelectorAll<HTMLCanvasElement>('canvas[data-choice-sample]').forEach(c=>{
+      const ctx=c.getContext('2d'),sample=roomFinish(c.dataset.choiceSample);
+      if(ctx && sample)drawRoomPattern(ctx,sample,{...finishRecipe(sample),seed:0,rotation:0},[6,3.37]);
+    });
+  };
+  details?.addEventListener('toggle',preview);
+  preview();
+}
 
 function renderFinishControls(
   finish: SurfaceFinishRecipe,
@@ -179,8 +243,7 @@ function renderFinishControls(
       ${preset?.pattern==='lining' ? `<option value="${preset.id}" selected>配套衬墙</option>` : ''}
       ${target === 'carpet' ? '' : finishCollections.map(({name,looks}) => `<optgroup label="${name}">${looks.map(look => {
         const swatch = look[target];
-        const prefix = target === 'floor' && swatch.pattern in floorLabels
-          ? floorLabels[swatch.pattern as keyof typeof floorLabels] + ' · ' : '';
+        const prefix = target === 'floor' ? floorLabels[look.floor.pattern] + ' · ' : '';
         return `<option value="${swatch.id}" ${finish.materialId === swatch.id ? 'selected' : ''}>${prefix}${look.label}</option>`;
       }).join('')}</optgroup>`).join('')}
     </select></label>
