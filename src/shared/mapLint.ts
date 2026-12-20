@@ -11,6 +11,7 @@ import {
   type MapObject,
   type MapObjectAabb
 } from './map';
+import { shelterClearance } from './manduckShelter';
 import { assetFootprintRadius } from './mapAssetMetadata';
 import { indoorSemanticDimensions, isCeilingMountedSemantic, isElevatedWallSemantic } from './indoorScale';
 import { evaluateIndoorLightCoverage } from './indoorLighting';
@@ -1111,6 +1112,7 @@ function lintOverlaps(
   for (let pass = 0; pass < map.objects.length * 2; pass += 1) {
     const objectBounds = room ? getMapObjectAabbs(workingMap) : outdoorOverlapBounds(workingMap);
     const boundsById = aggregateObjectBounds(objectBounds.filter((box) => !removedIds.has(box.objectId)));
+    const below = room ? undefined : shelterClearance(workingMap,boundsById,assets);
     const solidBounds = [...boundsById.values()].filter((bounds) => !ignoredIds.has(bounds.objectId));
     let overlap: [MapObjectAabb, MapObjectAabb] | null = null;
     for (let left = 0; left < solidBounds.length && !overlap; left += 1) {
@@ -1119,6 +1121,8 @@ function lintOverlaps(
         if (isAncestor(solidBounds[left].objectId, solidBounds[right].objectId)
           || isAncestor(solidBounds[right].objectId, solidBounds[left].objectId)) continue;
         if (reportedPairs.has(pairKey) || !isMeaningfulSolidOverlap(solidBounds[left], solidBounds[right], Boolean(room))) continue;
+        if (below && (below(solidBounds[left].objectId, solidBounds[right]) ||
+            below(solidBounds[right].objectId, solidBounds[left]))) continue;
         overlap = [solidBounds[left], solidBounds[right]];
         break;
       }

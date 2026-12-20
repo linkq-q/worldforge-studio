@@ -53,6 +53,7 @@ import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
+import { shelterFloor } from '../shared/manduckShelter';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
@@ -2245,6 +2246,7 @@ function executeMapCodePlanInternal(
   const nests:NestRequest[]=[];
   const hanging:HangingRequest[]=[];
   const stationCounts=new Map<string,number>();
+  const canopies = new Map<PlacementIntent, FloorBox[] | undefined>();
   let skippedLoose = 0;
   const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false, focus?:string) => {
     const occupied: FloorBox[] = existingVisualAabbs().map(({min,max})=>({
@@ -2293,8 +2295,25 @@ function executeMapCodePlanInternal(
       const axial = turning ? side*t+apron*c : apron;
       const box: FloorBox = {x,z,dx:(width*c+depth*t)/2+lateral,dz:(width*t+depth*c)/2+axial,ceiling,
         deck: physicalOnly && deck ? { top:p.position[1], outline:deckPlacementOutline(p) } : undefined};
-      occupied.push(box);
-      if (zone && spatialPlan && p.assetId && !p.foundation && zoneAt(spatialPlan.zones,p.position,p.designGroupId)===zone) {
+      const local = zone && spatialPlan && p.assetId && !p.foundation &&
+        zoneAt(spatialPlan.zones,p.position,p.designGroupId)===zone;
+      let structure: FloorBox[] | undefined;
+      if (isManduckDraft && !indoorRoom && local && p.assetId && !p.contact && !p.cableRotation && !map.objects.length) {
+        const model = assetById.get(p.assetId);
+        const tags = sourceByAssetId.get(p.assetId)?.tags ?? model?.tags;
+        if (tags?.includes('carry-under') || model?.libraryMetadata?.tags?.includes('carry-under')) {
+          if (!canopies.has(p)) {
+            const foot = p.heightMode === 'terrain' || p.terrainOffset !== undefined
+              ? sampleTerrainHeight(currentEnvironmentMap(),x,z) + (p.terrainOffset ?? 0) : p.position[1];
+            const scale = p.scale.map((n,i) => n * p.size[i]);
+            canopies.set(p, shelterFloor(box, angle, foot, scale, model, mode === 'discovery'));
+          }
+          structure = canopies.get(p);
+        }
+      }
+      if (structure) occupied.push(...structure);
+      else occupied.push(box);
+      if (local && p.assetId) {
         const size=footprintClass(width,depth);
         if (size==='medium') existing++;
         if (size==='large') large++;

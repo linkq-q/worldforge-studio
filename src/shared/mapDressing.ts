@@ -17,6 +17,7 @@ import { mapGuidePolyline, squaredDistanceToSegment } from './mapGuide';
 import { isNearWater } from './mapWater';
 import { roomContainsPoint } from './roomOutline';
 import type { Vec3 } from './protocol';
+import { shelterClearance } from './manduckShelter';
 
 export interface DressingPlan {
   hosts: string[];
@@ -214,6 +215,7 @@ function solver(map: EditableMap, seed: number) {
   const objects = new Map(map.objects.map((o) => [o.id, o]));
   const worlds = getObjectWorldTransforms(map);
   const blockers = new Map(getMapObjectVisualAabbs(map).map((b) => [b.objectId, b]));
+  const fitsBelow = shelterClearance(map, blockers, assets, worlds);
   const frame = getMapBounds(map);
   const lanes = map.guides
     .filter((g) => g.tags?.includes('route'))
@@ -355,6 +357,7 @@ function solver(map: EditableMap, seed: number) {
           let taken = false;
           for (const p of blockers.values()) {
             if (p.objectId !== host.id && p.objectId !== old?.id && intersects(box, p, 0.03)) {
+              if (fitsBelow(p.objectId, box, .03)) continue;
               taken = true;
               break;
             }

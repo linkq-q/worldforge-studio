@@ -83,6 +83,7 @@ export interface FloorBox {
   dx: number;
   dz: number;
   ceiling?: number;
+  canopy?: boolean;
   deck?: { top: number; outline: Point[] };
 }
 
@@ -791,7 +792,9 @@ function solveZone(
     }
   }
   // Set the frontage from the pavement, not the centre of the zone.
-  if(paced && !directed && !field && corridor){
+  // Explicit street bindings win. An ordinary work bay with its own
+  // canopy must not inherit a street just because a chase route passes by.
+  if(paced && !directed && !field && corridor && (street || checks?.along || !occupied.some(b=>b.canopy))){
     const along = checks?.along;
     const streets = map.visualSemantics.zones.flatMap(z => {
       if (!z.region || z.intensity<=0 || !z.tags.some(t=>t==='paving'||t==='soil')) return [];
@@ -940,11 +943,16 @@ function solveZone(
       items.map(c=>c.dimensions[i]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
     const pitch = metric(0) + (island && !series ? 1.55 : .95);
     const rowDepth = metric(2);
+    const bays = district && !directed && !around ? occupied.filter(b => b.canopy) : [];
     const frontage = plannedRoom && room ? indoorFrontage(room) : district ? (b:FloorBox) => {
       const r=Math.hypot(b.x,b.z);
       const active=output.filter(s=>Math.hypot(b.x-s.position[0],b.z-s.position[1])<pitch*2.6);
       const aligned=active.some(s=>Math.abs(b.x-s.position[0])<.05 || Math.abs(b.z-s.position[1])<.05);
-      return (aligned?2.5:0) - .20*r - (output.length && !active.length?1.65:0);
+      // Work bays belong to the activity that commissioned the roof. Give
+      // an empty span first choice; all of the usual admission tests apply.
+      const bay = bays.find(p => Math.abs(p.x-b.x)+b.dx <= p.dx && Math.abs(p.z-b.z)+b.dz <= p.dz);
+      const used = bay && output.some(({position:[x,z]}) => Math.abs(bay.x-x) < bay.dx && Math.abs(bay.z-z) < bay.dz);
+      return (bay ? used ? 4 : 9 : 0) + (aligned?2.5:0) - .20*r - (output.length && !active.length?1.65:0);
     } : undefined;
     const stationRows = (axis:boolean, coarse:boolean, primary?:Furnishing): StationRow[] => {
       if (around) return islandRows(zone,around,pitch,rowDepth,coarse);
@@ -980,7 +988,18 @@ function solveZone(
       // Intersecting routes can leave a usable pocket inside the hall while
       // the first row only fits against an outer wall. Probe the centre and
       // four sides of a possible central spawn, with the same access tests.
-      const rows = lines.map(v=>({v,columns:sites}));
+      const rows:StationRow[] = [];
+      if (coarse) for (const bay of bays) {
+        const spanX = bay.dx >= bay.dz;
+        const u = spanX ? bay.x-zone.x : bay.z-zone.z, v = spanX ? bay.z-zone.z : bay.x-zone.x;
+        const halfWidth = spanX ? bay.dx : bay.dz, halfDepth = spanX ? bay.dz : bay.dx;
+        const n = Math.min(60, Math.floor((2*halfWidth-.25)/pitch));
+        const gap = halfDepth - rowDepth/2 - .75;
+        if (n<1 || gap < rowDepth/2 + .65) continue;
+        const columns = Array.from({length:n},(_,i) => u+(i-(n-1)/2)*pitch);
+        for (const side of [1,-1]) rows.push({axis:spanX,v:v+gap*side,side,columns});
+      }
+      rows.push(...lines.map(v=>({v,columns:sites})));
       if (primary && coarse && room && lanes.length>1) {
         const x = room.position[0]-zone.x, z = room.position[2]-zone.z;
         if (Math.abs(x)<width/2 && Math.abs(z)<depth/2) {
