@@ -45,6 +45,7 @@ import { findLooseSite } from './manduckLoose';
 import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
 import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
 import { furnishingSets, viewingTarget } from './manduckSets';
+import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
@@ -3831,6 +3832,14 @@ function executeMapCodePlanInternal(
         return [];
       }
       if (++spatialQueryCount > MAX_SPATIAL_QUERIES) throw new Error('map_code_spatial_query_limit');
+      const natural = isManduckDraft && !indoorRoom && input.pattern==='grove';
+      const along = typeof input.along==='string' ? input.along.trim().slice(0,96) : '';
+      const grove = natural ? groveLine(currentEnvironmentMap(),along,pistes.reservations(),resolveWaterId(along)) : undefined;
+      if (natural && (!grove || input.face || input.around)) {
+        reportIssue({key:'grove:'+zone.id,code:'code.geometry-unresolved',repaired:false,
+          message:zone.name+' 林带需要单独绑定一条已声明的雪道、河道或路径，未散放。'});
+        return [];
+      }
       const sets = furnishingSets(input,libraryId,isManduckDraft);
       const backingIds = sets.backs;
       const backLimit = backingIds.length ? Math.max(0, Math.min(32,
@@ -3859,6 +3868,10 @@ function executeMapCodePlanInternal(
         const role=assetSpatialRole(source ?? asset ?? {});
         const label=source?.name??asset?.name??'';
         const tags=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]];
+        const plant = natural ? grovePlant(label,tags) : undefined;
+        if (natural && (!plant || companion || backing)) return [];
+        const meters = dimensions.map(n=>n*scale) as Point3;
+        const trunk=plant==='tree' && asset ? groveTrunk(asset.modelJson,meters) : undefined;
         const inField=isManduckDraft && !indoorRoom && (input.pattern==='field' || fieldRow(zone.name));
         const planting=options.manduckIntent!==undefined && mainMode && !companion && !backing &&
           (plantingRow(label,tags) || inField && rowCrop(label));
@@ -3868,7 +3881,7 @@ function executeMapCodePlanInternal(
           furnishingGap(label,tags,role,profile?.detail??0,companion || backing);
         const neighbors=spacing ? placements.filter(p=>p.assetId===assetId && !p.attachment &&
           (p.heightMode==='terrain'||Math.abs(p.position[1]-zone.y)<1.6)).map((p):Point2=>[p.position[0],p.position[2]]) : undefined;
-        return [{assetId, remaining, hosts, spacing, planting, neighbors, signature:owner===zone.id, priorUses:sharedUses(zone.id,placements,assetId), dimensions:dimensions.map(n=>n*scale) as Point3,
+        return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, signature:owner===zone.id, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
           detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
           role}];
       });
@@ -3924,7 +3937,7 @@ function executeMapCodePlanInternal(
         guides:upperDecks ? environment.guides.filter(g=>!groundConnections.has(g.id)) : environment.guides
       } : environment;
       const arrange = indoorRoom || options.legacyApis ? furnishZone : furnishOutdoorZone;
-      const aligned = input.pattern==='street' || input.pattern==='field';
+      const aligned = natural || input.pattern==='street' || input.pattern==='field';
       const faceId=isManduckDraft ? (input.face===undefined && !aligned && !(indoorRoom && input.pattern==='island' && input.around) && !options.preserveHeading
         ? viewingTarget(zone,spatialPlan.zones) : typeof input.face==='string' ? cleanText(input.face,120) : undefined) : undefined;
       const around = indoorRoom && isManduckDraft && input.pattern==='island' &&
@@ -3970,7 +3983,7 @@ function executeMapCodePlanInternal(
           explicitCount: input.count !== undefined, space, upperDecks, workAreas:levelWork, large, limitRepeats:options.manduckIntent!==undefined,
           reserveSurface:activity?.reserveSurface, face, around, views:islandViews.get(zone.id),
           arrivalYaw: isManduckDraft && !indoorRoom && options.automaticEndpoints ? entry?.yaw : undefined,
-          cadence:isManduckDraft, along:typeof input.along==='string' ? input.along.trim().slice(0,96) : undefined,
+          cadence:isManduckDraft, along:along||undefined, grove,
           physical: indoorRoom && !upperDecks ? physical : undefined
         });
       if (around) {
@@ -3983,7 +3996,7 @@ function executeMapCodePlanInternal(
       const original = sites.map(site=>site.assetId);
       const hosts = sites.map(({assetId,position,rotationY},index) => {
         const source=assetById.get(assetId);
-        if(source?.libraryId && !sourceByAssetId.has(assetId) && !reservedBy.has(assetId) &&
+        if(!natural && source?.libraryId && !sourceByAssetId.has(assetId) && !reservedBy.has(assetId) &&
           !sites[index].backing && placements.some(p=>p.assetId===assetId)){
           const family=familyName(source.name);
           const before=items.find(c=>c.assetId===assetId)?.dimensions;

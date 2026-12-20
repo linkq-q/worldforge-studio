@@ -7,6 +7,7 @@ import { footprintClass } from '../shared/assetPlacementSize';
 import { manduckWaterTest, mediumRange, type ManduckZone } from '../shared/manduckPlan';
 import type { Vec3 } from '../shared/protocol';
 import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type ManduckSpace } from './manduckSpace';
+import { groveGround, groveSites, type GroveLine, type GroveTrunk } from './manduckGrove';
 import { fieldRow, streetAxes, streetFronts, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
 
@@ -21,6 +22,7 @@ interface PlacementChecks {
   upperDecks?: Point[][];
   cadence?: boolean;
   along?: string;
+  grove?: GroveLine;
   explicitCount: boolean;
   large?: number;
   limitRepeats?: boolean;
@@ -33,7 +35,7 @@ export interface FurnishInput {
   face?: string;
   along?: string;
   around?: string;
-  pattern?: 'stall' | 'aisle' | 'yard' | 'island' | 'wall' | 'street' | 'field';
+  pattern?: 'stall' | 'aisle' | 'yard' | 'island' | 'wall' | 'street' | 'field' | 'grove';
   companions?: string[];
   items?: string[];
   sets?: { host: string; companions?: string[]; backs?: string[]; goods?: string[] }[];
@@ -57,6 +59,7 @@ export interface Furnishing {
   signature?: boolean;
   portalOnly?: boolean;
   planting?: boolean;
+  trunk?: GroveTrunk;
   role?: string;
   fixed?: boolean;
   companion?: boolean;
@@ -221,21 +224,26 @@ function solveZone(
   const output: Site[] = [], backs: Site[] = [];
   const street = pattern === 'street';
   const rowsOnly = pattern === 'field';
-  if (street || rowsOnly) {
+  const grove = pattern === 'grove';
+  if (grove && !checks?.grove) {
+    report?.(zone.name+' 林带没有唯一的沿线参照，未另选地点。');
+    return output;
+  }
+  if (street || rowsOnly || grove) {
     if (!checks?.cadence || map.sceneMode !== 'outdoor' || checks.face) {
       report?.(zone.name + ' 成排工具仅用于室外，不能同时指定另一朝向，整组未放置。');
       return output;
     }
-    pattern = street ? 'stall' : 'aisle';
+    pattern = street ? 'stall' : grove ? 'yard' : 'aisle';
   }
   const valid = candidates.filter(c => c.dimensions.every(n => n > 0 && Number.isFinite(n)) &&
-    !['anchor', 'structure', 'terrain'].includes(c.role ?? ''));
+    (grove || !['anchor', 'structure', 'terrain'].includes(c.role ?? '')));
   const partitions: Site[] = [];
   const compatible = (part:Furnishing, host:string) => !part.hosts || part.hosts.includes(host);
   const shelves = valid.filter(c => c.backing && !c.portalOnly);
   const specific = (a:Furnishing,b:Furnishing) => Number(!!b.hosts)-Number(!!a.hosts);
   const sides = valid.filter(c => !c.portalOnly && c.companion && footprintClass(c.dimensions[0],c.dimensions[2]) === 'small');
-  const fronts = valid.filter(c => !c.portalOnly && !c.backing && !c.companion && c.role !== 'detail' && c.role !== 'seat');
+  const fronts = valid.filter(c => !c.portalOnly && !c.backing && !c.companion && (grove || c.role !== 'detail' && c.role !== 'seat'));
   const dedicatedPattern = pattern === 'island' || pattern === 'wall';
   // One common viewing axis for the group. Local +Z is the model front.
   // The row coordinate runs perpendicular to it and the sign points back.
@@ -315,6 +323,7 @@ function solveZone(
     }) : [];
   items.push(...compact);
   // Spend the small-item allowance only when the row has no real medium fronts.
+  if (grove) items=fronts.filter(c=>c.dimensions[0]*c.dimensions[2]<25 && c.dimensions[1]>=.45);
   const compactRow = shallowRow && items.length > 0;
   const ordinary = compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
   const limit = Math.min(64, requested, ordinary + largeLimit);
@@ -412,7 +421,7 @@ function solveZone(
   const viewTarget:Point|undefined = around ? [around.x,around.z] : undefined;
   const tall:FloorBox[]=[];
   const clear = (x: number, z: number, dx: number, dz: number, height: number,
-    use: 'normal' | 'approach' | 'singleRow' | 'portal' = 'normal', joined?:FloorBox) => {
+    use: 'normal' | 'approach' | 'singleRow' | 'portal' = 'normal', joined?:FloorBox, trunkTest=false) => {
     if (checks?.reserveSurface?.(x,z,dx,dz)) return false;
     // A later service counter may share a hall with an audience. Keep tall
     // furniture out of their sightlines without turning them into empty aisles.
@@ -448,7 +457,7 @@ function solveZone(
       )
     )
       return false;
-    if (Math.abs(y - groundY) > 1.25 && !contiguousGround(x,z,y)) return false;
+    if (!grove && Math.abs(y - groundY) > 1.25 && !contiguousGround(x,z,y)) return false;
     if (indoors && room) {
       if (decks && !onDeck(decks,x,z,dx,dz)) return false;
       return indoors(x,z,dx,dz,Math.max(decks ? 1.8 : 0,height)+y-room.position[1]);
@@ -458,7 +467,7 @@ function solveZone(
     for (const u of [-dx, 0, dx])
       for (const v of [-dz, 0, dz]) {
         if (
-          Math.abs(sampleTerrainHeight(map, x + u, z + v) - y) > 0.32 ||
+          (!trunkTest && Math.abs(sampleTerrainHeight(map, x + u, z + v) - y) > 0.32) ||
           wet(x + u, z + v)
         )
           return false;
@@ -659,6 +668,27 @@ function solveZone(
       if (placed<flanks.length) notes.push('通往 '+link.b+' 的隔断实放 '+placed+'/'+flanks.length+'，缺少适配的屏风或安全位置');
     }
   };
+  if (grove && checks?.grove) {
+    const spans=items.map(i=>Math.max(i.dimensions[0],i.dimensions[2])).sort((a,b)=>a-b);
+    const picks=groveSites(zone, checks.grove, seed, spans[Math.floor(spans.length/2)]);
+    for (const {x,z,rotationY} of picks) {
+      if (output.length>=limit) break;
+      for (const item of [...items].sort(candidateOrder)) {
+        if (repeatsDetail(item,x,z)) continue;
+        const yaw=item.fixed ? 0 : rotationY, c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw));
+        const [w,h,d]=item.dimensions;
+        const body={x,z,dx:(w*c+d*s)/2,dz:(w*s+d*c)/2};
+        if (!clear(x,z,body.dx,body.dz,h,'normal',undefined,!!item.trunk)) continue;
+        if (item.trunk && !groveGround(item.trunk,x,z,yaw,floor)) continue;
+        if (sight && spawn && h>=1.25 && crossesFloorBox(x,z,body.dx+.35,body.dz+.35,spawn,sight.end)) continue;
+        if (!admit([body])) continue;
+        add(item,body,yaw);
+        break;
+      }
+    }
+    if (output.length < requested) notes.push('林带可用坡肩不足，保留运动面和足够的树冠间距');
+    return finish();
+  }
   // Rank rows between compatible activity edges before trying loose goods.
   const field = !street && (rowsOnly || fieldRow(zone.name));
   if(paced && !directed && field && (rowsOnly || fronts.some(i=>i.planting))){

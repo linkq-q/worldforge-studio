@@ -1,0 +1,101 @@
+import { expect, it } from 'vitest';
+import { createEmptyMap, type MapAsset } from '../src/shared/map';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+import { createManduckPistes } from '../src/server/manduckTerrainSki';
+import { crossesFloorBox } from '../src/server/manduckFurnish';
+
+const levelDesign = JSON.stringify({
+  idea: '两坡夹松带',
+  watch: [5, 6, 18],
+  zones: [
+    ['pine', '雪松岭', [0, 0, 42, 50], 4, [12, 18, 1], 24],
+    ['lobby', '雪具所', [24, 0, 10, 40], 0.5, [8, 6, 1], 18]
+  ],
+  routes: [
+    ['fast', 'fast', 'lobby', 'pine'],
+    ['cove', 'hide', 'lobby', 'pine']
+  ]
+});
+const forms = [
+  {
+    kind: 'run',
+    id: 'main',
+    ski: 'cruise',
+    points: [
+      [-5, 8, -20],
+      [-4, 4, 1],
+      [-5, 0.5, 21]
+    ],
+    width: 10
+  },
+  {
+    kind: 'run',
+    id: 'spur',
+    ski: 'sport',
+    points: [
+      [10, 8, -20],
+      [9, 4, 1],
+      [11, 0.5, 21]
+    ],
+    width: 7
+  }
+];
+const box = (id: string, y: number, width: number, height: number, depth: number) => ({
+  id,
+  transform: { pos: [0, y, 0] },
+  mesh: { type: 'box', params: { width, height, depth } }
+});
+const trees: MapAsset[] = ['单干覆雪松', '高山云杉', '矮雪松', '厨房操作台'].map((name, i) => ({
+  id: 'pine' + i,
+  name,
+  tags: [i === 3 ? 'host' : 'tree', 'repeatable'],
+  mode: 'voxel',
+  createdAt: 0,
+  updatedAt: 0,
+  prompt: name,
+  modelJson: { nodes: [box('foot', 0.7, 0.38, 1.4, 0.38), box('leaves', 2.4, 2.5, 2.1, 2.5)] },
+  colliderPlan: { version: 1, boxes: [], sourceMeshCount: 2, candidateCount: 2, fallbackUsed: false }
+}));
+function draft(along: string, override?: string) {
+  const base = createEmptyMap('雪场', 'ski', [60, 16, 60]);
+  const code = `function plan(api){
+    api.relief({baseY:.5,forms:${JSON.stringify(forms)}});
+    ${override ?? ''}
+    api.compose([{zone:'pine',pattern:'grove',along:${JSON.stringify(along)},count:10,items:['pine0','pine1','pine2','pine3']}]);
+  }`;
+  const s = executeMapCodePlan(code, base, trees, {
+    requestMode: 'generate',
+    scope: 'scene',
+    legacyApis: false,
+    promptMode: 'main',
+    levelDesign,
+    manduckIntent: '滑雪场',
+    spatialPolicy: 'diagnose'
+  });
+  const map = applyMapOperations(base, s.operations);
+  return { s, map, placed: map.objects.filter((o) => o.assetId?.startsWith('pine')) };
+}
+it('uses the named piste, checks both shoulders and never substitutes a worktable for foliage', () => {
+  const { placed } = draft('main');
+  expect(placed.length).toBeGreaterThanOrEqual(3);
+  const runs = createManduckPistes();
+  runs.capture(forms);
+  for (const o of placed) {
+    const [x, , z] = o.transform.position;
+    expect(o.assetId).not.toBe('pine3');
+    expect(Math.abs(x + 4.5)).toBeLessThanOrEqual(14);
+    const yaw = o.transform.rotation[1],
+      extent = 1.25 * (Math.abs(Math.sin(yaw)) + Math.abs(Math.cos(yaw)));
+    for (const { width, points } of runs.reservations())
+      for (let i = 1; i < points.length; i++) {
+        expect(crossesFloorBox(x, z, extent + width / 2, extent + width / 2, points[i - 1], points[i])).toBe(false);
+      }
+  }
+});
+it('does not scatter a grove after an unknown reference, or pick a similarly named existing axis', () => {
+  const bad = draft('main2');
+  expect(bad.placed).toEqual([]);
+  expect(bad.s.diagnostics?.some((d) => d.message.includes('林带'))).toBe(true);
+  expect(draft('main', "api.route({id:'main',points:[[-24,2],[24,2]],width:2,surface:'none'})").placed).toEqual([]);
+});

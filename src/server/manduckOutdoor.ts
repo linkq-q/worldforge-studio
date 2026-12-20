@@ -44,7 +44,7 @@ const primary = (s: Pick<Site, 'companion' | 'backing'>) => !s.companion && !s.b
 /** Choose one complete legal arrangement before emitting any objects or reserving work areas. */
 export const furnishOutdoorZone: typeof furnishZone = (...args) => {
   const [map, zone, items, occupied, pattern, requested, existing, spawn, maxBackings, reserve, report, checks] = args;
-  if (map.sceneMode === 'indoor' || requested < 2 || pattern === 'wall' || pattern === 'aisle') return furnishZone(...args);
+  if (map.sceneMode === 'indoor' || requested < 2 || pattern === 'wall' || pattern === 'grove' || pattern === 'aisle') return furnishZone(...args);
 
   const fronts = new Map(items.filter(primary).map(item => [item.assetId,item]));
   const sides = new Map(items.filter(i => i.companion).map(item => [item.assetId,item]));
