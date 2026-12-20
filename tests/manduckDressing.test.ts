@@ -322,7 +322,7 @@ it('builds only the chosen extras, preserving the intended seating axis when its
     ]
   });
   const approvedCode = `function plan(api) {
-    api.requireAsset({key:'show',name:'主持台',prompt:'a large open host desk',dimensions:[4,2,2],tags:['role-host','carry-top']});
+    api.requireAsset({key:'show',name:'主持台',prompt:'a large open host desk',dimensions:[4,2,2],tags:['role-anchor','carry-top']});
     api.requireAsset({key:'extra',name:'插画卡',prompt:'a small illustrated card box',dimensions:[.24,.14,.27],tags:['role-prop']});
     api.requireAsset({key:'skip',name:'无关配件',prompt:'a small vase',dimensions:[.24,.2,.27],tags:['role-prop']});
     const feature=api.place({assetId:api.asset('show'),position:[-24,0,0]});
@@ -331,6 +331,7 @@ it('builds only the chosen extras, preserving the intended seating axis when its
     api.nest([{host:'bench',at:'seat',items:[api.asset('extra')]},{host:feature,at:'top',items:['a']},{host:'block',at:'top',items:[api.asset('skip')]}]);
   }`;
   const requested: string[] = [];
+  const modes = new Map<string, string>();
   const prop = asset('card', [[0, 0, 0, 0.24, 0.14, 0.27]]);
   const result = await generateMapCodeSuggestion('播音室', m, assets, {
     levelDesign,
@@ -348,12 +349,15 @@ it('builds only the chosen extras, preserving the intended seating axis when its
     },
     createAsset: async (req) => {
       requested.push(req.name);
+      modes.set(req.name, req.mode);
       if (req.name === '主持台')
         throw new Error('map_asset_generation_failed:主持台:gpt: Code execution produced no model: Unexpected number');
       return prop;
     }
   });
   expect(requested.sort()).toEqual(['主持台', '插画卡'].sort());
+  expect(modes.get('主持台')).toBe('voxel-pro');
+  expect(modes.get('插画卡')).toBe('voxel');
   expect(result.draftFallback).toBeUndefined();
   const out = applyMapOperations({ ...m, assets: [...assets, prop] }, result.operations);
   const seats = out.objects.filter((o) => o.assetId === 'bench');

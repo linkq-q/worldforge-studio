@@ -1372,6 +1372,9 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
     const seededFamily = supportsSeededEnvironmentVariants(requirement);
     const variantCount = generatedVariantCount(requirement);
     const copies = repeatCounts.get(requirement.key) ?? 0;
+    const footprint = requirement.dimensions ? requirement.dimensions[0] * requirement.dimensions[2] : 0;
+    const focal = requirement.tags.some(t => t === 'role-anchor' || t === 'landmark' || t === 'signature');
+    const showcase = manduck && !requirement.mountOnAssetId && (footprint >= 25 || (focal && footprint >= 6));
     const compactProp = copies >= 4 && requirement.dimensions
       && requirement.dimensions[0] * requirement.dimensions[2] < 4;
     return Array.from({ length: variantCount }, (_, variantIndex) => ({
@@ -1383,6 +1386,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         prompt: [
           codeAssetOrientationPrompt(requirement.prompt, requirement.dimensions),
           manduck ? carrierModelHint(requirement.tags) : '',
+          showcase ? 'This is a major shape seen both at duck eye level and from above. Fill the planned width and depth. Build a readable base, broad middle and distinct top silhouette with a stepped rim or join. Keep the back and underside intentional. Use a restrained palette with one contrasting accent. Put detail along edges and one focal feature, leaving broad quiet panels. Keep open bays and seating usable.' : '',
           manduck ? 'Use valid numeric literals for all dimensions, positions and colors. No words or whitespace inside numbers.' : '',
           compactProp ? `This small asset family appears ${copies} times in the scene. Aim for 8–16 simple opaque primitives per model. Show fine detail through color and a readable silhouette; combine clusters of seeds, slats or leaves into broad shapes.` : '',
           variantCount > 1 && !seededFamily && !requirement.variantPrompts
@@ -1396,7 +1400,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         ...(manduck && requirement.dimensions && !requirement.mountOnAssetId ? { plannedDimensions: requirement.dimensions } : {}),
         ...(requirement.mountOnAssetId ? { mountOnAssetId: requirement.mountOnAssetId } : {}),
         ...(requirement.light ? { light: requirement.light } : {}),
-        mode: map.assetGenerationMode,
+        mode: showcase && map.assetGenerationMode === 'voxel' ? 'voxel-pro' : map.assetGenerationMode,
         ...(seededFamily ? {
           seedFamilyKey: requirement.key,
           variantIndex,
