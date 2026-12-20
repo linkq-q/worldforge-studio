@@ -80,24 +80,28 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       const role = assetSpatialRole(a),
         tags = a.tags ?? [],
         group = family(a);
+      // Exterior door leaves are placeable inserts. Treating every structure
+      // as a kit hid the game's closed doors even in rooms with openings.
+      const entrance = indoor && tags.includes('door') && tags.includes('interior');
       if (
-        role === 'structure' ||
+        (role === 'structure' && !entrance) ||
         role === 'terrain' ||
         tags.includes('place-ceiling') ||
         (!indoor && tags.includes('place-wall'))
       )
         return [];
-      const label = title(a),
+      const label = entrance ? a.name : title(a),
         match = affinity(label, brief),
         k = choices.indexOf(group);
       const portable =
+        entrance ||
         role === 'host' ||
         role === 'seat' ||
         role === 'screen' ||
         tags.some((t) => t.startsWith('carry-') || t === 'wall-mounted');
       if (k < 0 && !match && !portable) return [];
       if (indoor && tags.some((t) => t === 'place-soil' || t === 'place-water') && match === 0) return [];
-      const score = match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
+      const score = (entrance ? 8 : 0) + match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
       return [{ a, role, label, group, score, match }];
     })
     .sort((a, b) => b.score - a.score || a.a.id.localeCompare(b.a.id));

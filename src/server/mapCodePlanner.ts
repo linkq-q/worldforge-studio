@@ -988,7 +988,7 @@ async function generateMapCodeInner(
   const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。低桌、空座和开放格可混入道具，另用有实心遮挡的柜背、货堆或摊背断视，约 1 米宽高，侧后留人能站和绕行的空位。'+
     (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
     '从出生点的鸭子眼高看，近处左右有成组的框景，正前方能看清主角连同背景。远看要有够宽的一整块轮廓，主角小就用台座、背板或同色配套衬起来。'+
-    (indoorRoom ? '主墙只做一个视觉中心。门洞、窗组、招牌或壁画烘托主体，灯具作陪衬，检查从入口是否被挡。' : '');
+    (indoorRoom ? '外围门后没有场景。用户未要求敞开时优先复用库存闭合门扇，按洞口宽高放进门框，内侧留落脚和进场路线。主墙只做一个视觉中心。门洞、窗组、招牌或壁画烘托主体，灯具作陪衬，检查从入口是否被挡。' : '');
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets) : [];
   const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,

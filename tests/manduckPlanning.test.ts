@@ -42,6 +42,7 @@ it.each(['indoor', 'outdoor'] as const)(
     const layout=calls[1].messages.map(m=>m.content).join('');
     expect(layout).toContain('主角连同背景');
     expect(layout.includes('主墙')).toBe(sceneMode==='indoor');
+    expect(layout.includes('闭合门扇')).toBe(sceneMode==='indoor');
     expect(calls[1].messages[0].content).toContain('api.cluster');
     expect(draft.codePlan?.levelDesign).toBe(brief);
     expect(draft.codePlan?.gameplayReview).toBeTruthy();

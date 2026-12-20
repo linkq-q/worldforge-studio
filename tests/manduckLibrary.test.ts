@@ -63,3 +63,16 @@ it('lets portable floor stations face their work area without rotating fixed wal
   expect(stock.find(a=>a.name==='壁挂企鹅烘手机')?.libraryMetadata?.rotation).toBe('fixed');
   expect(stock.find(a=>a.name==='鸭蛋青釉落地马桶')?.tags).toContain('role-seat');
 });
+
+it('offers a closed architectural entrance in an indoor shortlist without suggesting gates or widening the catalogue',()=>{
+  const assets=manduckSceneLibrary();
+  const indoor=selectSceneAssets(assets,true,'包场放映厅');
+  const entrance=indoor.find(a=>a.tags?.includes('door')&&a.tags.includes('interior') && a.name.includes('闭合'));
+  expect(entrance).toBeDefined();
+  expect(indoor.filter(a=>!assetKit(a)).length).toBeLessThanOrEqual(72);
+  expect(indoor.some(a=>a.name==='农庄大门')).toBe(false);
+  const outdoor=selectSceneAssets(assets,false,'同城露天放映厅');
+  expect(outdoor).not.toContain(entrance);
+  const ids=(list:typeof assets)=>list.filter(a=>!assetKit(a)).map(a=>a.id);
+  expect(ids(indoor)).toEqual(ids(selectSceneAssets([...assets].reverse(),true,'包场放映厅')));
+});
