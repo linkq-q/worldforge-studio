@@ -13,6 +13,7 @@ import {
   type WorldTransform
 } from './map';
 import { inspectModelSpace, type Aabb } from './modelBounds';
+import { isNearWater } from './mapWater';
 import { roomContainsPoint } from './roomOutline';
 import type { Vec3 } from './protocol';
 
@@ -82,6 +83,41 @@ function recessed(g: Geometry, site: Site) {
   return false;
 }
 
+// Merge only adjacent, level planks with matching ends. Do not reduce
+// unrelated surfaces, e.g. two armrests around a deep hole, to one box.
+function joinedBoards(parts: Geometry['parts'], scale: Vec3, child: Vec3) {
+  const joined: Aabb[] = [];
+  for (const axis of [0, 2] as const) {
+    const along = 2 - axis;
+    const runs = new Map<string, Aabb[]>();
+    for (const p of parts) {
+      if (!p.flatBoxTop || (p.max[along] - p.min[along]) * scale[along] < child[along] + 0.02) continue;
+      const key = [p.min[along], p.max[along], p.max[1]].map((n) => n.toFixed(4)).join(',');
+      const group = runs.get(key) ?? [];
+      group.push(p);
+      runs.set(key, group);
+    }
+    for (const group of runs.values()) {
+      if (group.length < 2) continue;
+      let run: Aabb | undefined;
+      const gap = Math.min(0.045, 0.15 * child[axis]);
+      for (const p of group.sort((a, b) => a.min[axis] - b.min[axis])) {
+        const delta = run ? (p.min[axis] - run.max[axis]) * scale[axis] : Infinity;
+        if (!run || delta < -0.001 || delta > gap) {
+          run = p;
+          continue;
+        }
+        if (joined.at(-1) !== run) {
+          run = { min: [...run.min], max: [...run.max] };
+          joined.push(run);
+        }
+        run.max[axis] = p.max[axis];
+      }
+    }
+  }
+  return joined;
+}
+
 function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number) {
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
@@ -115,10 +151,11 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
   }
   // Inspect each real flat patch, not the top of the whole host. Free shelves
   // below a sign, separate seat pads and recess floors remain distinct.
-  const options = g.parts.filter((p) => {
-    if (!p.flatBoxTop || width(p) * sx < w + 0.02 || depth(p) * sz < d + 0.02) return false;
+  const surfaces = g.parts.filter((p) => p.flatBoxTop);
+  const options = [...surfaces, ...joinedBoards(surfaces, world.scale, child)].filter((p) => {
+    if (width(p) * sx < w + 0.02 || depth(p) * sz < d + 0.02) return false;
     const y = p.max[1] * sy;
-    if (at === 'seat') return y >= 0.23 && y <= 1.12 && y < height(bounds) * sy - 0.08;
+    if (at === 'seat') return y >= 0.23 && y <= 1.12 && (y <= 0.72 || y < height(bounds) * sy - 0.08);
     if (at === 'inside') return y > 0.015 && y < height(bounds) * sy - 0.05;
     return y >= 0.28 && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
   });
@@ -176,7 +213,8 @@ function solver(map: EditableMap, seed: number) {
       !model ||
       !world ||
       host.parentId ||
-      host.locked ||
+      // Outdoor structures may be fixed. Attaching an independent object
+      // never changes the transform or lock of the structure.
       !host.visible ||
       host.foundation ||
       host.roomOpeningId ||
@@ -226,7 +264,7 @@ function solver(map: EditableMap, seed: number) {
           continue;
         const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
         if (info.at === 'under' && s.y === 0) {
-          if (Math.abs(ground - oy) > 0.16) continue;
+          if (Math.abs(ground - oy) > 0.16 || isNearWater(map, x, z, Math.hypot(dx, dz))) continue;
           y = ground;
         }
         if (
@@ -332,7 +370,7 @@ export function shuffleDressing(map: EditableMap, seed: number) {
   for (const o of shuffle(map.objects.filter(isAutomaticDetail), draw)) {
     const prev = objects.get(o.parentId!),
       item = assets.get(o.assetId!);
-    if (!prev || prev.locked || !prev.visible || !item || parents.has(o.id)) continue;
+    if (!prev || !prev.visible || !item || parents.has(o.id)) continue;
     const info = o.dressing!;
     const order = shuffle(info.hosts, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
     for (const id of order) {

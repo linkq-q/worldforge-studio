@@ -20,16 +20,72 @@ export function seatingBlock(
       ? { x: zone.x + u, z: zone.z + v, dx: w / 2, dz: length / 2 }
       : { x: zone.x + v, z: zone.z + u, dx: length / 2, dz: w / 2 };
   type Column = { u: number; seats: FloorBox[]; work: FloorBox[] };
-  const pitch = d + 1.65,
+  const pitch = d + 1.48,
     span = across - w - 0.4;
   if (limit < 4 || span < w + 1.15 || depth < pitch * 2) return;
   const proposals: { score: number; columns: Column[]; rows: number }[] = [];
+  // A transverse route may split the floor into front and rear banks.
+  // Keep their longitudinal aisle and column centres aligned, skipping
+  // only the rows that the route (or another protected area) really cuts.
+  const near = -depth / 2 + d / 2 + 1.27,
+    far = depth / 2 - d / 2 - 0.14;
+  const stride = d + 1.48;
+  for (const aisle of [1.6, 2.1, 2.5, 2.9, 3.35, 4.25]) {
+    for (const gap of [1.18, 0.24]) {
+      const axis = (w + aisle) / 2;
+      const lanes = Array.from({ length: 4 }, (_, i) => axis + i * (w + gap)).filter((u) => u <= span / 2);
+      if (!lanes.length) continue;
+      const scan = Math.min(130, Math.ceil((far - near) / 0.25));
+      const slots = [];
+      for (let j = 0; j <= scan; j++) {
+        const v = near + ((far - near) * j) / scan;
+        if (v - sign * toward < d / 2 + 1.22) continue;
+        const pairs = [];
+        for (const u of lanes) {
+          const seats = [at(-u, v * sign, d), at(u, v * sign, d)];
+          const front = [at(-u, (v - d / 2 - 0.62) * sign, 1.2), at(u, (v - d / 2 - 0.62) * sign, 1.2)];
+          if (!seats.every((b) => legal(b, h, false)) || !front.every((b) => legal(b, 1.8, true))) break;
+          pairs.push({ seats, front });
+        }
+        if (pairs.length) slots.push({ v, pairs });
+      }
+      for (let n = 1; n <= lanes.length; n++) {
+        const width = 2 * n;
+        const good = slots.filter((r) => r.pairs.length >= n);
+        const max = Math.min(9, Math.floor(limit / width));
+        if (max < 2) break;
+        for (let first = 0; first < good.length - 1; first++) {
+          const rows = [good[first]];
+          for (let j = first + 1; j < good.length && rows.length < max; j++)
+            if (good[j].v - rows.at(-1)!.v >= stride - 1e-6) rows.push(good[j]);
+          if (rows.length < 2) break;
+          const columns = Array.from({ length: width }, (_, i) => ({
+            u: lanes[i >> 1] * (i % 2 === 0 ? -1 : 1),
+            seats: rows.map((r) => r.pairs[i >> 1].seats[i % 2]),
+            work: rows.map((r) => r.pairs[i >> 1].front[i % 2])
+          }));
+          const spread = rows.at(-1)!.v - rows[0].v;
+          // Favour a legible centre line over a few scattered extra pieces.
+          const score =
+            rows.length * width +
+            1.25 -
+            Math.abs(rows[0].v + rows.at(-1)!.v) * 0.055 -
+            Math.abs(rows.length - width) * 0.14 -
+            Math.abs(aisle - 2.55) * 0.1 +
+            (gap > 1 && n > 1 ? 0.22 : 0) -
+            Math.max(0, spread - (rows.length - 1) * stride) * 0.02;
+          proposals.push({ score, columns, rows: rows.length });
+        }
+      }
+    }
+  }
+  // A narrow or off-centre hall can still use a complete offset block.
   const samples = Math.min(72, Math.ceil(span / 0.37));
   for (let rows = Math.min(9, Math.floor(limit / 2), Math.floor(depth / pitch)); rows >= 2; rows--) {
     const slack = depth - rows * pitch;
     const steps = Math.min(14, Math.ceil(slack / 0.9));
     for (let i = 0; i <= steps; i++) {
-      const first = -depth / 2 + 1.45 + d / 2 + (steps ? (slack * i) / steps : 0);
+      const first = -depth / 2 + 1.26 + d / 2 + (steps ? (slack * i) / steps : 0);
       if (first - toward * sign < d / 2 + 1.22) continue;
       const columns: Column[] = [];
       for (let j = 0; j <= samples; j++) {
@@ -61,7 +117,7 @@ export function seatingBlock(
         if (!chosen.some((c, k) => k && c.u - chosen[k - 1].u >= w + 1.15)) continue;
         const score =
           chosen.length * rows -
-          Math.abs(left + right) * 0.045 -
+          Math.abs(left + right) * 0.22 -
           Math.abs(first + ((rows - 1) * pitch) / 2) * 0.05 -
           (right - left - (chosen.length - 1) * w) * 0.04 -
           Math.abs(rows - chosen.length) * 0.11;

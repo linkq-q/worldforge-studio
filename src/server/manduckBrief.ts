@@ -99,7 +99,7 @@ export const moduleGuide = [
   '保留主题、地标、楼层、路线端点和必经区、clear留白。一个 plan(api) 分两段。先搭建筑、大中型载体和成套家具，最后声明小物放在哪类载体上。不要手排散件。',
   '先做地形、必要地标和可落脚的高低活动面，区域中心与路线端点预留给玩家，不能摆地标。放组团之前每条路线调用 api.connect({id})。按策划区中心自动串联起点、必经区、终点，返回ID，默认宽1.6米。可加 width 或室外 surface。需精确对齐桥面、转角、观察点时改用 api.route({id,points:[[x,z],...],width:1.6,surface:"none"})，通过所有必经区，快慢线共享实际起终点，cut从watch起。不要重复画线。门口、落点和视点前后留净空。',
   '一次编排多个活动区（有夹层时先按区标高铺板） api.compose([{zone:"区ID",pattern:"island",items:[主体资产ID,...],companions:[座椅或矮箱ID,...],count:主体数},...])，单组等价 api.furnish({...})。给 zone 和 items 或 sets。返回已放主体与配套物ID数组，可能为空。一批内交齐每个活动的备选。只在区内挑位置和朝向，可省次件，缺口不硬填。不要用一堆手写坐标覆盖已成组的地方。',
-  '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。每区可将 signature 留给该区。',
+  '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
   '观众面向同一目标用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:14}。排座用宽约3–4米、深1.4–2米的短排独立模块，前方+Z，保留空座，工具排多行多列并留通道。不要把整面看台做成一条长墙。',
   'pattern 可选 island 围合、wall 贴墙、stall 摊组、aisle 行列、yard 群落。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
   '最后统一声明 api.nest([{host:桌资产ID,at:"top",items:[书ID,杯ID]},{host:座位资产ID,at:"seat",items:[零食ID]}])。host 和 items 都是资产ID，作用于已放同款，选填 zone 限区。at 为 top 台面、seat 座面、inside 凹槽内、under 棚下地面。按题意挑内容，2–4类载体各给合适选项。纯摆件可加 decor:true。程序看真实几何、部分随机填充并留空位。勿把内容物焊死在模型里。',

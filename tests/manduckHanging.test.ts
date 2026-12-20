@@ -62,3 +62,52 @@ it('does not project a wall accent across the room or hang a floor bin as a fall
   expect(scene('@da710501', 'east').objects.some((o) => o.assetId?.includes('da710501'))).toBe(false);
   expect(scene('@da710102').objects.some((o) => o.assetId?.includes('da710102'))).toBe(false);
 });
+
+it('uses the visible silhouette of a tall display, even if only its base collides', () => {
+  const m = createEmptyMap('hall', 'spec', size, 'voxel', 'indoor', size);
+  const levelDesign = JSON.stringify({
+    idea: '背景墙',
+    zones: [
+      ['z', '主厅', [-10, 0, 21, 24], 0, [8, 4, 1], 22],
+      ['w', '侧厅', [11, 0, 20, 24], 0, [8, 3, 0], 22]
+    ],
+    routes: [
+      ['front', 'fast', 'z', 'w'],
+      ['back', 'hide', 'w', 'z']
+    ],
+    watch: [11, 0, 5]
+  });
+  const screen = {
+    ...assets[0],
+    name: '舞台背板',
+    id: 'screen',
+    tags: ['role-screen'],
+    libraryMetadata: undefined,
+    modelJson: { nodes: [{ id: 'panel', mesh: { type: 'box', params: { width: 11, height: 7, depth: 2 } } }] },
+    colliderPlan: {
+      ...assets[0].colliderPlan,
+      boxes: [
+        {
+          min: [-0.1, 0, -0.1] as [number, number, number],
+          max: [0.1, 0.25, 0.1] as [number, number, number],
+          sourceNodeId: 'panel'
+        }
+      ]
+    }
+  };
+  const models = [screen, ...assets];
+  const code =
+    "function plan(api){api.hang({zone:'z',wall:'north',assetId:'@da710501'});api.place({assetId:'screen',position:[-10,0,-10.72]})}";
+  const result = executeMapCodePlan(code, m, models, {
+    levelDesign,
+    manduckIntent: '主厅',
+    promptMode: 'main',
+    scope: 'scene',
+    requestMode: 'generate',
+    legacyApis: false
+  });
+  const out = applyMapOperations({ ...m, assets: models }, result.operations);
+  const hung = out.objects.find((o) => o.assetId?.includes('da710501'))!;
+  expect(hung).toBeDefined();
+  expect(Math.abs(hung.transform.position[0] + 10)).toBeGreaterThan(5.5);
+});

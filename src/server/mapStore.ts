@@ -10,6 +10,7 @@ import {
   createEmptyMap,
   createId,
   createMapObject,
+  detailStamp,
   getMapCollisionBake,
   MAP_TRASH_RETENTION_MS,
   mapToSummary,
@@ -1060,10 +1061,12 @@ export class MapStore {
       await atomicWriteJson(this.assetPath(imported.id), imported);
       assetIds.set(asset.id, imported.id);
     }
-    const objects = source.objects.map((object) => ({
-      ...object,
-      assetId: object.assetId ? assetIds.get(object.assetId) ?? null : null
-    }));
+    const objects = source.objects.map((object) => {
+      const next = { ...object, assetId: object.assetId ? assetIds.get(object.assetId) ?? null : null };
+      // normalizeMap already discarded hand-edited placements. Only the asset id changed here.
+      if (object.dressing) next.dressing = { ...object.dressing, stamp: detailStamp(next) };
+      return next;
+    });
     const imported = await this.withTransactionLock(async () => {
       let id = canonicalMapId(source.id);
       while (!id || await stat(this.mapPath(id)).catch(() => null)) id = createId('map');

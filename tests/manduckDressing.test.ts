@@ -1,4 +1,8 @@
 import { expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MapStore } from '../src/server/mapStore';
 import {
   createEmptyMap,
   createMapObject,
@@ -216,4 +220,89 @@ it('binds requests after all stations even when written first, and never sends a
     expect(placed.find((o) => o.id === child.parentId)?.assetId).toBe('work');
     expect(isAutomaticDetail(child)).toBe(true);
   }
+});
+
+it('keeps automatic props movable after importing new asset ids, excluding manual edits', async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), 'manduck-shuffle-'));
+  try {
+    const map = hall('work', 8);
+    const filled = fillSurfaces(map, [plan(map)], 121, 12);
+    expect(filled.length).toBeGreaterThan(1);
+    filled[0].transform.position[0] += 0.01;
+    map.objects.push(...filled);
+    const result = await new MapStore({ rootDir }).importMap(map);
+    const items = result.objects.filter(isAutomaticDetail);
+    expect(items).toHaveLength(filled.length - 1);
+    expect(items.some((i) => i.id === filled[0].id)).toBe(false);
+    expect(items.every((i) => i.assetId !== 'a' && i.assetId !== 'b')).toBe(true);
+    expect(shuffleDressing(result, 313).some((item, i) => item !== result.objects[i])).toBe(true);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+it('decorates a fixed outdoor work surface without unlocking or moving it', () => {
+  const m = hall('work', 6);
+  for (const o of m.objects) o.locked = true;
+  const original = structuredClone(m.objects);
+  const children = fillSurfaces(m, [plan(m)], 549, 12);
+  expect(children.length).toBeGreaterThanOrEqual(3);
+  children[0].locked = true;
+  m.objects.push(...children);
+  const next = shuffleDressing(m, 121);
+  expect(next.slice(0, 6)).toEqual(original);
+  expect(next[6]).toEqual(children[0]);
+  expect(next.some((o, i) => o !== m.objects[i])).toBe(true);
+});
+
+it('uses adjacent load-bearing slats without bridging a deep gap or faking a seat back', () => {
+  const trial = (gap: number) => {
+    const m = hall('slats');
+    const slat = asset(
+      'slats',
+      [[0, 0, 0, 0.2, 0.39, 0.18], ...[-1, 0, 1].map((k) => [0, 0.39, k * (0.14 + gap), 2.5, 0.09, 0.14])],
+      ['role-seat']
+    );
+    m.assets = [...assets, slat];
+    return fillSurfaces(m, [plan(m, 'seat', ['a'])], 21, 1);
+  };
+  expect(trial(0.023)).toHaveLength(1);
+  expect(trial(0.17)).toHaveLength(0);
+  const stool = hall('stool');
+  stool.assets = [
+    ...assets,
+    asset(
+      'stool',
+      [
+        [0, 0, 0, 0.16, 0.36, 0.16],
+        [0, 0.36, 0, 1, 0.13, 1]
+      ],
+      ['role-seat']
+    )
+  ];
+  expect(fillSurfaces(stool, [plan(stool, 'seat')], 44, 2).length).toBeGreaterThan(0);
+});
+
+it('keeps automatic goods off flooded ground inside an open shelter', () => {
+  const m = hall('bay');
+  m.room = null;
+  m.sceneMode = 'outdoor';
+  m.objects[0].transform.position = [0, 0, 0];
+  m.waterBodies = [
+    {
+      id: 'basin',
+      name: 'basin',
+      type: 'lake',
+      depth: 1,
+      width: 10,
+      level: 0.52,
+      points: [
+        [-8, -8],
+        [8, -8],
+        [8, 8],
+        [-8, 8]
+      ]
+    }
+  ];
+  expect(fillSurfaces(m, [plan(m, 'under')], 5, 2)).toHaveLength(0);
 });

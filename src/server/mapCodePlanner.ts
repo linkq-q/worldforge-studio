@@ -1970,6 +1970,7 @@ function executeMapCodePlanInternal(
     key: 'space:' + message, code: 'scene.object-budget', message, repaired: false
   });
   const reservedBy = new Map<string,string>();
+  const sharedSeries = new Set<string>();
   const visualDetails = new Map<string, ReturnType<typeof assetVisualDetail>>();
   let designSemantics = spatialPlan ? manduckGroups(spatialPlan,map.box.size) : map.designSemantics;
   let designCallCount = spatialPlan ? 1 : 0;
@@ -2376,7 +2377,7 @@ function executeMapCodePlanInternal(
   };
   let chosenLook: RoomFinishChoice | undefined;
   let spatialQueryCount = 0;
-  const spatialAabbs = (internal = false): MapObjectAabb[] => {
+  const spatialAabbs = (internal = false, bounds = getMapObjectAabbs): MapObjectAabb[] => {
     if (!internal && ++spatialQueryCount > MAX_SPATIAL_QUERIES) throw new Error('map_code_spatial_query_limit');
     const environmentMap = currentEnvironmentMap();
     const spatialMap: EditableMap = {
@@ -2387,7 +2388,7 @@ function executeMapCodePlanInternal(
       type: 'object.add' as const,
       object: placementObject(placement, placement.referenceId, environmentMap, map.sceneMode)
     }));
-    return getMapObjectAabbs(placementOperations.length > 0
+    return bounds(placementOperations.length > 0
       ? applyMapOperations(spatialMap, placementOperations)
       : spatialMap);
   };
@@ -3841,8 +3842,10 @@ function executeMapCodePlanInternal(
         if (!group || (!Array.isArray(group.items) && !Array.isArray(group.sets)) || typeof group.signature!=='string' ||
             !spatialPlan?.zones.some(z=>z.id===group.zone) || spatialPlan.clear?.includes(group.zone)) continue;
         const id=libraryId(group.signature);
-        if (!reservedBy.has(id)) reservedBy.set(id, group.zone);
-        else if(reservedBy.get(id)!==group.zone) reportIssue({key:'signature:'+id,code:'scene.object-budget',
+        if (!reservedBy.has(id)) {
+          reservedBy.set(id, group.zone);
+          if (isManduckDraft && group.series===true) sharedSeries.add(id);
+        } else if(reservedBy.get(id)!==group.zone && !(group.series===true && sharedSeries.has(id))) reportIssue({key:'signature:'+id,code:'scene.object-budget',
           message:'多区共用专属主体，已保留给首个指定区 '+reservedBy.get(id),repaired:false});
       }
       for (const group of batch) ids.push(...api.furnish(group));
@@ -3873,7 +3876,6 @@ function executeMapCodePlanInternal(
       const candidates = (values: string[], backing: boolean, companion = false) => [...new Set(values)].flatMap(value => {
         const assetId = libraryId(value);
         const owner = reservedBy.get(assetId);
-        if(owner && owner!==zone.id) return [];
         const dimensions = dimensionsOf(assetId);
         if (!dimensions) return [];
         const asset = assetById.get(assetId);
@@ -3897,6 +3899,8 @@ function executeMapCodePlanInternal(
         const tags=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]];
         const series = isManduckDraft && selected===assetId && !companion && !backing && !rare &&
           asset?.libraryMetadata?.repeatable!==false && !vehicle(label) && repeatedFront(input,role,label,tags);
+        // Both zones must name this reusable front. A common fallback list alone never releases an exclusive asset.
+        if (owner && owner!==zone.id && !(series && input.series===true && sharedSeries.has(assetId))) return [];
         const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial && !series) ? 2 : undefined;
         let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         const plant = natural ? grovePlant(label,tags) : undefined;
@@ -5053,7 +5057,7 @@ function executeMapCodePlanInternal(
     throw new Error('async_map_code_plan_not_supported');
   }
   if (hanging.length && indoorRoom && spatialPlan) {
-    const occupied=spatialAabbs(true);
+    const occupied=spatialAabbs(true,getMapObjectVisualAabbs);
     for(const req of hanging){
       const zone=spatialPlan.zones.find(z=>z.id===req.zone&&!spatialPlan.clear?.includes(z.id));
       const source=sourceByAssetId.get(req.assetId),asset=assetById.get(req.assetId);

@@ -179,6 +179,14 @@ export function furnishZone(
   // A sport district can use the lip of its own bowl for furniture. Keep
   // its compiled horizontal boundaries without resetting that local level.
   const footprint = options?.reserveSurface && area.y!==zone.y ? {...area,y:zone.y} : area;
+  // A declared run has one measured module and its own aisle/area budget
+  // (stationBudget). Do not also cap it like a set of unrelated cabinets.
+  const row = options?.cadence && options.explicitCount && candidates.find(c => c.series);
+  if (row && footprintClass(row.dimensions[0], row.dimensions[2]) !== 'large' &&
+      candidates.every(c => c === row || c.backing || c.companion || c.portalOnly)) {
+    return solveZone(map, footprint, candidates, occupied, pattern, requested, existing, spawn,
+      maxBackings, reserveWork, report, existing + requested, options);
+  }
   // Only reconcile a conflict between two explicit intents: the requested
   // number of primary pieces and the floor coverage. Never invent a group.
   if (options?.explicitCount && map.sceneMode === 'indoor' && map.room &&
@@ -579,7 +587,7 @@ function solveZone(
     }
     if (directed && !toward) notes.push('朝向目标位于分区中心，沿长轴从一侧布置');
     if (directed && output.length<requested) notes.push('保留指定朝向和工作位，未转向补位');
-    if (checks?.limitRepeats && output.length<requested && valid.some(c=>c.spacing)) notes.push('已为同款保留间隔');
+    if (checks?.limitRepeats && output.length<requested && items.some(c=>c.spacing)) notes.push('已为同款保留间隔');
     if (output.length < requested) notes.push('主件 ' + output.length + '/' + requested +
       (output.length === limit ? '，已达区域上限' : '，同区可用位置或净空不足'));
     const expected = output.filter(s=>wantsSide(s.assetId)).length * sideCount;

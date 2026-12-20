@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { furnishZone, type FloorBox } from '../src/server/manduckFurnish';
 import { compileManduckSpace } from '../src/server/manduckSpace';
+import { seatingBlock } from '../src/server/manduckSeating';
 import type { ManduckZone } from '../src/shared/manduckPlan';
 import { createEmptyMap, type MapAsset } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
@@ -165,4 +166,79 @@ it('uses a real wide shell as a secondary outdoor mass when budgeted, never scal
   expect(result('bar').length).toBeGreaterThan(0);
   for (const s of result('bar')) expect(s.transform.scale).toEqual([1, 1, 1]);
   expect(run({ signature: 'bar', items: ['bar', 'big'] }, true, [10, 8, 0])('big')).toHaveLength(0);
+});
+
+it('shares only explicitly repeated shells between two groups without releasing rare goods or vehicles', () => {
+  const size: [number, number, number] = [60, 13.5, 28.32];
+  const m = createEmptyMap('场馆', 'spec', size, 'voxel', 'indoor', size);
+  const levelDesign = JSON.stringify({
+    idea: '双翼同款',
+    zones: [
+      ['a', '西侧考场', [-14, 0, 24, 22], 0, [22, 14, 0], 22],
+      ['b', '东侧考场', [14, 0, 24, 22], 0, [22, 14, 0], 22]
+    ],
+    clear: [],
+    watch: [0, 0, 1],
+    routes: [
+      ['a1', 'fast', 'a', 'b'],
+      ['a2', 'hide', 'b', 'a']
+    ]
+  });
+  function groups(id: string, series: boolean, both = true) {
+    const list = ['a', 'b'].map((zone, i) => ({
+      zone,
+      pattern: 'aisle',
+      items: [id],
+      signature: id,
+      series: series && (i === 0 || both),
+      count: 8
+    }));
+    const code = 'function plan(api){api.compose(' + JSON.stringify(list) + ')}';
+    const { operations } = executeMapCodePlan(code, m, stock, {
+      scope: 'scene',
+      promptMode: 'main',
+      legacyApis: false,
+      requestMode: 'generate',
+      manduckIntent: '考场',
+      levelDesign,
+      spatialPolicy: 'diagnose'
+    });
+    const os = applyMapOperations({ ...m, assets: stock }, operations).objects;
+    return ['a', 'b'].map((z) => os.filter((o) => o.assetId === id && o.designGroupId === z).length);
+  }
+  expect(groups('bar', true).every((v) => v >= 4)).toBe(true);
+  expect(groups('bar', false)[1]).toBe(0);
+  expect(groups('bar', true, false)[1]).toBe(0);
+  expect(groups('rare', true)[1]).toBe(0);
+  expect(groups('car', true)[1]).toBe(0);
+});
+
+it('uses actual module footprints for a planned audience instead of a generic four-cabinet allowance', () => {
+  const group = { face: 'v', signature: 'pew', items: ['pew'], series: true, count: 22 };
+  const seats = run(group, false, [40, 4, 0])('pew');
+  expect(seats.length).toBeGreaterThanOrEqual(12);
+  expect(seats.length * 4 * 1.6).toBeLessThanOrEqual(32 * 22 * 0.22);
+  const depths = new Set(seats.map((o) => o.transform.position[0]));
+  expect(depths.size).toBeGreaterThanOrEqual(3);
+  for (const x of depths) expect(seats.filter((o) => o.transform.position[0] === x).length).toBeGreaterThanOrEqual(2);
+});
+
+it('continues an audience on the far side of a cross aisle without losing the equal banks', () => {
+  const zone = { x: 0, z: 0, width: 26, depth: 16 } as ManduckZone;
+  const seats = seatingBlock(
+    zone,
+    [3.85, 1.65, 1.54],
+    16,
+    { rowX: true, sign: 1, toward: -12 },
+    (b, _, work) => work || (Math.abs(b.x) > b.dx + 1.2 && Math.abs(b.z) > b.dz + 1.1),
+    () => true
+  )!;
+  expect(seats.seats.length).toBeGreaterThanOrEqual(16);
+  expect(seats.seats.filter((b) => b.x < 0)).toHaveLength(8);
+  expect(seats.seats.some((b) => b.z < 0)).toBe(true);
+  expect(seats.seats.some((b) => b.z > 0)).toBe(true);
+  expect(seats.seats.every((b) => seats.seats.some((c) => c.z === b.z && Math.abs(c.x + b.x) < 0.05))).toBe(true);
+  for (const seat of seats.seats)
+    for (const box of seats.work)
+      expect(Math.abs(seat.x - box.x) >= seat.dx + box.dx || Math.abs(seat.z - box.z) >= seat.dz + box.dz).toBe(true);
 });
