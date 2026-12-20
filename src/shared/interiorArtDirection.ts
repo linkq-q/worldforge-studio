@@ -37,7 +37,7 @@ export interface ProceduralRug {
   center: [number, number];
   size: [number, number];
   rotation: 0 | 90;
-  pattern: 'border' | 'stripe' | 'geometric' | 'woven';
+  pattern: 'border' | 'stripe' | 'geometric' | 'woven' | 'compass' | 'blossom' | 'inlay';
   palette: string[];
   seed: number;
 }
@@ -146,6 +146,7 @@ export function normalizeInteriorArtDirection(
           const raw = rug as Partial<ProceduralRug>;
           const shape = raw.shape === 'round' || raw.shape === 'runner' ? raw.shape : 'rectangle';
           const pattern = raw.pattern === 'stripe' || raw.pattern === 'geometric' || raw.pattern === 'woven'
+            || raw.pattern === 'compass' || raw.pattern === 'blossom' || raw.pattern === 'inlay'
             ? raw.pattern
             : 'border';
           return [{

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { structureMesh, structureTile } from './structureSurface';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
+import { ornamentedRugTexture } from './ornamentedRug';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { createRoomCutaway } from './roomCutaway';
 import { buildIndoorSkylights, indoorDaylight, indoorWindowPanes, indoorWindowSky } from './manduckIndoorDaylight';
@@ -858,6 +859,36 @@ function roadDetailStrength(style: RuntimeTerrainMaterialStyle): number {
   return style.roadDetailStrength ?? 0.45;
 }
 
+// The slab is extruded along local +Z. Lay its XY face on the actual
+// terrain triangles and turn the long axis within that plane.
+function roadSlabPlacement(map: EditableMap) {
+  const { resolutionX: width, resolutionZ: depth, heights } = map.terrain;
+  const grid = { width, depth, heights, minX: -map.box.size[0] / 2, minZ: -map.box.size[2] / 2,
+    stepX: map.box.size[0] / (width - 1), stepZ: map.box.size[2] / (depth - 1) };
+  const terrace = isTerraceTerrain(map);
+  const ground = (x: number, z: number) => terrace ? sampleTerrainHeight(map, x, z) : sampleRenderedTerrainHeight(grid, x, z);
+  return (x: number, z: number, angle: number, scale: number, relief: number, slab: { spacing: number; width: number; height: number }) => {
+    const half = slab.spacing * .36 * scale, side = slab.width * .5 * scale;
+    const gx = terrace ? 0 : (ground(x + half, z) - ground(x - half, z)) / (2 * half);
+    const gz = terrace ? 0 : (ground(x, z + half) - ground(x, z - half)) / (2 * half);
+    const normal = new THREE.Vector3(-gx, 1, -gz).normalize();
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const along = new THREE.Vector3(c, gx * c + gz * s, s).normalize();
+    const across = new THREE.Vector3().crossVectors(normal, along);
+    // Set the bottom at the lowest support, leaving the bevel slightly
+    // embedded. Omit decorative slabs that would span a step or a sharp fold.
+    let low = Infinity, high = -Infinity;
+    for (const u of [-half, 0, half]) for (const v of [-side, 0, side]) {
+      const y = ground(x + u * along.x + v * across.x, z + u * along.z + v * across.z) - u * along.y - v * across.y;
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+    }
+    if (high - low > slab.height * scale * relief * .85) return;
+    return new THREE.Matrix4().makeBasis(along, across, normal)
+      .scale(new THREE.Vector3(scale, scale, scale * relief)).setPosition(x, low, z);
+  };
+}
+
 function buildRoadMaterialBodies(map: EditableMap, style = DEFAULT_RUNTIME_TERRAIN_MATERIAL_STYLE): THREE.Group {
   const group = new THREE.Group();
   group.name = 'road-material-bodies';
@@ -870,6 +901,7 @@ function buildRoadMaterialBodies(map: EditableMap, style = DEFAULT_RUNTIME_TERRA
   let placed = 0;
   const instances = new Map<string, THREE.Matrix4[]>();
   const transform = new THREE.Object3D();
+  const placeSlab = roadSlabPlacement(map);
   for (const zone of map.visualSemantics.zones) {
     if (zone.materialId || zone.region?.kind !== 'path' || !zone.material || placed > 4500) continue;
     const recipe = detail[zone.material];
@@ -887,14 +919,19 @@ function buildRoadMaterialBodies(map: EditableMap, style = DEFAULT_RUNTIME_TERRA
         const x = ax + dx * t - Math.sin(tangent) * across; const z = az + dz * t + Math.cos(tangent) * across;
         if ((zone as RuntimeRoadZone).clipRoadToTerrain && (x < -map.box.size[0] / 2 || x >= map.box.size[0] / 2
           || z < -map.box.size[2] / 2 || z >= map.box.size[2] / 2)) continue;
-        const terrainY = sampleTerrainHeight(map, x, z); const scale = 0.78 + random() * 0.42;
+        const scale = 0.78 + random() * 0.42;
+        const angle = tangent + (random() - 0.5) * (recipe.kind === 'brick' ? 0.12 : 0.45);
+        if (recipe.kind === 'slab') {
+          const matrix = placeSlab(x, z, angle, scale, roadDetailStrength(style), recipe);
+          if (matrix) matrices.push(matrix);
+          placed += 1;
+          continue;
+        }
+        const terrainY = sampleTerrainHeight(map, x, z);
         transform.position.set(x, terrainY + recipe.height * scale * 0.18, z);
-        transform.rotation.set(recipe.kind === 'slab' ? -Math.PI / 2 : 0, tangent + (random() - 0.5) * (recipe.kind === 'brick' ? 0.12 : 0.45), 0);
+        transform.rotation.set(0, angle, 0);
         if (recipe.kind === 'cobble' || recipe.kind === 'gravel') { transform.rotation.x = random() * 0.45; transform.rotation.z = random() * 0.45; }
-        transform.scale.setScalar(scale);
-        // Relief belongs to the finish; retain the footprint and flatten raised stones.
-        if (recipe.kind === 'slab') transform.scale.z *= roadDetailStrength(style);
-        else transform.scale.y *= roadDetailStrength(style);
+        transform.scale.set(scale, scale * roadDetailStrength(style), scale);
         transform.updateMatrix();
         matrices.push(transform.matrix.clone());
         placed += 1;
@@ -3279,6 +3316,9 @@ function buildProceduralRugs(map: EditableMap): THREE.Group | null {
 }
 
 function createRugTexture(rug: ProceduralRug, width: number, depth: number): THREE.CanvasTexture {
+  if (!rug.materialId && (rug.pattern === 'compass' || rug.pattern === 'blossom' || rug.pattern === 'inlay')) {
+    return ornamentedRugTexture(rug, width, depth, seededRandom(rug.seed));
+  }
   const canvas = document.createElement('canvas');
   canvas.width = 384;
   canvas.height = 256;

@@ -199,7 +199,8 @@ function renderRugEditor(art: InteriorArtDirection | null): string {
           <summary><span><b>${escapeHtml(rug.id)}</b><small>${rug.shape} · ${rug.pattern}</small></span></summary>
           <div class="triple">
             ${rugSelect(rug, 'shape', [['rectangle', '矩形'], ['round', '圆形'], ['runner', '长条']])}
-            ${rugSelect(rug, 'pattern', [['border', '边框'], ['stripe', '条纹'], ['geometric', '几何'], ['woven', '编织']])}
+            ${rugSelect(rug, 'pattern', [['border', '边框'], ['stripe', '条纹'], ['geometric', '几何'], ['woven', '编织'],
+              ['compass', '放射罗盘'], ['blossom', '杏叶花团'], ['inlay', '阶梯镶边']])}
             ${rugSelect(rug, 'rotation', [['0', '0°'], ['90', '90°']])}
           </div>
           <div class="triple">
