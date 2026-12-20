@@ -3,6 +3,7 @@ import { createEmptyMap, type MapAsset } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import type { ManduckZone } from '../src/shared/manduckPlan';
 import { furnishZone, type Furnishing, type FloorBox } from '../src/server/manduckFurnish';
+import { stationBudget } from '../src/server/manduckActivity';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
 
 const zone: ManduckZone = {
@@ -240,4 +241,24 @@ it('steps a shared, portable supply cabinet behind a narrow booth at the side, k
     expect(z).toBeLessThanOrEqual(27.445);
   }
   expect(work.every(w=>Math.abs(w.z-23)-w.dz >= .99)).toBe(true);
+});
+
+it('keeps a medium series agreed by both plans when there is space within a small cover margin',()=>{
+  const m=createEmptyMap('阅览室','test',[60,12,28],'voxel','indoor',[60,12,28]);
+  const district:ManduckZone={...zone,name:'阅览室',width:20,depth:24,target:[22,8,0],cover:.17};
+  const bench:Furnishing={assetId:'longtable',dimensions:[6,1,2.1],role:'host',series:true,signature:true};
+  const test=(front=bench,explicit=true,room=m,area=district,stock:FloorBox[]=[]) =>
+    stationBudget(room,area,[front],stock,8,0,0,undefined,'stall',undefined,explicit);
+  expect(test()).toBe(8);
+  expect(test(bench,false)).toBe(6);
+  expect(test({...bench,signature:false})).toBe(6);
+  expect(test(bench,true,m,{...district,target:[22,6,0]})).toBe(6);
+  expect(test(bench,true,bazaar())).toBe(6);
+  expect(test(bench,true,m,district,[{x:3,z:3,dx:3,dz:2}])).toBeLessThan(8);
+  expect(test({...bench,dimensions:[6,1,2.9]},true,m,{...district,cover:.26})).toBeLessThan(8);
+  const side:Furnishing={...bench,assetId:'cabinet',dimensions:[2,1,1]};
+  const occupied:FloorBox[]=Array.from({length:8},(_,i)=>({x:i%2?4:-4,z:6*Math.floor(i/2)-9,dx:3,dz:1.05}));
+  const support=(n:number)=>stationBudget(m,district,[side],occupied,2,n,n,undefined,'wall',undefined,true);
+  expect(support(8)).toBe(2);
+  expect(support(7)).toBe(0);
 });

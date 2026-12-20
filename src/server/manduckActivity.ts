@@ -1,4 +1,5 @@
 import { manduckWaterTest, type ManduckZone } from '../shared/manduckPlan';
+import { footprintClass } from '../shared/assetPlacementSize';
 import { pointInPolygon } from '../shared/mapLayout';
 import type { EditableMap } from '../shared/map';
 import type { FloorBox, Furnishing, FurnishInput } from './manduckFurnish';
@@ -77,7 +78,8 @@ export function stationBudget(
   previous: number,
   protectedSurface?: (x: number, z: number, dx: number, dz: number) => boolean,
   pattern?: FurnishInput['pattern'],
-  laterDemand?: number
+  laterDemand?: number,
+  explicitCount = false
 ) {
   if (!requested) return 0;
   const room = map.sceneMode === 'indoor',
@@ -101,7 +103,15 @@ export function stationBudget(
   }
   // Calibrated against ground-level furniture in the workshop and farm.
   // Don't charge the whole district for a single roof or tall landmark.
-  const maxCover = row ? Math.min(.28, zone.cover) : room
+  // An exact series shared by the brief and layout is stronger evidence
+  // than the rough percentage written before the real models were measured.
+  // Keep the allowance local to that row and its compact perimeter storage.
+  const agreed = room && explicitCount && row?.signature && row.series && laterDemand===undefined &&
+    zone.cover >= .10 && zone.target[1]>=4 && map.room && Math.abs(zone.y-map.room.position[1])<=.5;
+  const measured = agreed && footprintClass(row.dimensions[0],row.dimensions[2]);
+  const primary = measured==='medium' && !existing && !previous && requested===zone.target[1];
+  const storage = measured==='small' && pattern==='wall' && existing===zone.target[1] && previous===existing;
+  const maxCover = row ? Math.min(.28, zone.cover + (primary||storage ? .05 : 0)) : room
     ? Math.min(0.157, Math.max(0.115, zone.cover * 0.52))
     : Math.min(0.26, Math.max(0.17, zone.cover * (series ? 1.08 : 0.9)));
   // A building and its fitted foundation share one position on the same floor.

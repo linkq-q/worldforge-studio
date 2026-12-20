@@ -4144,7 +4144,7 @@ function executeMapCodePlanInternal(
       const entry = spawnRequest ?? options.discoveredEntry;
       const extent = apron===undefined ? zone : {...zone,y:apron};
       const physical = isManduckDraft || indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : [];
-      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input)) : count;
+      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input),input.count!==undefined) : count;
       if (accepted < count) reportIssue({
         key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
       });
