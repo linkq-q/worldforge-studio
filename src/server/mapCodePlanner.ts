@@ -44,6 +44,7 @@ import { portalFor } from './manduckPortal';
 import { findLooseSite } from './manduckLoose';
 import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
 import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
+import { manduckRugs } from './manduckRugs';
 import { furnishingSets, viewingTarget } from './manduckSets';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, stationBudget, vehicle } from './manduckActivity';
@@ -5506,6 +5507,17 @@ function executeMapCodePlanInternal(
         reportIssue({key:'arrival-view', code:review.changed?'scene.cluster-adjusted':'code.route-unresolved',
           message:review.message, repaired:review.changed && !review.partial});
       }
+    }
+  }
+  // Only finish a newly lit room after final grouping and the entry position are known.
+  if (isManduckDraft && indoorRoom && spatialPlan && (mode === 'final' || !requirements.size) &&
+      !map.objects.length && !map.interiorArtDirection && !options.preserveFinishes &&
+      !/地毯|地垫|\b(?:rugs?|carpets?|mats?)\b/i.test(options.manduckIntent ?? '')) {
+    const finish = [...operations].reverse().find(op => op.type === 'interior.art-direction.set');
+    if (finish?.artDirection && !finish.artDirection.rugs?.length) {
+      const candidate = applyMapOperations(planningMap, operations);
+      const rugs = manduckRugs(candidate, getMapObjectVisualAabbs(candidate));
+      if (rugs.length) finish.artDirection = { ...finish.artDirection, rugs };
     }
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'

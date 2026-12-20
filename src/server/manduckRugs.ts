@@ -1,0 +1,228 @@
+import { getMapObjectAabbs, type EditableMap, type MapObjectAabb } from '../shared/map';
+import type { ProceduralRug } from '../shared/interiorArtDirection';
+import { roomContainsPoint } from '../shared/roomOutline';
+import type { VisualZoneRegion } from '../shared/visualDirection';
+
+type Foot = { x: number; z: number; w: number; d: number };
+type Form = Foot & { round: boolean };
+type Choice = Form & { score: number; area: number; zone: string; exhibit: boolean };
+
+function hull(boxes: MapObjectAabb[]): Foot {
+  const left = Math.min(...boxes.map((b) => b.min[0])),
+    right = Math.max(...boxes.map((b) => b.max[0]));
+  const back = Math.min(...boxes.map((b) => b.min[2])),
+    front = Math.max(...boxes.map((b) => b.max[2]));
+  return { x: (left + right) / 2, z: (back + front) / 2, w: right - left, d: front - back };
+}
+
+function gap(a: Foot, b: Foot) {
+  return Math.hypot(
+    Math.max(0, Math.abs(a.x - b.x) - (a.w + b.w) / 2),
+    Math.max(0, Math.abs(a.z - b.z) - (a.d + b.d) / 2)
+  );
+}
+
+// Signed clearance from the rug edge to a footprint, or to its farthest corner.
+function clearance(r: Form, b: Foot, far = false) {
+  const sign = far ? 1 : -1;
+  const dx = Math.abs(b.x - r.x) + (sign * b.w) / 2,
+    dz = Math.abs(b.z - r.z) + (sign * b.d) / 2;
+  return r.round ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) - r.w / 2 : Math.max(dx - r.w / 2, dz - r.d / 2);
+}
+
+function fits(region: VisualZoneRegion, r: Form) {
+  if (region.kind === 'path') return false;
+  if (region.kind === 'circle')
+    return (
+      clearance({ ...region, round: true, w: 2 * region.radius, d: 2 * region.radius }, r, true) <= 0 ||
+      (r.round && Math.hypot(r.x - region.x, r.z - region.z) + r.w / 2 <= region.radius)
+    );
+  // Test the whole rug against each zone edge. Conservative for concave groups.
+  let side = 0;
+  return region.points.every(([x, z], i) => {
+    const [xx, zz] = region.points[(i + 1) % region.points.length],
+      dx = xx - x,
+      dz = zz - z;
+    const cross = dx * (r.z - z) - dz * (r.x - x);
+    const span = r.round ? Math.hypot(dx, dz) * r.w : Math.abs(dx) * r.d + Math.abs(dz) * r.w;
+    side ||= Math.sign(cross);
+    return side * cross > span / 2;
+  });
+}
+
+/** First draft only. Consume final visual bounds once, without changing objects or navigation. */
+export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[]): ProceduralRug[] {
+  const { room, interiorArtDirection: art } = map,
+    preset = map.lighting.indoorPreset;
+  if (
+    !room ||
+    map.sceneMode !== 'indoor' ||
+    map.renderSchemeId ||
+    map.confirmedAt != null ||
+    !art ||
+    art.rugs.length ||
+    !art.finishSettings.enabled ||
+    !art.finishSettings.rugsEnabled ||
+    art.finishSettings.carpetEnabled ||
+    art.finishSettings.locked.length ||
+    (preset !== 'gallery' && preset !== 'warm-workshop')
+  )
+    return [];
+  const [cx, y, cz] = room.position,
+    [width, , depth] = room.size;
+  const boxes = new Map(visual.map((b) => [b.objectId, b])),
+    assets = new Map(map.assets?.map((a) => [a.id, a.tags]));
+  const groups = new Map(map.designSemantics.groups.map((g) => [g.id, g]));
+  const blocked: Foot[] = [];
+  for (const p of map.spawnPoints) if (Math.abs(p[1] - y) < 0.25) blocked.push({ x: p[0], z: p[2], w: 1.2, d: 1.2 });
+  for (const o of room.openings)
+    if (o.kind === 'door' && o.bottom < 1.9) {
+      const side = o.wall === 'north' || o.wall === 'west' ? -1 : 1;
+      blocked.push(
+        o.wall === 'north' || o.wall === 'south'
+          ? { x: cx + o.offset, z: cz + side * (depth / 2 - 1.1), w: o.width + 1.6, d: 2.3 }
+          : { x: cx + side * (width / 2 - 1.1), z: cz + o.offset, w: 2.3, d: o.width + 1.6 }
+      );
+    }
+  // Use individual posts/flights, not the entire overhead deck's bounds.
+  const structure = map.objects.filter((o) => o.visible && o.foundation);
+  if (structure.length)
+    for (const b of getMapObjectAabbs({ ...map, objects: structure })) {
+      if (b.min[1] < y + 1.9 && b.max[1] > y) blocked.push(hull([b]));
+    }
+  const pieces = map.objects.flatMap((o) => {
+    const box = boxes.get(o.id);
+    if (
+      !box ||
+      !o.visible ||
+      o.parentId ||
+      o.roomOpeningId ||
+      !o.assetId ||
+      o.foundation ||
+      Math.abs(box.min[1] - y) > 0.13 ||
+      box.max[1] - y < 0.26
+    )
+      return [];
+    const foot = hull([box]),
+      zone = o.designGroupId ?? '',
+      tags = assets.get(o.assetId) ?? [];
+    const name = o.name,
+      use = (groups.get(zone)?.name ?? '') + ' ' + name;
+    if (
+      o.locked ||
+      tags.includes('role-screen') ||
+      /楼梯|坡道|隔断|屏风|stairs?|ramp|partition/i.test(name) ||
+      /洗|浴|水池|水槽|灶|炉|烘|熔|加工|分拣|装卸|实验|厨房|检修|诊疗|生产|wet|wash|kitchen/i.test(use)
+    ) {
+      blocked.push(foot);
+      return [];
+    }
+    const anchor = tags.includes('role-anchor');
+    const seat = tags.includes('role-seat') || /椅|凳|沙发|chair|bench|sofa/i.test(name);
+    const table =
+      /桌|席|长案|茶几|会客|沙发|围座|吧台|table|sofa|lounge/i.test(name) &&
+      /餐|饮|茶|试吃|休息|迎宾|接待|会客|围座|雅座|阅读|lounge|lobby|dining|reception/i.test(use);
+    const exhibit = anchor && preset === 'gallery' && foot.w * foot.d > 3;
+    return [{ ...foot, box, zone, name, seat, table, anchor, exhibit }];
+  });
+  const choices: Choice[] = [];
+  for (const a of pieces) {
+    const region = groups.get(a.zone)?.region;
+    if (!region || !(a.exhibit || a.table)) continue;
+    const near = pieces.filter((b) => b !== a && b.zone === a.zone && gap(a, b) < 3.2);
+    const seats = near.filter((b) => b.seat && !b.table && gap(a, b) < 1.35);
+    if (!a.exhibit && !seats.length && !a.seat && !/组|连|围座/.test(a.name)) continue;
+    const partner = near.filter((b) => b.table && !b.exhibit).sort((l, r) => gap(a, l) - gap(a, r))[0];
+    const core = [a, ...seats];
+    for (const members of partner ? [core, [...core, partner]] : [core]) {
+      const base = hull(members.map((o) => o.box)),
+        rotate = base.d > base.w;
+      // Match the editor's .12 minimum size, 1.4 scale and inscribed circular mesh.
+      for (const [round, pad] of [
+        [true, 2.3],
+        [true, 1.24],
+        [false, 3],
+        [false, 2.4]
+      ] as const) {
+        const diameter = Math.max(Math.hypot(base.w, base.d) + pad, Math.min(width, depth) * 0.168);
+        const w = round ? diameter : Math.max(base.w + pad, (rotate ? depth : width) * 0.168);
+        const d = round ? diameter : Math.max(base.d + pad, (rotate ? width : depth) * 0.168);
+        const area = round ? (Math.PI * w * w) / 4 : w * d;
+        if (area > width * depth * 0.145 || (rotate ? d : w) > width * 0.78 || (rotate ? w : d) > depth * 0.78)
+          continue;
+        const spare = Math.min(1.5, Math.min(w - base.w, d - base.d) / 2 - 0.22);
+        const offsets = [[0, 0]];
+        for (const s of round ? [0.94] : [0.45, spare]) offsets.push([0, s], [0, -s], [s, 0], [-s, 0]);
+        for (const [dx, dz] of offsets) {
+          const x = base.x + dx,
+            z = base.z + dz,
+            r = { x, z, w, d, round };
+          if (
+            !fits(region, r) ||
+            members.some((o) => clearance(r, o, true) > -0.12) ||
+            blocked.some((o) => clearance(r, o) < 0.25)
+          )
+            continue;
+          if (
+            round
+              ? !roomContainsPoint(room, x, z, w / 2 + 0.42)
+              : [-1, 1].some((i) =>
+                  [-1, 1].some((j) => !roomContainsPoint(room, x + (i * w) / 2, z + (j * d) / 2, 0.42))
+                )
+          )
+            continue;
+          const touched = pieces.filter((o) => clearance(r, o) < (o.anchor ? 0.38 : -0.14));
+          const on = touched.filter((o) => clearance(r, o, true) <= -0.12);
+          if (
+            touched.some(
+              (o) =>
+                o.zone !== a.zone || (!on.includes(o) && (o.anchor || (o.w * o.d > 1.5 && clearance(r, o) < -0.38)))
+            )
+          )
+            continue;
+          const cover = on.reduce((s, o) => s + o.w * o.d, 0) / area;
+          if (cover < 0.12 || cover > 0.61) continue;
+          const score =
+            (a.exhibit ? 6 : 0) +
+            Math.min(on.length, 5) * 0.55 +
+            Math.min(1.5, area / 52) -
+            Math.abs(0.29 - cover) * 4 -
+            (dx || dz ? 0.36 + 0.32 * Math.abs(dx + dz) : 0) -
+            0.6 * (touched.length - on.length) +
+            0.08 * pad +
+            Number(round === Math.max(base.w, base.d) < 1.7 * Math.min(base.w, base.d)) * 0.25;
+          choices.push({ ...r, score, area, zone: a.zone, exhibit: a.exhibit });
+        }
+      }
+    }
+  }
+  choices.sort((a, b) => b.score - a.score);
+  const main = choices[0];
+  if (!main) return [];
+  const minor = choices.find(
+    (r) => r.zone !== main.zone && r.area <= main.area * 0.72 && r.area >= main.area * 0.22 && gap(r, main) > 1.35
+  );
+  return (minor ? [main, minor] : [main]).map((r, layer) => {
+    const rotate = r.d > r.w,
+      u = rotate ? r.d : r.w,
+      v = rotate ? r.w : r.d;
+    const pattern = r.exhibit ? 'compass' : layer === 0 && u < 2 * v ? 'blossom' : 'inlay';
+    const palette =
+      pattern === 'compass'
+        ? ['#235453', '#d19b5d', '#f4dab0']
+        : pattern === 'blossom'
+          ? ['#823f39', '#d49454', '#f0cc8a']
+          : ['#34534a', '#c29969', '#eccd9b'];
+    return {
+      id: 'floor-' + layer,
+      seed: (map.seed + layer) >>> 0,
+      layer,
+      pattern,
+      palette,
+      shape: r.round ? 'round' : u >= v * 2 ? 'runner' : 'rectangle',
+      rotation: rotate ? 90 : 0,
+      center: [((r.x - cx) * 2) / width, ((r.z - cz) * 2) / depth],
+      size: [Math.max(0.12, u / (width * 1.4)), Math.max(0.12, v / (depth * 1.4))]
+    };
+  });
+}
