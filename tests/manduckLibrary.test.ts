@@ -54,3 +54,12 @@ describe('read-only scene library', () => {
     expect(kits.length).toBeGreaterThan(6);
   });
 });
+
+it('lets portable floor stations face their work area without rotating fixed wall fittings', () => {
+  const stock = manduckSceneLibrary();
+  for (const name of ['杏木双人课桌', '覆盆子红双人剧院椅', '鸭蛋青釉落地马桶']) {
+    expect(stock.find(a=>a.name===name)?.libraryMetadata?.rotation, name).toBe('random');
+  }
+  expect(stock.find(a=>a.name==='壁挂企鹅烘手机')?.libraryMetadata?.rotation).toBe('fixed');
+  expect(stock.find(a=>a.name==='鸭蛋青釉落地马桶')?.tags).toContain('role-seat');
+});

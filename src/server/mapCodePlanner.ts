@@ -2064,6 +2064,20 @@ function executeMapCodePlanInternal(
     && requestMode === 'generate' && !options.legacyApis;
   let activity:ReturnType<typeof activityGround>;
   const isManduckDraft = modular && options.manduckIntent !== undefined;
+  // "wing-"+(-1) and "wing-"+1 used to paint over each other after slugging.
+  const surfaceNames = new Map<string,string>();
+  const usedSurfaces = new Set(map.visualSemantics.zones.map(z=>z.id));
+  function codeSurfaceId(raw:string) {
+    const root = 'code:'+cleanId(raw,'surface');
+    if (!isManduckDraft) return root;
+    const known = surfaceNames.get(raw);
+    if (known) return known;
+    let id = root;
+    for (let n=2; usedSurfaces.has(id); n++) id = root.slice(0,60)+'-'+n;
+    usedSurfaces.add(id);
+    surfaceNames.set(raw,id);
+    return id;
+  }
   const pistes = createManduckPistes(!options.preserveFinishes);
   let pisteBindings = 0;
   if (isManduckDraft && options.roleBracketLines?.length) reportIssue({
@@ -2899,7 +2913,7 @@ function executeMapCodePlanInternal(
         materialId: form?.materialId,
         region: codeTerrainRegion(region),
         intensity,
-        zoneId: `code:${cleanId(surfaceId, 'surface')}`,
+        zoneId: codeSurfaceId(surfaceId),
         clearNatural: form?.clearNatural === true
       }, `surface:${surfaceId}`);
       emitSceneOperation({

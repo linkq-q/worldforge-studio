@@ -312,3 +312,11 @@ it('keeps several aligned columns and tapers the ends around a diagonal approach
     for (const t of block.work)
       expect(Math.abs(b.x - t.x) >= b.dx + t.dx || Math.abs(b.z - t.z) >= b.dz + t.dz).toBe(true);
 });
+
+it('allows explicitly ordered single seats to form their own banks, while loose accessories stay separate', () => {
+  const group = { signature: 'chair', items: ['chair'], series: true, face: 'v', count: 20 };
+  const seats = run(group, false, [24, 2, 0])('chair');
+  expect(seats.length).toBeGreaterThanOrEqual(16);
+  for (const axis of [0, 2]) expect(new Set(seats.map(s=>s.transform.position[axis])).size).toBeGreaterThanOrEqual(2);
+  expect(run({ ...group, items: ['chair', 'bar'], series: false })('chair')).toHaveLength(0);
+});

@@ -159,3 +159,13 @@ it('accepts submerged shelves under pond water down to the normal terrain floor'
   expect(sampleTerrainHeight(applyMapOperations(m,[op]),12,-12)).toBe(-1.5);
   expect(()=>manduckRelief(m,{shelves:[{y:-16.5,region:upland}]})).toThrow();
 });
+
+it('keeps both sides when a signed iterator produces different surface IDs with the same slug',()=>{
+  const m=plain();
+  const {operations}=executeMapCodePlan(`function plan(api){
+    for(const i of [-1,1]) api.surface({id:"yard-"+i,surface:"paving",region:{kind:"circle",center:[i*12,0],radius:5}});
+    api.surface({id:"yard-1",surface:"paving",region:{kind:"circle",center:[11,0],radius:5}});
+  }`,m,[],{scope:'scene',promptMode:'main',legacyApis:false,manduckIntent:'广场'});
+  const zones=applyMapOperations(m,operations).visualSemantics.zones;
+  expect(zones.map(z=>z.center[0]).sort((a,b)=>a-b)).toEqual([-12,11]);
+});

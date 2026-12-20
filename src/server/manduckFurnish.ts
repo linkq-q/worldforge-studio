@@ -276,9 +276,10 @@ function solveZone(
     (decks || Math.abs(zone.y - map.room.position[1]) < .5) && pattern !== 'wall';
   const plannedRoom=!!orderedRoom && !!checks?.limitRepeats;
   if (rowsOnly || orderedRoom && (pattern === 'aisle' || around) || directed && pattern !== 'wall') {
-    // Benches explicitly included as fronts can form a waiting row. A single
-    // loose chair still stays a companion and never takes a cabinet's place.
-    fronts.push(...valid.filter(c => !c.backing && !c.companion && c.role === 'seat' && c.dimensions[0] >= 1.6));
+    // A small seat needs an intentional series, e.g. rows facing a stage.
+    // Loose chairs remain companions even if the broad furniture is missing.
+    fronts.push(...valid.filter(c => !c.backing && !c.companion && c.role === 'seat' &&
+      (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom)));
   }
   let items = fronts.filter(({ dimensions:[w,,d] }) => footprintClass(w,d) === 'medium');
   // An explicitly budgeted large station must not be silently filtered out
