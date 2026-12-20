@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
+import { bundledProp } from './manduckProps';
 import { bundledWall } from './manduckWalls';
 import { isPerimeterId, perimeterStyle } from '../shared/manduckPerimeter';
 import path from 'node:path';
@@ -608,8 +609,8 @@ export class MapStore {
   }
 
   async loadAsset(id: string): Promise<MapAsset> {
-    const wall = bundledWall(id);
-    if (wall) return wall;
+    const preset = bundledWall(id) ?? bundledProp(id);
+    if (preset) return preset;
     const text = await readFile(this.assetPath(id), 'utf8');
     return normalizeAsset(JSON.parse(text) as Partial<MapAsset>);
   }

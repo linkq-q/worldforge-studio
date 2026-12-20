@@ -1,5 +1,6 @@
 import { normalizeUniqueObjects } from '../shared/manduckUnique';
 import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
+import { manduckProps } from './manduckProps';
 import { structureKits } from '../shared/structureKit';
 import { architecturePrompt } from '../shared/architecturePrompt';
 import {generateTerrainOnlyWorld} from './worldTerrainProgramGeneration';
@@ -843,7 +844,10 @@ async function handleEditorMaps(req: Req, res: Res, store: MapStore, parts: stri
       ]);
       const building = extraAssets.filter(a=>a.libraryMetadata?.analysisStatus!=='pending' && a.libraryMetadata?.enabled!==false);
       const kits = structureKits(building);
-      const libraryAssets = dedupeAssets([...primaryAssets, ...kits.flatMap(kit=>Object.values(kit.parts)),
+      const props = !quick && parts[4] === 'generate' && body.gameplayProfile === 'manduck'
+        && body.codePromptMode === 'main' && body.reuseExistingAssets === true && !map.world && map.sceneMode !== 'mixed'
+        ? manduckProps(map.sceneMode === 'indoor') : [];
+      const libraryAssets = dedupeAssets([...primaryAssets, ...props, ...kits.flatMap(kit=>Object.values(kit.parts)),
         ...building.filter(a=>assetSpatialRole(a)==='screen' && kits.some(k=>k.id===assetKit(a)))]);
       if (quick || (service && (body.expectedVersion !== undefined || body.baseOperations?.length))) {
         if (map.version !== requireExpectedVersion(body.expectedVersion)) throw new HttpError(409, 'map_transaction_stale');
