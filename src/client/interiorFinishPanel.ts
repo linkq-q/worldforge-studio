@@ -4,7 +4,7 @@ import {
   roomFinish, roomFinishColors, roomFinishStyle, roomFinishStyles
 } from '../shared/roomFinishLibrary';
 import { drawRoomPattern } from './roomFinishPatterns';
-import { ROOM_WALLS, type EditableMap, type RoomSurface } from '../shared/map';
+import { DEFAULT_SUN_POSITION, ROOM_WALLS, type EditableMap, type RoomSurface } from '../shared/map';
 import {
   normalizeInteriorArtDirection,
   type InteriorArtDirection,
@@ -118,7 +118,13 @@ export function renderRoomSurfaceFinishEditor(map: EditableMap, surface: RoomSur
     <select data-finish-field="look" data-finish-target="${surface==='floor'?'floor':'wall'}">
       <option value="">套用到四墙和地板…</option>${makeOptions('look')}
     </select></label>`;
-  if (!art) return kit+'<p class="empty">选择整套开始装修，也可以在地图设置中开启墙面与地板。</p>';
+  if (!art) {
+    const target = surface === 'floor' ? 'floor' : 'wall';
+    return kit + `<label class="field compact"><span>${target === 'floor' ? '地板' : '墙纸 · 四面墙'}</span>
+      <select data-finish-field="recipe" data-finish-target="${target}">
+        <option value="">单独选择…</option>${swatchOptions(target)}
+      </select></label>`;
+  }
   if (surface === 'floor') {
     return kit + `
       <details class="inspector-disclosure compact" open>
@@ -160,7 +166,8 @@ export function bindRoomSurfaceFinishEditor(
       if(input.dataset.finishField==='look'){
         const kit=roomLook(input.value);
         if(!kit)return;
-        const first=!map.interiorArtDirection && !map.lighting.indoorPreset && !map.renderSchemeId;
+        const first = !map.lighting.indoorPreset && !map.renderSchemeId &&
+          map.lighting.sunPosition.every((n,i) => n === DEFAULT_SUN_POSITION[i]);
         commit(map,'walls','已套用四墙和地板',(art)=>{
           const s=art.finishSettings;
           s.enabled=s.floorEnabled=s.wallsEnabled=s.uniformWalls=true;
@@ -173,7 +180,17 @@ export function bindRoomSurfaceFinishEditor(
         return;
       }
       const lock: InteriorFinishLock = target === 'wall' ? 'walls' : target;
+      const blank = !map.interiorArtDirection;
+      if (blank && !roomFinish(input.value)) return;
       commit(map, lock, '已更新房间表面材质', (art) => {
+        const settings = art.finishSettings;
+        if (blank) {
+          settings.wallsEnabled = target === 'wall';
+          settings.floorEnabled = target === 'floor';
+        } else if (input.dataset.finishField === 'recipe' && !settings.locked.includes(lock)) {
+          if (target === 'wall') settings.wallsEnabled = true;
+          if (target === 'floor') settings.floorEnabled = true;
+        }
         const finish = target === 'carpet' ? art.finishSettings.carpet : art.surfaces[surface];
         updateFinishField(finish, input);
         if (target === 'wall' && art.finishSettings.uniformWalls) copyFinishToWalls(art, finish);
@@ -231,6 +248,14 @@ export function bindFinishPicker(host:ParentNode,value:RoomFinishChoice|undefine
   preview();
 }
 
+function swatchOptions(target: 'wall' | 'floor', selected?: string) {
+  return finishCollections.map(({name,looks}) => `<optgroup label="${name}">${looks.map(look => {
+    const swatch = look[target];
+    const prefix = target === 'floor' ? floorLabels[look.floor.pattern] + ' · ' : '';
+    return `<option value="${swatch.id}" ${selected === swatch.id ? 'selected' : ''}>${prefix}${look.label}</option>`;
+  }).join('')}</optgroup>`).join('');
+}
+
 function renderFinishControls(
   finish: SurfaceFinishRecipe,
   target: 'wall' | 'floor' | 'carpet',
@@ -241,11 +266,7 @@ function renderFinishControls(
     <label class="field compact"><span>材质</span><select data-finish-field="recipe" data-finish-target="${target}">
       ${recipes.map((recipe) => `<option value="${recipe}" ${!roomFinish(finish.materialId) && finish.recipe === recipe ? 'selected' : ''}>${recipeLabel(recipe)}</option>`).join('')}
       ${preset?.pattern==='lining' ? `<option value="${preset.id}" selected>配套衬墙</option>` : ''}
-      ${target === 'carpet' ? '' : finishCollections.map(({name,looks}) => `<optgroup label="${name}">${looks.map(look => {
-        const swatch = look[target];
-        const prefix = target === 'floor' ? floorLabels[look.floor.pattern] + ' · ' : '';
-        return `<option value="${swatch.id}" ${finish.materialId === swatch.id ? 'selected' : ''}>${prefix}${look.label}</option>`;
-      }).join('')}</optgroup>`).join('')}
+      ${target === 'carpet' ? '' : swatchOptions(target, finish.materialId)}
     </select></label>
     ${preset ? `<div class="finish-tones" aria-label="推荐配色" style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:6px 0">
       ${roomFinishColors.map(([name,hex])=>`<button type="button" data-finish-field="palette" data-finish-target="${target}" data-finish-index="0" value="${hex}" title="${name}" aria-label="${name}" aria-pressed="${finish.palette[0]===hex}" style="height:25px;min-width:0;padding:0;border-radius:4px;background:${hex};${finish.palette[0]===hex ? 'box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 3px #222' : ''}"></button>`).join('')}

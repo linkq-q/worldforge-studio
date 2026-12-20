@@ -101,7 +101,8 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   const {look,wall,floor}=resolveFinishChoice(explicitSurface.test(prompt) ? undefined : ai,manual);
   const theme = look?.light ?? roomTheme(map.name) ?? roomTheme(prompt);
   if (!theme && !wall && !floor) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
-  const keepLight=existingLight || explicitLight.test(prompt) || (manual && !manual.look);
+  const keepLight=existingLight || explicitLight.test(prompt) || (manual && !manual.look)
+    || map.lighting.sunPosition.some((n,i)=>n!==DEFAULT_SUN_POSITION[i]);
   const surfaces = roomFinishes(theme ?? 'gallery', look ? '' : map.name+' '+prompt);
   if (manual && !manual.look && prior?.surfaces) Object.assign(surfaces,prior.surfaces);
   if (floor) surfaces.floor=finishRecipe(floor);

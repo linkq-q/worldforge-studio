@@ -137,6 +137,42 @@ describe('wall and floor are independent choices', () => {
     expectPair(m, 'tea', 'tea');
     expect(m.lighting).toEqual(light);
   });
+  it('offers a standalone material before any kit, then recommends lights on the first kit only', () => {
+    const m = room(), initial = structuredClone(m.lighting);
+    expect(renderRoomSurfaceFinishEditor(m, 'north')).toContain('value="room-wall-bay"');
+    expect(renderRoomSurfaceFinishEditor(m, 'floor')).toContain('value="room-floor-tea"');
+    expect(m.interiorArtDirection).toBeNull();
+    edit(m, 'north', 'recipe', 'room-wall-bay');
+    expect(walls(m)).toEqual(Array(4).fill('room-wall-bay'));
+    expect(m.interiorArtDirection!.finishSettings.floorEnabled).toBe(false);
+    expect(m.lighting).toEqual(initial);
+    edit(m, 'floor', 'recipe', 'room-floor-tea');
+    expectPair(m, 'bay', 'tea');
+    expect(m.interiorArtDirection!.finishSettings.floorEnabled).toBe(true);
+    expect(m.lighting).toEqual(initial);
+    edit(m, 'floor', 'look', 'salon');
+    expect(m.lighting.indoorPreset).toBe('gallery');
+    edit(m, 'north', 'look', 'bay');
+    expect(m.lighting.indoorPreset).toBe('gallery');
+  });
+
+  it('keeps plain walls on a floor-only edit and leaves a manually aimed sun alone', () => {
+    const m = room();
+    m.lighting.sunPosition = [3, 12, 1];
+    const before = structuredClone(m.lighting);
+    edit(m, 'floor', 'recipe', 'room-floor-tea');
+    expect(m.interiorArtDirection!.finishSettings.wallsEnabled).toBe(false);
+    expect(m.lighting).toEqual(before);
+    edit(m, 'north', 'recipe', 'room-wall-bay');
+    expectPair(m, 'bay', 'tea');
+    expect(m.interiorArtDirection!.finishSettings.wallsEnabled).toBe(true);
+    edit(m, 'north', 'look', 'salon');
+    expect(m.lighting).toEqual(before);
+    const fresh = room();
+    fresh.lighting.sunPosition = [3, 12, 1];
+    expect(build(fresh, '', { look: 'salon' }).lighting).toEqual(before);
+  });
+
   it('leaves a previously saved accent wall and user locks intact', () => {
     const m = room();
     m.interiorArtDirection = normalizeInteriorArtDirection({
