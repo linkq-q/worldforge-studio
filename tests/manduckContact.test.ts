@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {normalizeInteriorArtDirection} from '../src/shared/interiorArtDirection';
 import {buildEditableMapGroup} from '../src/client/mapRenderer';
 import {expect,it,vi} from 'vitest';
 import {createMapObject, createEmptyMap, type MapAsset} from '../src/shared/map';
@@ -64,6 +65,20 @@ it('reuses one soft contact tile for two floor instances and excludes a floating
   owner.visible=true;
   owner.position.y=4;
   expect(update().determinant()).toBe(0);
+});
+
+it('keeps contact shadows slightly above an active rug and on the floor when disabled',()=>{
+  const {map,groups,assets}=fixture();
+  const height=(rugsEnabled:boolean)=>{
+    map.interiorArtDirection=normalizeInteriorArtDirection({rugs:[{id:'a',layer:1,shape:'round',center:[0,0],size:[.2,.2],rotation:0,pattern:'compass',seed:1,palette:['#234455','#ffffff']}],finishSettings:{rugsEnabled}});
+    const mesh=buildIndoorContactShadows(map,assets,groups)!;
+    const matrix=new THREE.Matrix4();
+    mesh.getMatrixAt(0,matrix);
+    return matrix.elements[13];
+  };
+  expect(height(false)).toBeCloseTo(.005,4);
+  expect(height(true)).toBeGreaterThan(.015);
+  expect(height(true)).toBeLessThan(.022);
 });
 
 it('does not decorate old maps or outdoor maps',()=>{

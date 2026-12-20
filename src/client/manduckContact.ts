@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { EditableMap, MapAsset, RoomSurface } from '../shared/map';
 import { inspectModelSpace } from '../shared/modelBounds';
+import { activeInteriorRugs } from '../shared/interiorArtDirection';
+
+export const rugOffset = (layer = 0) => .012 + layer * .003;
 
 type Mask = { width:number; depth:number; alpha:Uint8Array };
 
@@ -42,6 +45,9 @@ export function buildIndoorContactShadows(map: EditableMap, assets: ReadonlyMap<
   const preset=map.lighting.indoorPreset;
   if (map.sceneMode!=='indoor' || !map.room || !preset || preset==='workshop') return;
   const floor=map.room.position[1];
+  // The opaque rug writes depth before the transparent contact pass.
+  const contactY = floor + activeInteriorRugs(map.interiorArtDirection)
+    .reduce((offset,rug)=>Math.max(offset,rugOffset(rug.layer)+.003),.005);
   const ground=map.objects.flatMap(obj=>{
     const owner=groups.get(obj.id), asset=obj.assetId && assets.get(obj.assetId);
     if (!owner || !asset || !obj.visible || obj.foundation || obj.roomOpeningId || obj.behavior?.animation ||
@@ -103,7 +109,7 @@ export function buildIndoorContactShadows(map: EditableMap, assets: ReadonlyMap<
       transform.multiplyMatrices(inverse,entry.last.copy(owner.matrixWorld));
       const e=transform.elements;
       const grounded=Math.abs(e[13]-floor)<=.12 && Math.abs(e[1])+Math.abs(e[9])<.001;
-      e[13]=floor+.005;
+      e[13]=contactY;
       mesh.setMatrixAt(i,visible && grounded ? transform.multiply(entry.tile.scale) : hidden);
       dirty=true;
     }

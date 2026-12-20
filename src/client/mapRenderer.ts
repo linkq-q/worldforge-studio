@@ -63,7 +63,7 @@ import type { RuntimeIndex } from '@voxel-studio/render-runtime';
 import type { MapPrimitiveBatchStats } from './mapPrimitiveBatching';
 import type { MeshCollisionWorld } from './mapMeshCollision';
 import type { Vec3 } from '../shared/protocol';
-import { buildIndoorContactShadows, drawIndoorEdgeShade } from './manduckContact';
+import { buildIndoorContactShadows, drawIndoorEdgeShade, rugOffset } from './manduckContact';
 import { buildMapLocalLights, resolvedMapObjectLight } from './mapLocalLights';
 import { isPointInsidePlayableArea } from '../shared/mapLayout';
 import { isStonePaving } from '../shared/visualDirection';
@@ -3315,7 +3315,7 @@ function buildProceduralRugs(map: EditableMap): THREE.Group | null {
     mesh.rotation.z = THREE.MathUtils.degToRad(rug.rotation);
     mesh.position.set(
       room.position[0] + rug.center[0] * room.size[0] * 0.5,
-      room.position[1] + 0.012 + (rug.layer ?? 0) * .003,
+      room.position[1] + rugOffset(rug.layer),
       room.position[2] + rug.center[1] * room.size[2] * 0.5
     );
     mesh.receiveShadow = true;
