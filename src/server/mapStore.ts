@@ -1186,6 +1186,7 @@ export function mapEditorCliManifest(): Record<string, string> {
     terrainCapabilities: '列出可组合的整体地貌、局部修改器与地表能力：terrain-capabilities',
     listAssets: '列出服务端资产',
     generateAsset: '生成资产：--prompt --name --mode',
+    generateLibraryAsset: '曼德鸭离线建库 generate-library-asset --api-base --out --name --prompt --width --height --depth --use --slot top|inside|plain',
     listRenderSchemes: '列出可复用渲染方案'
   };
 }

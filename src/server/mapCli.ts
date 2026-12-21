@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { readFile, writeFile, access } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import {
   createPaintStroke,
   mapToSummary,
@@ -10,6 +12,7 @@ import {
 } from '../shared/map';
 import type { Vec3 } from '../shared/protocol';
 import type { MapOperation, MapTransactionSource } from '../shared/mapOperations';
+import { createLibraryAsset, libraryAssetBrief, type LibrarySpec } from './manduckLibraryBuild';
 import { generateModel } from './modelApi';
 import { MapStore, mapEditorCliManifest } from './mapStore';
 import { terrainCapabilitySummary } from '../shared/terrainGeneration';
@@ -180,6 +183,26 @@ async function main(): Promise<void> {
 
   if (command === 'list-assets') {
     print({ assets: await store.listAssets() });
+    return;
+  }
+
+  if (command === 'generate-library-asset') {
+    const file = required(args, 'out');
+    await access(dirname(file), constants.W_OK);
+    if (await access(file).then(()=>true,()=>false)) throw Error('output_exists');
+    const apiBase = required(args, 'api-base').replace(/\/$/, '');
+    const spec: LibrarySpec = {
+      name:required(args,'name'), prompt:required(args,'prompt'), size:optionalSize(args) ?? [0,0,0],
+      use:required(args,'use'), slot:required(args,'slot') as LibrarySpec['slot']
+    };
+    libraryAssetBrief(spec);
+    // Older backends silently ignore gameScope and charge for regular Pro.
+    const capability = await fetch(apiBase+'/api/generate/library-profile', {signal:AbortSignal.timeout(10_000)});
+    if (!capability.ok || (await capability.json() as { scope?: string }).scope !== 'manduck-library')
+      throw Error('manduck_library_profile_unavailable');
+    const pack = await createLibraryAsset(spec, { apiBase, signal:AbortSignal.timeout(300_000) });
+    await writeFile(file, JSON.stringify(pack), {flag:'wx'});
+    print({file, name:pack.assets[0].name, tags:pack.assets[0].tags});
     return;
   }
 

@@ -38,6 +38,28 @@ it('uses the painted workshop finish on plain timber without sharing it with man
     expect(asset).toEqual(before);
   } finally { batch.dispose(); }
 });
+it('keeps the new stock finish on boxed library goods independently from live generation',async()=>{
+  const scene = new THREE.Scene(), modelsRoot = new THREE.Group();
+  const objectGroup = new THREE.Group();
+  scene.add(modelsRoot);
+  modelsRoot.add(objectGroup);
+  const asset: MapAsset = {
+    id:'kit',name:'sample',prompt:'',mode:'voxel-pro',tags:['finish-voxel'],libraryId:'imported',createdAt:0,updatedAt:0,
+    modelJson:{nodes:[{id:'shell',tags:[{tag:'base',value:'wood'}]},
+      {id:'body',parent:'shell',mesh:{type:'box',color:0x38abad}},
+      {id:'latch',parent:'shell',mesh:{type:'box',color:0xaad4af},tags:[{tag:'base',value:'metal'}]}]},
+    colliderPlan:{version:1,boxes:[],sourceMeshCount:1,candidateCount:1,fallbackUsed:false}
+  };
+  const batch=await buildMapPrimitiveBatches([{objectId:'display',objectGroup,asset,assetTags:asset.tags!}],
+    {scene,modelsRoot,materialTagPolicy:{disabled:[]}});
+  try {
+    const rendered = batch.getBatchMeshes().flatMap(mesh => (mesh as THREE.Mesh).material);
+    const styles=rendered.map(m=>m.userData.worldforgeBaseMaterialTagRecipe?.voxelFinish);
+    expect(styles).toContain('timber');
+    expect(styles).toContain('enamel');
+  } finally { batch.dispose(); }
+});
+
 it('uses the face of each box for brush direction, cloth relief and rolled metal with separate shader keys', async () => {
   const scene = new THREE.Scene(), modelsRoot = new THREE.Group();
   scene.add(modelsRoot);

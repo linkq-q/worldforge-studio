@@ -27,6 +27,7 @@ export interface ModelApiOptions {
   mode?: ModelGenerationMode;
   materialTags?: unknown | false;
   preservePaint?: boolean;
+  gameScope?: 'manduck-library';
   seeded?: boolean;
   seed?: number;
   fetchImpl?: typeof fetch;
@@ -191,6 +192,8 @@ export async function generateModel(description: string, options: ModelApiOption
     const started = Date.now();
     const body = {
       description, provider, mode,
+      ...(mode === 'voxel-pro' && options.gameScope === 'manduck-library'
+        ? { gameScope:options.gameScope, resilient:false, forceProvider:true } : {}),
       ...(options.seeded ? { seeded: true, ...(Number.isFinite(options.seed) ? { seed: Math.trunc(options.seed!) } : {}) } : {}),
       ...(materialTags ? { materialTags } : {})
     };

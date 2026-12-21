@@ -207,7 +207,7 @@ export async function buildMapPrimitiveBatches(
 
   for (const input of inputs) {
     objectGroups.set(input.objectId, input.objectGroup);
-    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.generatedInterior || input.generatedExterior);
+    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.generatedInterior || input.generatedExterior || input.asset.tags?.includes('finish-voxel'));
     await yieldIfNeeded();
     preparedTemplates.add(template);
     const batchableNodeIds = new Set<string>();
@@ -387,10 +387,10 @@ type RecipeEffects = { materialLayers?: Array<{ type: string; params?: Record<st
 
 // Replace only the generic base. Keep explicit variants, material IDs and
 // edited channels, including window glass and multicolour catalogue trim.
-function useVoxelFinish(part: BatchPart) {
+function useVoxelFinish(part: BatchPart, inherited?: unknown[]) {
   const recipe = part.materialTagBaseRecipe;
   if (!recipe || part.mesh?.type !== 'box' || part.materialTagRequiresRuntimeStandalone) return;
-  const tags = part.tags as {tag?:string; value?:string; variant?:string}[];
+  const tags = (inherited ?? part.tags) as {tag?:string; value?:string; variant?:string}[];
   const base = tags.find(t => t?.tag === 'base');
   if (!base || base.variant || tags.some(t => t?.tag === 'catalog-material')) return;
   const name = base.value === 'wood' ? 'timber' : base.value === 'metal' ? 'enamel' :
@@ -458,7 +458,12 @@ async function prepareTemplate(
         : { ...recipe, materialId: finish.id, key: `${recipe.key ?? 'default'}:finish=${finish.id}` };
     }
     if (generatedProp && !mat?.materialId && part.mesh &&
-        Object.keys(nodes[index].mesh?.material ?? {}).every(k => finishKeys.has(k))) useVoxelFinish(part);
+        Object.keys(nodes[index].mesh?.material ?? {}).every(k => finishKeys.has(k))) {
+      // Library artists usually assign one base to a group. Respect the
+      // compiler's resolved inheritance, including explicit child overrides.
+      const inherited = asset.tags?.includes('finish-voxel') ? compiled.byPartId.get(part.id)?.effectiveTags : undefined;
+      useVoxelFinish(part, inherited);
+    }
     const layer = part.mesh?.material.coplanarDepthLayer;
     if (typeof layer !== 'number' || layer <= 0) continue;
     const recipe = part.materialTagBaseRecipe ?? {};
