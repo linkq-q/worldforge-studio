@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { EditableMap, ManduckIndoorPreset } from '../shared/map';
+import { getMapObjectVisualAabbs, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
+import { roomContainsPoint } from '../shared/roomOutline';
 
 /** Small, shared reflection probe adapted from the game's museumSurfaces.
  * In a room without a sky, dark metal would otherwise reflect black. */
@@ -70,10 +71,20 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
   const pendants=profile ? visible.filter(o=>o.light!==null && o.transform.position[1]-floor>=Math.max(2.5,h*.35)
     && /吊灯|顶灯|环灯|悬灯|工灯|pendant|chandelier|ceiling.?light/i.test(o.name)) : [];
   const focus=profile ? visible.filter(o=>profile.focus.test(o.name) && !/灯|lamp|light/i.test(o.name)) : [];
-  const areas=focus.length ? focus : works.length ? works : visible;
-  const slots=Math.min(sparePoints, Math.max(1,Math.ceil(w*d/210)),5);
-  const targets=areas.map(o=>o.transform.position);
-  if (!targets.length) targets.push([cx,floor,cz]);
+  // Geometry and role tags work for unfamiliar names too.
+  const stock=new Set((map.assets??[]).filter(a=>a.tags?.some(t=>/^carry-(inside|top|seat|under)$/.test(t))).map(a=>a.id));
+  // A sparse focus list used to strand all lamps at one end of a large room.
+  // Keep its first pick, then distribute the rest over other activity areas.
+  const areas=profile ? [...new Set([...focus,...works,...visible.filter(o=>stock.has(o.assetId??''))])]
+    .filter(o=>!o.parentId && !o.roomOpeningId && o.light!==null) : works;
+  if (!areas.length && profile) areas.push(...visible.filter(o=>!o.parentId && !o.roomOpeningId && o.light!==null));
+  const slots=Math.min(sparePoints,Math.max(1,Math.ceil(w*d/210)),5);
+  const subjects=areas.slice();
+  const targets=subjects.map(o=>o.transform.position);
+  if (!targets.length && !profile) targets.push([cx,floor,cz]);
+  const volumes=profile && targets.length ? getMapObjectVisualAabbs(map) : [];
+  const byId=new Map(volumes.map(b=>[b.objectId,b]));
+  const focused=new Set(focus.map(o=>o.id));
   const chosen:THREE.Vector3[]=[];
   // Spread the pools across activity islands instead of adding a bulb per copy.
   for(let i=0;i<slots && targets.length;i++){
@@ -81,11 +92,12 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
     targets.forEach(([x,y,z],j)=>{
       const p=new THREE.Vector3(x,y,z);
       const score=i ? Math.min(...chosen.map(q=>q.distanceToSquared(p))) :
-        -((x-cx)**2+(z-cz)**2+(y-floor)**2);
+        -((x-cx)**2+(z-cz)**2+(y-floor)**2) + (focused.has(subjects[j]?.id) ? w*w+d*d : 0);
       if (score>best) {best=score;index=j}
     });
     if(i && best<30) break;
     const [x,y,z]=targets.splice(index,1)[0];
+    const subject=subjects.splice(index,1)[0];
     chosen.push(new THREE.Vector3(x,y,z));
     const light=new THREE.PointLight(profile?.point ?? '#ffcb89',profile?.intensity ?? 46,11,2);
     light.position.set(x,Math.min(floor+h-.25,y+(profile?.height ?? 3.1)),z);
@@ -95,7 +107,26 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
       const xMargin=Math.min(3,w*.27), zMargin=Math.min(3,d*.27);
       light.position.x=THREE.MathUtils.clamp(x,cx-w/2+xMargin,cx+w/2-xMargin);
       light.position.z=THREE.MathUtils.clamp(z,cz-d/2+zMargin,cz+d/2-zMargin);
+      const b=byId.get(subject?.id);
+      if (b && b.max[1]-b.min[1]>1.65 && !subject.parentId) {
+        const angle=subject.transform.rotation[1],sn=Math.sin(angle),cs=Math.cos(angle);
+        const depth=(Math.abs(sn)*(b.max[0]-b.min[0])+Math.abs(cs)*(b.max[2]-b.min[2]))/2;
+        const height=Math.min(floor+h-Math.min(h*.3,2),Math.max(light.position.y,b.max[1]+.24));
+        // A bulb in the cabinet or just above its lid never lights the contents.
+        for (const side of [-1.2,1.2,0]) {
+          const u=x+sn*(depth+2.15)+cs*side, v=z+cs*(depth+2.15)-sn*side;
+          if (!roomContainsPoint(room,u,v) || Math.abs(u-cx)>w/2-xMargin || Math.abs(v-cz)>d/2-zMargin ||
+              volumes.some(p=>p.min[1]<height+.45 && p.max[1]>height-.45 &&
+                u>p.min[0]-.45 && u<p.max[0]+.45 && v>p.min[2]-.45 && v<p.max[2]+.45)) continue;
+          light.position.set(u,height,v);
+          break;
+        }
+      }
       light.position.y=Math.min(light.position.y,floor+h-Math.min(h*.3,2));
+      // Bound the incident energy on low ceilings and bright work surfaces.
+      const top=b ? Math.min(b.max[1],light.position.y) : y;
+      const dist=Math.hypot(light.position.x-x,light.position.y-top,light.position.z-z);
+      light.intensity=Math.min(light.intensity,Math.max(6,3.2*dist*dist));
     }
     rig.add(light);
   }

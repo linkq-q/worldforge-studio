@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createGlassDrawPool } from './mapGlassQuality';
-import { indoorDaylight } from './manduckIndoorDaylight';
+import { indoorDaylight, indoorKey } from './manduckIndoorDaylight';
 import { RenderStyleManager } from '@voxel-studio/render-runtime';
 import { configureSunLight, configureOutdoorSunLight } from './lighting';
 import { OutdoorAtmosphereRuntime } from './outdoorAtmosphereRuntime';
@@ -87,6 +87,7 @@ export interface RenderSchemeTargets {
     & Partial<Pick<RenderedMap, 'group' | 'objectGroups' | 'modelsRoot' | 'setColorPalette' | 'setSceneArt' | 'setIndoorDaylight'>>) | null;
   map?: EditableMap | null;
   updateLighting(): void;
+  getAdaptiveQuality?(): number;
 }
 
 export interface RenderSceneRuntimeOptions {
@@ -213,10 +214,12 @@ export class RenderSceneRuntime {
       this.sunLight,
       this.sunTarget,
       this.map,
-      this.rendered?.getActiveLightingBounds?.() ?? undefined
+      this.rendered?.getActiveLightingBounds?.() ?? (!this.currentScheme && indoorKey(this.map) && this.map.room
+        ? { center: this.map.room.position, size: this.map.room.size } : undefined)
     );
     // Keep dragging the editable sun live after the weather pass restores its base.
-    if (!this.currentScheme && indoorDaylight(this.map)) this.baseSunPosition.copy(this.sunLight.position);
+    if (!this.currentScheme && (indoorDaylight(this.map) || indoorKey(this.map)))
+      this.baseSunPosition.copy(this.sunLight.position);
   }
 
   /**
@@ -385,6 +388,8 @@ export class RenderSceneRuntime {
 
   setAdaptiveQuality(quality: number): void {
     this.adaptiveQuality = THREE.MathUtils.clamp(quality, 0.4, 1);
+    if (!this.currentScheme && (indoorKey(this.map) || indoorDaylight(this.map)))
+      this.adapter.applyPostQuality(roomPostQuality(true, this.adaptiveQuality));
     this.setAtmosphereFxQuality(this.adaptiveQuality);
     this.weather?.setQuality(this.adaptiveQuality);
     this.rendered?.setLightingQuality(this.adaptiveQuality);
@@ -564,6 +569,10 @@ function rainUnit(sequence: number, salt: number): number {
   return (value >>> 0) / 4294967295;
 }
 
+function roomPostQuality(styled: boolean, quality: number) {
+  return { bloom: 'off', ssao: styled && quality >= .85 ? 'strong' : 'off', depthOfField: 'off' } as const;
+}
+
 /**
  * The single place that maps a `RenderPlan` onto live three.js state. Both the
  * editor and `createMapViewer` reach it through `RenderSceneRuntime.applyScheme`;
@@ -589,7 +598,18 @@ export function applyRenderScheme(targets: RenderSchemeTargets, scheme: RenderSc
     hemisphereLight.intensity = 1.6;
     sunLight.color.set(0xfff0ce);
     sunLight.intensity = 2.5;
+    const key = indoorKey(targets.map);
     const daylight = indoorDaylight(targets.map);
+    if (key) {
+      // Cross-light the millwork. Darker cool fill keeps the occluded faces
+      // readable while the existing light probe supplies the room's colour.
+      const clean = key === 'clean-daylight', warm = key === 'warm-workshop';
+      sunLight.color.set(clean ? 0xfff5df : warm ? 0xffdfaf : 0xffeccd);
+      sunLight.intensity = clean ? 1.37 : warm ? 1.72 : 1.54;
+      hemisphereLight.color.set(clean ? 0xd8edff : 0xc7e2ff);
+      hemisphereLight.groundColor.set(warm ? 0x724b42 : 0x534451);
+      hemisphereLight.intensity = clean ? 1.28 : warm ? 1.02 : 1.1;
+    }
     if (daylight) {
       const warm = daylight === 'warm-workshop', clean = daylight === 'clean-daylight';
       sunLight.color.set(clean ? 0xfff4de : warm ? 0xffdfa9 : 0xffecd1);
@@ -598,7 +618,7 @@ export function applyRenderScheme(targets: RenderSchemeTargets, scheme: RenderSc
     }
     configureRendererOutput(renderer, applySceneLightingContext(targets, 'noon', 1));
     adapter.applyColorGrade({ recipe: 'neutral' });
-    adapter.applyPostQuality({ bloom: 'off', ssao: 'off', depthOfField: 'off' });
+    adapter.applyPostQuality(roomPostQuality(!!(key || daylight), targets.getAdaptiveQuality?.() ?? 1));
     adapter.applyUnderwater({
       mode: targets.map?.world || targets.map?.waterBodies.length ? 'clear' : 'off',
       tint: '#19747d', visibilityDistance: 35, scatterStrength: 0.72, causticStrength: 0.22

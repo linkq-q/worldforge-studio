@@ -45,6 +45,25 @@ function createTargets() {
 }
 
 describe('applyRenderScheme', () => {
+  it('uses a raking indoor key and contact shading only for preset rooms on the high budget',()=>{
+    const {targets}=createTargets();
+    const map=createEmptyMap('陈列厅','display',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+    targets.map=map;
+    map.lighting.indoorPreset='gallery';
+    applyRenderScheme(targets,null);
+    expect(targets.hemisphereLight.intensity).toBeLessThan(.96);
+    expect(targets.sunLight.intensity).toBeGreaterThan(1.1);
+    expect(targets.adapter.applyPostQuality).toHaveBeenLastCalledWith(expect.objectContaining({ssao:'strong',bloom:'off'}));
+    Object.assign(targets,{getAdaptiveQuality:()=>.45});
+    applyRenderScheme(targets,null);
+    expect(targets.adapter.applyPostQuality).toHaveBeenLastCalledWith(expect.objectContaining({ssao:'off'}));
+    Object.assign(targets,{getAdaptiveQuality:()=>1});
+    map.lighting.indoorPreset='workshop';
+    applyRenderScheme(targets,null);
+    expect(targets.adapter.applyPostQuality).toHaveBeenLastCalledWith(expect.objectContaining({ssao:'off'}));
+    expect(targets.hemisphereLight.intensity).toBeCloseTo(1.088);
+  });
+
   it('restores the original tone pass when leaving farm daylight',()=>{
     const material = new THREE.ShaderMaterial({
       fragmentShader:'color *= uTint; gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);'

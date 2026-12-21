@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyVoxelFinish } from './voxelFinish';
 import { addMaterialShaderPatch } from '@voxel-studio/render-runtime/utils/MaterialShaderPatchChain.js';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { inspectModelSpace } from '../shared/modelBounds';
@@ -89,6 +90,10 @@ export function applyStructurePigments(group:THREE.Group, colors:Map<string,THRE
     for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]) {
       if (!(material instanceof THREE.MeshStandardMaterial)) continue;
       material.color.copy(tone);
+      if (mesh.geometry.type==='BoxGeometry' && !textured) {
+        const wood=recipe ? recipe.category==='木纹' : tone.r>tone.b*1.85 && tone.r>tone.g*1.15;
+        applyVoxelFinish(material,wood ? 'timber' : 'paint');
+      }
       addMaterialShaderPatch(material,'wf-structure-pigment',shader=>{
         shader.uniforms.wfStructurePigment={value:tone};
         const detail=textured ? ' * (0.58 + 0.9 * sqrt(max(0.0, dot(diffuseColor.rgb, vec3(0.2126,0.7152,0.0722)))))' : '';

@@ -1,23 +1,34 @@
 import * as THREE from 'three';
+import { acquireAuthoredTile } from './authoredMaterials';
+import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { addMaterialShaderPatch } from '@voxel-studio/render-runtime/utils/MaterialShaderPatchChain.js';
 
 // The workshop lights the edge of a voxel instead of rounding the geometry.
 // Recover the face's metric axes from the view-space derivatives so scaling,
 // rotation and batching cannot turn a wide worktop into hundreds of planks.
+const grain = getMandalaMaterial('mandala-alchemy-gallery-timber')!;
 const finishes = {
+  paint: {
+    roughness: .59, metalness: 0, radius: .035, roll: .65,
+    shade: `
+      roughnessFactor = clamp(roughnessFactor-.09*wfEdge,.4,.75);
+      diffuseColor.rgb *= 1.+.045*wfEdge;`
+  },
   timber: {
-    roughness: .71, metalness: .01, radius: .028, roll: .43,
+    roughness: .71, metalness: .01, radius: .036, roll: .62,
     shade: `
       vec2 wfBrush = wfSize.x > wfSize.y ? wfPoint.yx : wfPoint;
-      float wfPitch = clamp(2.0 / wfNarrow, 3.2, 12.0);
-      float wfPhase = wfBrush.x * wfPitch + .2*sin(1.15*wfBrush.y+.8*wfBrush.x) + .12*sin(.45*wfBrush.y);
-      float wfPixel = max(fwidth(wfPhase),.018);
-      float wfVisible = 1.0-smoothstep(.22,.65,wfPixel);
-      float wfStroke = (1.0-smoothstep(.025,.095+wfPixel,abs(fract(wfPhase)-.5))) * wfVisible;
-      float wfGlint = (1.0-smoothstep(.018,.12+wfPixel,abs(fract(wfPhase+.17)-.5))) * wfVisible;
-      float wfWash = sin(1.8*wfBrush.x*wfPitch+.55*sin(.9*wfBrush.y))*(1.0-smoothstep(.4,1.3,wfPixel));
-      diffuseColor.rgb *= 1.0+.018*wfWash-.045*wfStroke+.01*wfGlint;
-      roughnessFactor = clamp(roughnessFactor+.05*wfStroke-.09*wfEdge,.52,.82);`
+      // Original neutral workshop grain. Retain the artist's base colour.
+      vec2 wfGrainUv=wfBrush.yx/wfTimberMeters;
+      float wfFibres=wfTimberReady ? clamp(sqrt(texture2D(wfTimberMap,wfGrainUv).r)*2.23-1.,-.48,.45) : 0.;
+      float wfCut=clamp(wfNarrow/.22,.22,1.);
+      diffuseColor.rgb *= 1.+wfFibres*wfCut*.76+.045*wfEdge;
+      // Surface gradient of the sampled detail, in view-space metres.
+      vec3 wfT=cross(wfPy,normal), wfB=cross(normal,wfPx);
+      float wfA=dot(wfPx,wfT);
+      vec3 wfSlope=(wfT*dFdx(wfFibres)+wfB*dFdy(wfFibres))*sign(wfA)/max(abs(wfA),.000001);
+      normal=normalize(normal-clamp(wfSlope*.009,vec3(-.19),vec3(.19))*wfCut);
+      roughnessFactor=clamp(roughnessFactor-.13*wfEdge+wfFibres*.22,.5,.88);`
   },
   enamel: {
     roughness: .4, metalness: .29, radius: .037, roll: .57,
@@ -41,15 +52,22 @@ const finishes = {
 
 export function applyVoxelFinish(material: THREE.Material, name: unknown) {
   if (!(material instanceof THREE.MeshStandardMaterial) ||
-      (name !== 'timber' && name !== 'enamel' && name !== 'linen')) return;
+      (name !== 'paint' && name !== 'timber' && name !== 'enamel' && name !== 'linen')) return;
   const look = finishes[name];
+  const tile=name==='timber' ? acquireAuthoredTile(material,grain.id) : undefined;
   material.metalness = look.metalness;
   material.roughness = look.roughness;
   addMaterialShaderPatch(material, 'wf-voxel-finish', shader => {
     const vary = '#include <common>\nvarying vec2 wfFaceUv;';
     shader.vertexShader = shader.vertexShader.replace('#include <common>', vary)
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nwfFaceUv = uv;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', vary)
+    if (tile) {
+      shader.uniforms.wfTimberMap={value:tile.texture};
+      shader.uniforms.wfTimberReady=tile.ready;
+      shader.uniforms.wfTimberMeters={value:new THREE.Vector2(...grain.tileMeters)};
+    }
+    const uniforms=tile ? '\nuniform sampler2D wfTimberMap; uniform bool wfTimberReady; uniform vec2 wfTimberMeters;' : '';
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', vary+uniforms)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       vec2 wfDx=dFdx(wfFaceUv),wfDy=dFdy(wfFaceUv);
       vec3 wfPx=dFdx(-vViewPosition),wfPy=dFdy(-vViewPosition);

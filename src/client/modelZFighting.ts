@@ -508,8 +508,8 @@ function rectsOverlap2D(
     const projectionA = projectedA.map((point) => point.u * axis.u + point.v * axis.v);
     const projectionB = projectedB.map((point) => point.u * axis.u + point.v * axis.v);
     if (
-      Math.max(...projectionA) < Math.min(...projectionB) - COPLANAR_OVERLAP_EPSILON
-      || Math.max(...projectionB) < Math.min(...projectionA) - COPLANAR_OVERLAP_EPSILON
+      Math.max(...projectionA) <= Math.min(...projectionB) + COPLANAR_OVERLAP_EPSILON
+      || Math.max(...projectionB) <= Math.min(...projectionA) + COPLANAR_OVERLAP_EPSILON
     ) return false;
   }
   return true;

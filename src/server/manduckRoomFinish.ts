@@ -143,17 +143,31 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   const explicitSurface = /mandala-|#[0-9a-f]{6}|墙纸|壁纸|墙色|墙面|[白灰红黄蓝绿黑粉紫色]墙|地板|地砖|地面(?:材质|颜色|铺|用|刷)|天花板|顶棚|保留.*材质|wallpaper|flooring|floor finish|ceiling finish|(?:white|dark|blue|wood|oak|painted) (?:walls?|floor)/i;
   const explicitLight = /灯光|灯位|布光|照明|开灯|关灯|无灯|[冷暖白红蓝黄]光|明暗|昏暗|lighting|no lights/i;
   const prior = [...operations].reverse().find(op=>op.type==='interior.art-direction.set')?.artDirection;
-  if (prior?.finishSettings?.locked?.length || (!manual && (explicitSurface.test(prompt) || explicitLight.test(prompt)))) return [];
+  if (prior?.finishSettings?.locked?.length || (!manual && explicitLight.test(prompt))) return [];
+  const keepLight=existingLight || explicitLight.test(prompt) || (manual && !manual.look)
+    || operations.some(op=>op.type==='sun.set')
+    || map.lighting.sunPosition.some((n,i)=>n!==DEFAULT_SUN_POSITION[i]);
   // Explicit controls win even if the script forgot the call or picked a different kit.
   const ai = typeof automatic==='string' ? {look:automatic} : automatic;
   const {look,wall:proposedWall,floor}=resolveFinishChoice(explicitSurface.test(prompt) ? undefined : ai,manual);
   const wall=proposedWall && assets && !manual && !/纯白|雪白|全白|白色为主|浅色调|浅墙|白瓷墙|white walls?|all[- ]white/i.test(prompt)
     ? contrastWall(proposedWall,operations,assets) : proposedWall;
-  const theme = look?.light ?? roomTheme(map.name) ?? roomTheme(prompt);
-  if (!theme && !wall && !floor) return [{type:'map.update',lighting:{indoorPreset:'workshop'}}];
-  const keepLight=existingLight || explicitLight.test(prompt) || (manual && !manual.look)
-    || map.lighting.sunPosition.some((n,i)=>n!==DEFAULT_SUN_POSITION[i]);
-  const surfaces = roomFinishes(theme ?? 'gallery', look ? '' : map.name+' '+prompt);
+  const selectedTheme=look?.light ?? roomTheme(map.name) ?? roomTheme(prompt);
+  // Unknown topics and surface-only instructions still need lighting. Don't
+  // substitute a wall/floor scheme when only the rig was missing.
+  const theme=selectedTheme ?? 'gallery';
+  const lighting=(glass:boolean): MapOperation[]=>{
+    if (keepLight) return [];
+    const daylight=!glass && wantsDaylight(map,prompt,operations);
+    const changes:MapOperation[]=[{type:'map.update',lighting:{
+      indoorPreset:theme,...(daylight ? {indoorDaylight:true} : {})
+    }}];
+    if (daylight) changes.push({type:'sun.set',point:[-8.55,31+map.room!.size[1]*.35,theme==='clean-daylight' ? 7.6 : 8.85]});
+    return changes;
+  };
+  if ((!selectedTheme && !wall && !floor) || (!manual && explicitSurface.test(prompt)))
+    return lighting(prior?.surfaces?.ceiling?.recipe==='glass.panel');
+  const surfaces = roomFinishes(theme, look ? '' : map.name+' '+prompt);
   if (manual && !manual.look && prior?.surfaces) Object.assign(surfaces,prior.surfaces);
   if (floor) surfaces.floor=finishRecipe(floor);
   if (wall) surfaces.north=surfaces.south=surfaces.east=surfaces.west=finishRecipe(wall);
@@ -169,13 +183,9 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   // The editor multiplies procedural colours by the box tint; avoid applying
   // the empty scene's brown tint a second time to the ceramic or plaster.
   const colors = Object.fromEntries(ROOM_SURFACES.filter(side=>!surfaces[side].materialId).map(side=>[side,'#ffffff']));
-  const daylight=!keepLight && surfaces.ceiling.recipe!=='glass.panel' && wantsDaylight(map,prompt,operations);
-  // Persist the real editable sun. A later user move remains authoritative.
-  const sun:MapOperation[] = daylight ? [
-    {type:'sun.set',point:[-8.55,31+map.room.size[1]*.35,theme==='clean-daylight' ? 7.6 : 8.85]}
-  ] : [];
+  const [update,...sun]=lighting(surfaces.ceiling.recipe==='glass.panel');
   return [
-    {type:'map.update', ...(!keepLight && theme ? {lighting:{indoorPreset:theme,...(daylight ? {indoorDaylight:true} : {})}} : {}), colors},
+    {type:'map.update', ...(update?.type==='map.update' ? {lighting:update.lighting} : {}), colors},
     ...sun,
     {type:'interior.art-direction.set',artDirection:{
       ...prior, surfaces, palette:surfaces.west.palette, finishSettings:{...prior?.finishSettings,uniformWalls:!!wall}

@@ -5,9 +5,10 @@ import { rugDimensions } from '../shared/rugDesign';
 import { loomTexture } from './rugLoom';
 import { ornamentedRugTexture } from './ornamentedRug';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
+import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { MANDUCK_FARM } from '../shared/renderScheme';
 import { createRoomCutaway } from './roomCutaway';
-import { buildIndoorSkylights, indoorDaylight, indoorWindowPanes, indoorWindowSky } from './manduckIndoorDaylight';
+import { buildIndoorSkylights, indoorDaylight, indoorKey, indoorWindowPanes, indoorWindowSky } from './manduckIndoorDaylight';
 import { createGlassQualityControl } from './mapGlassQuality';
 import { mapOceanCoast, sampleCoastGrid, type CoastGrid, type OceanCoastField } from '../shared/oceanCoast';
 import {
@@ -387,12 +388,14 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   const instancing = await buildMapPrimitiveBatches(map.objects.flatMap((object) => {
     const asset = object.visible && object.assetId ? assets.get(object.assetId) : undefined;
     const objectGroup = objectGroups.get(object.id);
+    const automatic = asset && !object.locked && (asset.libraryId===MANDUCK_SCENE_LIBRARY ||
+      (asset.provider==='gpt' && !asset.libraryId));
     // Foundation skins are stretched to their slot in populateObjectVisuals, not batched at the raw asset size.
     return asset && objectGroup && !object.behavior?.animation && !object.foundation
       ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset),
-        generatedInterior: presetRoom && !object.locked && asset.provider==='gpt' && !asset.libraryId,
+        generatedInterior: presetRoom && !!automatic,
         generatedExterior: map.sceneMode==='outdoor' && map.renderSchemeId===MANDUCK_FARM.id &&
-          !object.locked && asset.provider==='gpt' && !asset.libraryId,
+          !!automatic,
         litWindow: !!object.roomOpeningId && litWindows.has(object.roomOpeningId) }]
       : [];
   }), {
@@ -580,6 +583,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     },
     setIndoorDaylight: enabled => {
       useDaylight = enabled && !!daylight;
+      if (roomShell) roomShell.shadowShell.visible = !enabled || !indoorKey(map);
       updateDaylight();
     },
     setLightingTimeOfDay: (value) => {
@@ -653,6 +657,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
 }
 
 interface RoomShellRender {
+  shadowShell: THREE.Group;
   skylights?: ReturnType<typeof buildIndoorSkylights>;
   group: THREE.Group;
   surfaceGroups: Map<RoomSurface, THREE.Group>;
@@ -765,7 +770,7 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
     }
   };
   setDisplayMode('full', new THREE.PerspectiveCamera());
-  return { group, surfaceGroups, setDisplayMode, skylights };
+  return { group, surfaceGroups, setDisplayMode, skylights, shadowShell };
 }
 
 // Unit-height slab in the segment's normalised space, so the shared scale/half-height logic still applies.

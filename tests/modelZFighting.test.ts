@@ -66,6 +66,15 @@ describe('coplanar z-fighting resolution', () => {
     vi.unstubAllGlobals();
   });
 
+  it('does not push adjoining inlay tiles through each other at a shared edge or corner', () => {
+    for (const x of [1, 1.00002, 1.05]) {
+      const abutting={nodes:[boxNode('case',[0,.5,0],1),boxNode('inlay',[x,.5,0],1)]};
+      expect(resolveModelZFighting(abutting).stats.resolvedPairs).toBe(0);
+    }
+    const overlap={nodes:[boxNode('case',[0,.5,0],1),boxNode('inlay',[.995,.5,0],1)]};
+    expect(resolveModelZFighting(overlap).stats.resolvedPairs).toBe(1);
+  });
+
   it('assigns the smaller primitive a render-only depth layer without moving source geometry', () => {
     const model = stackedSlabsModel();
     const result = resolveModelZFighting(model);

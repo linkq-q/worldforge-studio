@@ -67,9 +67,9 @@ it.each(themes)('persists and renders the %s preset in the common viewer', (name
   expect(map.interiorArtDirection).toBeNull();
 });
 
-it('keeps old and unspecified room lighting unchanged, and does not override user scenes',()=>{
+it('uses the shared daylight-capable rig for new unnamed rooms, keeps old lighting, and does not override user scenes',()=>{
   const map=hall('仓库');
-  expect(manduckIndoorLighting(map,'',[])).toEqual([{type:'map.update',lighting:{indoorPreset:'workshop'}}]);
+  expect(manduckIndoorLighting(map,'',[])).toEqual([{type:'map.update',lighting:{indoorPreset:'gallery'}}]);
   const old=applyMapOperations(map,[{type:'map.update',lighting:{indoorPreset:'workshop'}}]);
   expect(buildMapLocalLights(old,new Map()).group.getObjectByName('manduckWorkshop')).toBeTruthy();
   expect(manduckIndoorLighting(old,'医院',[])).toEqual([]);
@@ -120,7 +120,12 @@ it('uses only spare slots, keeping an explicitly authored lamp ahead of preset f
 
 it('respects a clear user preference even if a known venue is mentioned',()=>{
   const map=hall('展厅');
-  for(const prompt of ['不要开灯','白墙木地面','医院墙面漆成淡蓝色','冷白光，墙面不要花纹','保留用户灯位','dark blue walls and oak floor']){
+  for(const prompt of ['白墙木地面','医院墙面漆成淡蓝色','dark blue walls and oak floor']){
+    const changes=manduckIndoorLighting(map,prompt,[]);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toEqual({type:'map.update',lighting:{indoorPreset:'gallery'}});
+  }
+  for(const prompt of ['不要开灯','冷白光，墙面不要花纹','保留用户灯位']){
     expect(manduckIndoorLighting(map,prompt,[])).toEqual([]);
   }
 });
@@ -170,4 +175,49 @@ it('contrasts a pale automatic wall with repeated pale furniture while preservin
   expect(wall(0xf8faf6,12,{floor:'lagoon'})).toBe('room-wall-porcelain');
   expect(wall(0xf8faf6,12,{wall:'porcelain'})).toBe('room-wall-porcelain');
   expect(wall(0xf8faf6,12,undefined,'展厅要白墙')).toBeUndefined();
+});
+
+it('positions stable practical light in front of tall cabinets and covers work beyond a single preferred object',()=>{
+  const map=hall('无窗活动室');
+  map.lighting.indoorPreset='warm-workshop';
+  const g=createMapObject('手作工台','asset-11111111-22222222');
+  const b=createMapObject('展柜','asset-11111111-22222222');
+  map.assets=[{id:g.assetId!,name:'开放展示架',tags:['stocked','carry-inside'],modelJson:{nodes:[
+    {id:'volume',mesh:{type:'box',params:{width:4,height:4.3,depth:1.8}}}
+  ]},colliderPlan:{version:1,boxes:[],sourceMeshCount:1,candidateCount:1,fallbackUsed:false},mode:'voxel',prompt:'',createdAt:1,updatedAt:1}];
+  g.transform.position=[-6,0,0];b.transform.position=[6,0,0];b.transform.rotation[1]=Math.PI;
+  map.objects.push(g,b);
+  const group=buildMapLocalLights(map,new Map()).group.getObjectByName('manduck:warm-workshop')!;
+  const lamps=group.children.filter(x=>x instanceof THREE.PointLight).sort((a,b)=>a.position.x-b.position.x);
+  expect(lamps).toHaveLength(2);
+  expect(lamps[0].position.z).toBeGreaterThan(1.7);
+  expect(lamps[1].position.z).toBeLessThan(-1.7);
+  expect(lamps.every(l=>l.position.y>=2.8 && l.position.y<6)).toBe(true);
+});
+
+
+it('lights unfamiliar subjects and custom wallpaper without rewriting their surfaces or a user sun',()=>{
+  const map=hall('失重区');
+  expect(manduckIndoorLighting(map,'保留白墙',[])).toEqual([
+    {type:'map.update',lighting:{indoorPreset:'gallery'}}
+  ]);
+  map.lighting.sunPosition=[-3,6,1];
+  expect(manduckIndoorLighting(map,'自助站',[])).toEqual([]);
+});
+
+it('uses the strongest opening to shape indirect light without introducing another light or changing a legacy room',()=>{
+  const map=hall('未知用途');
+  map.lighting.indoorPreset='gallery';
+  map.lighting.indoorDaylight=true;
+  const bounce=(wall:'west'|'east')=>{
+    map.room!.openings=[{id:'day',kind:'window',wall,offset:0,bottom:3,width:4,height:3}];
+    const lights=buildMapLocalLights(map,new Map());
+    const probe=lights.group.getObjectByName('mapInteriorLightProbe') as THREE.LightProbe;
+    const get=(x:number)=>probe.sh.getIrradianceAt(new THREE.Vector3(x,0,0),new THREE.Vector3()).length();
+    return get(1)-get(-1);
+  };
+  expect(bounce('west')).toBeLessThan(-.5);
+  expect(bounce('east')).toBeGreaterThan(.5);
+  map.lighting.indoorPreset='workshop';
+  expect(bounce('east')).toBeCloseTo(0);
 });

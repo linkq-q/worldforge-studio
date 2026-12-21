@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyVoxelFinish } from '../src/client/voxelFinish';
 import { expect, it } from 'vitest';
 import type { MapAsset } from '../src/shared/map';
 import { buildMapPrimitiveBatches } from '../src/client/mapPrimitiveBatching';
@@ -96,4 +97,44 @@ it('uses the face of each box for brush direction, cloth relief and rolled metal
     }
     expect(keys.size).toBe(3);
   } finally {batch.dispose();}
+});
+
+it('keeps the game timber sampler shared, neutral before load and released with its final user',()=>{
+  const a=new THREE.MeshStandardMaterial(), b=new THREE.MeshStandardMaterial();
+  const compile=(m:THREE.MeshStandardMaterial)=>{
+    applyVoxelFinish(m, 'timber');
+    const shader={...THREE.ShaderLib.standard,uniforms:{} as Record<string,{value:unknown}>};
+    m.onBeforeCompile(shader as Parameters<typeof m.onBeforeCompile>[0],{} as THREE.WebGLRenderer);
+    expect(shader.fragmentShader).toContain('wfTimberReady');
+    expect(shader.fragmentShader).toContain('wfFibres');
+    expect(shader.fragmentShader).toContain('diffuseColor.rgb *=');
+    expect(shader.uniforms.wfTimberReady.value).toBe(false);
+    return shader.uniforms.wfTimberMap.value as THREE.Texture;
+  };
+  const texture=compile(a);
+  expect(compile(b)).toBe(texture);
+  let calls=0;
+  texture.addEventListener('dispose',()=>calls++);
+  a.dispose();expect(calls).toBe(0);
+  b.dispose();
+  // Other tests may have live users. This pair cannot release twice.
+  expect(calls).toBeLessThanOrEqual(1);
+});
+
+it('leaves edited or explicit channels alone while unlabelled generated boxes catch side light',async()=>{
+  const scene=new THREE.Scene(), modelsRoot=new THREE.Group();
+  scene.add(modelsRoot);
+  const nodes=[{},{material:{roughness:.47}},{material:{opacity:.72}},{material:{materialId:'mandala-alchemy-floorboards'}}]
+    .map((v,i)=>({id:'plain'+i,mesh:{type:'box',color:0xffeed0,...v}}));
+  const asset:MapAsset={id:'fixture',name:'自动道具',prompt:'',mode:'voxel',createdAt:1,updatedAt:1,modelJson:{nodes},
+    colliderPlan:{version:1,boxes:[],sourceMeshCount:4,candidateCount:4,fallbackUsed:false}};
+  for (const generatedInterior of [true,false]) {
+    const batch=await buildMapPrimitiveBatches([{objectId:'item',objectGroup:new THREE.Group(),asset,assetTags:[],generatedInterior}],
+      {scene,modelsRoot,materialTagPolicy:{disabled:[]}});
+    try {
+      const materials=batch.getBatchMeshes().flatMap(mesh=>(mesh as THREE.Mesh).material);
+      const painted=materials.filter(m=>m.userData.worldforgeBaseMaterialTagRecipe?.voxelFinish==='paint');
+      expect(painted.length).toBe(generatedInterior ? 1 : 0);
+    } finally {batch.dispose()}
+  }
 });

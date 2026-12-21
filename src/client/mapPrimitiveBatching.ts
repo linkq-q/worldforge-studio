@@ -388,11 +388,15 @@ type RecipeEffects = { materialLayers?: Array<{ type: string; params?: Record<st
 // Replace only the generic base. Keep explicit variants, material IDs and
 // edited channels, including window glass and multicolour catalogue trim.
 function useVoxelFinish(part: BatchPart, inherited?: unknown[]) {
-  const recipe = part.materialTagBaseRecipe;
-  if (!recipe || part.mesh?.type !== 'box' || part.materialTagRequiresRuntimeStandalone) return;
+  if (part.mesh?.type !== 'box' || part.materialTagRequiresRuntimeStandalone) return;
+  const recipe:Record<string,unknown> = part.materialTagBaseRecipe ?? {key:'bare'};
   const tags = (inherited ?? part.tags) as {tag?:string; value?:string; variant?:string}[];
   const base = tags.find(t => t?.tag === 'base');
-  if (!base || base.variant || tags.some(t => t?.tag === 'catalog-material')) return;
+  if (base?.variant || tags.some(t => t?.tag === 'catalog-material')) return;
+  if (!base) {
+    if (!tags.length && !part.materialTagBaseRecipe) part.materialTagBaseRecipe={key:'bare:voxel-paint',voxelFinish:'paint'};
+    return;
+  }
   const name = base.value === 'wood' ? 'timber' : base.value === 'metal' ? 'enamel' :
     base.value === 'fabric' ? 'linen' : undefined;
   if (!name) return;
@@ -461,7 +465,7 @@ async function prepareTemplate(
         Object.keys(nodes[index].mesh?.material ?? {}).every(k => finishKeys.has(k))) {
       // Library artists usually assign one base to a group. Respect the
       // compiler's resolved inheritance, including explicit child overrides.
-      const inherited = asset.tags?.includes('finish-voxel') ? compiled.byPartId.get(part.id)?.effectiveTags : undefined;
+      const inherited = compiled.byPartId.get(part.id)?.effectiveTags;
       useVoxelFinish(part, inherited);
     }
     const layer = part.mesh?.material.coplanarDepthLayer;

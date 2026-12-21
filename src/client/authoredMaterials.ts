@@ -66,6 +66,35 @@ function applyCanvasFinish(material: THREE.Material): void {
   }, { order: 800, cacheKey: () => 'wf-canvas' });
 }
 
+/** One shared tile per catalog ID, including detail-only finishes.
+ * The last material releases the texture. A missing image leaves the tint intact. */
+export function acquireAuthoredTile(material: THREE.Material, id: string) {
+  let entry = textures.get(id);
+  if (!entry) {
+    const texture = new THREE.Texture();
+    const ready = {value:false};
+    texture.colorSpace=THREE.SRGBColorSpace;
+    texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
+    loadAuthoredImage(id)?.then(img => {
+      if (img && textures.get(id)?.texture===texture) {
+        texture.image=img;
+        texture.needsUpdate=true;
+        ready.value=true;
+      }
+    }).catch(error=>console.warn('材质贴图载入失败',id,error));
+    entry={texture,ready,users:0};
+    textures.set(id,entry);
+  }
+  const tile=entry;
+  tile.users++;
+  const release=()=>{
+    material.removeEventListener('dispose',release);
+    if (--tile.users===0) {tile.texture.dispose();textures.delete(id)}
+  };
+  material.addEventListener('dispose', release);
+  return tile;
+}
+
 /** Apply one shared texture per catalog ID. No instance masks or per-object render rules. */
 export function applyAuthoredMaterial(material: THREE.Material, id: unknown): void {
   const recipe = getMandalaMaterial(id);
@@ -73,25 +102,7 @@ export function applyAuthoredMaterial(material: THREE.Material, id: unknown): vo
   if (recipe.roughness !== undefined) material.roughness = recipe.roughness;
   if (recipe.metalness !== undefined) material.metalness = recipe.metalness;
   const colorOnly = recipe.method === '原模型基色';
-  let entry = textures.get(recipe.id);
-  if (!colorOnly) {
-    if (!entry) {
-      const texture = new THREE.Texture();
-      const ready = {value: false};
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-      loadAuthoredImage(recipe.id)?.then(img => { if (img) { texture.image = img; texture.needsUpdate = true; ready.value = true; } })
-        .catch(error => console.warn('材质贴图载入失败', recipe.id, error));
-      entry = {texture, ready, users: 0};
-      textures.set(recipe.id, entry);
-    }
-    entry.users++;
-    const release = () => {
-      material.removeEventListener('dispose', release);
-      if (--entry!.users === 0) { entry!.texture.dispose(); textures.delete(recipe.id); }
-    };
-    material.addEventListener('dispose', release);
-  }
+  const entry = colorOnly ? undefined : acquireAuthoredTile(material,recipe.id);
   const base = new THREE.Color(recipe.colors[0]);
   addMaterialShaderPatch(material, 'wf-authored-finish', shader => {
     shader.uniforms.wfFinishColor = {value: base};

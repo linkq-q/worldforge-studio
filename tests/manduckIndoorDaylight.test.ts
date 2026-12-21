@@ -166,3 +166,50 @@ it('leaves room for an offset ceiling mount and the rim without moving its lamp'
   expect(lamp.transform.position).toEqual([-23,12.19,3]);
   m.dispose();
 });
+
+it('keeps an opaque ceiling visible without letting its shadow proxy swallow the indoor key',async()=>{
+  const map=first('封闭空间',false);
+  map.lighting.indoorPreset='gallery';
+  const built=await buildEditableMapGroup(map);
+  try {
+    const shell=built.group.getObjectByName('roomShadowShell')!;
+    const ceiling=built.group.getObjectByName('room:ceiling')!;
+    const cam=new THREE.PerspectiveCamera();
+    built.setRoomWallDisplayMode('full',cam);
+    built.setIndoorDaylight!(true);
+    expect(ceiling.visible).toBe(true);
+    expect(shell.visible).toBe(false);
+    built.setIndoorDaylight!(false);
+    expect(shell.visible).toBe(true);
+    built.setIndoorDaylight!(true);
+    expect(shell.visible).toBe(false);
+  } finally { built.dispose(); }
+  const open=await buildEditableMapGroup(first());
+  try {
+    open.setIndoorDaylight!(true);
+    expect(open.group.getObjectByName('roomShadowShell')!.visible).toBe(true);
+  } finally { open.dispose(); }
+});
+
+it('moves the roof openings with the occupied bays and sun, independently of the room name', async()=>{
+  async function locate(x:number,name:string) {
+    const m=first();
+    m.name=name;
+    m.objects=Array.from({length:6},(_,i)=>{
+      const o=createMapObject('fixture'+i);
+      o.transform.position=[-9+i%2,.1,x+(i%3-1)*.5];
+      return o;
+    });
+    const r=await buildEditableMapGroup(m);
+    try {
+      const glass=r.group.getObjectByName('indoorSkylightGlass') as THREE.Mesh;
+      const p=glass.geometry.getAttribute('position');
+      let avg=0, n=0;
+      for(let i=0;i<p.count;i++) if (p.getX(i)<0) {avg+=p.getZ(i);n++}
+      return avg/n;
+    } finally {r.dispose()}
+  }
+  const left=await locate(-5,'A'), right=await locate(3,'A');
+  expect(await locate(-5,'B')).toBeCloseTo(left);
+  expect(right-left).toBeGreaterThan(3);
+});

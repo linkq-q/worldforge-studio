@@ -271,6 +271,21 @@ function buildInteriorIndirectProbe(
   const colors = map.interiorArtDirection?.palette ?? [map.box.colors.floor, map.box.colors.north, '#ffd8a0'];
   const roomBounce = colors.reduce((result, color) => result.add(new THREE.Color(color)), new THREE.Color())
     .multiplyScalar(1 / Math.max(1, colors.length));
+  const profile=map.lighting.indoorPreset;
+  const shaped=profile && profile!=='workshop' && !map.renderSchemeId;
+  // First-order moments of the same probe. Side light follows the opening
+  // area. Balanced openings and blind walls use a soft opposite-side fill.
+  const side=new THREE.Vector3();
+  if (shaped) {
+    for (const w of map.room.openings) if (w.kind==='window') {
+      const weight=w.width*w.height;
+      if (w.wall==='west' || w.wall==='east') side.x+=w.wall==='west' ? -weight : weight;
+      else side.z+=w.wall==='north' ? -weight : weight;
+    }
+    if (side.lengthSq()<.01) side.set(-map.lighting.sunPosition[0],0,-map.lighting.sunPosition[2]);
+    side.normalize().multiplyScalar(map.lighting.indoorDaylight ? .36 : .21);
+    side.y=.21;
+  }
   const practicalBounce = candidates.reduce((result, candidate) => result.add(new THREE.Color(candidate.color)), new THREE.Color())
     .multiplyScalar(1 / Math.max(1, candidates.length));
   const update = (timeOfDay: VisualTimeOfDay, aggregateLighting: boolean): void => {
@@ -287,7 +302,14 @@ function buildInteriorIndirectProbe(
       bounce.lerp(new THREE.Color(profile.bounce),.8);
       probe.intensity+=profile.lift*(timeOfDay==='night' ? .7 : 1);
     }
-    probe.sh.coefficients[0].set(bounce.r, bounce.g, bounce.b).multiplyScalar(2 * Math.sqrt(Math.PI));
+    const sh=probe.sh.coefficients;
+    sh[0].set(bounce.r, bounce.g, bounce.b).multiplyScalar(2 * Math.sqrt(Math.PI));
+    if (shaped) {
+      sh[0].multiplyScalar(map.lighting.indoorDaylight ? .67 : .74);
+      sh[1].copy(sh[0]).multiplyScalar(side.y);
+      sh[2].copy(sh[0]).multiplyScalar(side.z);
+      sh[3].copy(sh[0]).multiplyScalar(side.x);
+    }
   };
   update('noon', false);
   return { light: probe, update };
@@ -332,11 +354,12 @@ function buildWindowLights(map: EditableMap): {
     };
   }
   const range = Math.hypot(...room.size);
+  const projected=!!(map.lighting.indoorDaylight && map.lighting.indoorPreset && map.lighting.indoorPreset!=='workshop' && !map.renderSchemeId);
   const lights = room.openings
     .filter((opening) => opening.kind === 'window')
     .sort((left, right) => right.width * right.height - left.width * left.height || left.id.localeCompare(right.id))
     .slice(0, MAX_VISIBLE_MAP_WINDOW_LIGHTS)
-    .map((opening) => {
+    .map((opening,index) => {
       const inward = opening.wall === 'north'
         ? new THREE.Vector3(0, -0.18, 1)
         : opening.wall === 'south'
@@ -361,6 +384,16 @@ function buildWindowLights(map: EditableMap): {
       light.target.position.copy(inward.normalize()).multiplyScalar(range * 0.65);
       light.add(light.target);
       group.add(light);
+      if (projected && index===0) {
+        // Reuse the single shadow-casting window slot. A broad emitter
+        // attenuates more slowly than a bulb; calibrate at the room's centre.
+        const span=room.size[opening.wall==='north' || opening.wall==='south' ? 2 : 0]*.5;
+        const distance=Math.hypot(span,Math.max(0,centerY-room.position[1]-.9));
+        light.decay=.65;
+        light.target.position.set(room.position[0],room.position[1]+.9,room.position[2]).sub(light.position);
+        light.angle=THREE.MathUtils.clamp(Math.atan2(Math.min(room.size[0],room.size[2])*.76,distance),.55,1.04);
+        return {light,baseIntensity:Math.min(15,1.46*distance**light.decay)};
+      }
       return { light, baseIntensity: THREE.MathUtils.clamp(opening.width * opening.height * 8, 10, 30) };
     });
   const setTimeOfDay = (timeOfDay: VisualTimeOfDay): void => {

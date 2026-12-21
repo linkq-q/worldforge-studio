@@ -11,6 +11,15 @@ export function indoorDaylight(map?: EditableMap | null): ManduckIndoorPreset | 
   return preset === 'workshop' ? undefined : preset;
 }
 
+// The shell blocks external sunlight. With no clear path from the sky,
+// use that same shadow map for a broad light inside the room instead.
+export function indoorKey(map?: EditableMap | null) {
+  const id=map?.lighting?.indoorPreset;
+  if (!map?.room || map.sceneMode!=='indoor' || map.renderSchemeId || !id || id==='workshop' ||
+      indoorDaylight(map) || activeInteriorSurfaceFinish(map.interiorArtDirection,'ceiling')?.recipe==='glass.panel') return;
+  return id;
+}
+
 // A small sky gradient per room. Avoid a panorama load and another render pass.
 function daylightSky(warm: boolean, vertical = false) {
   const w = vertical ? 1 : 128, h = 64;
@@ -115,7 +124,7 @@ export function buildIndoorSkylights(
   const alongX = w>=d;
   const long = Math.max(w,d), short = Math.min(w,d);
   const banks = long>=43 ? 3 : long>=26 ? 2 : 1;
-  const span = Math.min(11.5,long/banks*.59), breadth = Math.min(7,short*(clean ? .205 : .248));
+  const span = Math.min(13,long/banks*.64), breadth = Math.min(9,short*(clean ? .26 : .3));
   const width = alongX ? span : breadth, depth = alongX ? breadth : span;
   const lamps = map.objects.filter(o => o.visible && /吊灯|顶灯|环灯|挂灯|悬灯|pendant|chandelier|ceiling.?light/i.test(o.name));
   const nx = Math.max(2,Math.round(width/(clean ? 2.7 : 2.9))), nz = Math.max(2, Math.round(depth/2.2));
@@ -123,11 +132,25 @@ export function buildIndoorSkylights(
   // Keep the projected half-span of a split suspension bracket plus the
   // outside half of the rim clear, not just the central suspension point.
   const mountClearance = .30 + rim/2;
+  // Project activity centres back to the roof. Count one root per occupied
+  // patch: a dressed workbench should not outweigh an entire seating area.
+  const [sx,sy,sz]=map.lighting.sunPosition;
+  const features=new Map<string,[number,number]>();
+  for (const o of map.objects) {
+    if (!o.visible || o.parentId || o.roomOpeningId || o.light || o.foundation) continue;
+    const [px,py,pz]=o.transform.position;
+    if (py<fy-.1 || py>fy+h*.6 || !roomContainsPoint(room,px,pz)) continue;
+    const rise=(y-py-.85)/Math.max(sy,1);
+    const cell=[Math.floor((px-cx)/2),Math.floor((pz-cz)/2)].join(',');
+    if (!features.has(cell)) features.set(cell,[px+sx*rise,pz+sz*rise]);
+  }
+  const targets=[...features.values()];
+  const offsets=[0,-.8,.8,-1.6,1.6,-2.4,2.4,-short*.15,short*.15,-short*.24,short*.24];
   for (let i=0; i<banks; i++) {
     let best:{x:number; z:number; score:number}|undefined;
     const center = (i-(banks-1)/2)*long/banks*.89;
     // Keep each lantern in its bay and off chamfers, notches and pendant mounts.
-    for (const u of [0,-.9,.9,-1.8,1.8]) for (const v of [0,-.8,.8,-1.6,1.6,-2.4,2.4]) {
+    for (const u of [0,-.9,.9,-1.8,1.8]) for (const v of offsets) {
       if (Math.abs(u)+span/2+.3 > long/banks*.445) continue;
       const side = short*.066+v;
       const x = cx+(alongX ? center+u : side), z = cz+(alongX ? side : center+u);
@@ -135,7 +158,11 @@ export function buildIndoorSkylights(
         !roomContainsPoint(room,x+a*(width/2+.5),z+b*(depth/2+.5))))) continue;
       const conflict = lamps.some(({transform:{position:[a,,b]}}) =>
         Math.abs(a-x)<width*.5+mountClearance && Math.abs(b-z)<depth*.5+mountClearance);
-      const score = Math.abs(u)+Math.abs(v)*1.15;
+      const lit=targets.reduce((sum,[px,pz])=>{
+        const r2=((px-x)/width)**2+((pz-z)/depth)**2;
+        return sum+Math.max(0,1-2.5*r2);
+      },0);
+      const score = (Math.abs(u)+Math.abs(v)*1.15)*.12-lit;
       if (!conflict && (!best || score<best.score)) best={x,z,score};
     }
     if (!best) continue;
