@@ -21,7 +21,7 @@ export interface NestRequest {
   decor?: boolean;
 }
 
-const slots: Slot[] = ['top', 'seat', 'inside', 'under'];
+const slots: Slot[] = ['top', 'seat', 'inside', 'under', 'head'];
 
 export function carrierModelHint(tags: readonly string[]) {
   const supports = slots.filter((k) => tags.includes('carry-' + k));
@@ -29,6 +29,7 @@ export function carrierModelHint(tags: readonly string[]) {
   const details = {
     top: 'a broad horizontal box worktop',
     seat: 'exposed box seat pads near sitting height',
+    head: 'a bare box head per figure, named head_1, head_2 etc. No hats, crests or hair on top',
     inside: 'a real flat recessed bottom with separate low edges',
     under: 'an open central passage with usable side space under the canopy'
   };
@@ -42,6 +43,7 @@ export function surfaceFor(model: Source, at?: Slot): Slot | undefined {
   const tags = [...(model.tags ?? []), ...(model.libraryMetadata?.tags ?? [])];
   if (tags.includes('wall-mounted') || tags.includes('no-carry') || vehicle(model.name)) return;
   const offered = slots.filter((k) => tags.includes('carry-' + k));
+  if (at === 'head' && !offered.includes('head')) return;
   if (at !== undefined) return slots.includes(at) && (!offered.length || offered.includes(at)) ? at : undefined;
   return offered[0] ?? (assetSpatialRole(model) === 'seat' ? 'seat' : 'top');
 }

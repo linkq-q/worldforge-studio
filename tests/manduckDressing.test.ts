@@ -136,6 +136,51 @@ it('chooses a free seat below its back, accounts for a scaled and rotated host a
     }
   }
 });
+it('fits hats to bare heads inside a group, skips taller signs and old headgear, and leaves players a place',()=>{
+  const row=asset('performer',[
+    [0,0,0,2.6,.35,.75],[-.8,.35,0,.62,.88,.6],[.8,.35,0,.62,.88,.6],
+    [-.8,1.23,0,.65,.56,.66],[.8,1.23,0,.65,.56,.66],[.8,1.79,0,.77,.15,.76],
+    [0,1.92,-.75,.8,.54,.56]
+  ],['carry-head']);
+  const nodes=(row.modelJson as {nodes:{id:string}[]}).nodes;
+  nodes[3].id='head_left';nodes[4].id='head_right';nodes[5].id='old_hat';
+  const m=hall(row.id,8);
+  m.assets=[...assets,row];
+  const pools=[plan(m,'head',['a','b'])];
+  const children=fillSurfaces(m,pools,136,64);
+  expect(children.length).toBeGreaterThanOrEqual(3);
+  expect(children.length).toBeLessThanOrEqual(6);
+  expect(new Set(children.map(o=>o.parentId)).size).toBe(children.length);
+  for (const c of children) {
+    expect(c.transform.position[0]).toBeCloseTo(-.8,1);
+    expect(c.transform.position[1]).toBeCloseTo(1.79,2);
+  }
+  expect(pose(fillSurfaces(m,pools,136,64))).toEqual(pose(children));
+  const saved=applyMapOperations(m,children.map(object=>({type:'object.add',object})));
+  expect(saved.objects.filter(isAutomaticDetail)).toHaveLength(children.length);
+  const moved=shuffleDressing(saved,81).filter(isAutomaticDetail);
+  expect(moved).toHaveLength(children.length);
+  expect(new Set(moved.map(o=>o.parentId)).size).toBe(moved.length);
+  expect(pose(moved)).not.toEqual(pose(children));
+  const bad=hall('block',4);
+  expect(fillSurfaces(bad,[plan(bad,'head')],1,40)).toHaveLength(0);
+});
+it('can repeat a chosen prop in small sets on a real worktop, preserving a free side and some bare tables',()=>{
+  const m=hall('work',8);
+  const items=fillSurfaces(m,[plan(m,'top',['a','b'])],12,80);
+  const used=m.objects.map(o=>items.filter(t=>t.parentId===o.id));
+  expect(used.some(list=>list.length===0)).toBe(true);
+  expect(used.filter(list=>list.length>=3).length).toBeGreaterThanOrEqual(2);
+  for(const list of used){
+    expect(list.length).toBeLessThanOrEqual(5);
+    // The rear of this table is occupied by its built-in storage.
+    for(const p of list) expect(p.transform.position[2]).toBeGreaterThan(-.22);
+    if(list.length>=3){
+      const xs=list.map(t=>t.transform.position[0]);
+      expect(Math.max(...xs)-Math.min(...xs)).toBeLessThan(2.33);
+    }
+  }
+});
 it('fits down into a recess below separate lips, and permits only shallow decorative embedding', () => {
   const m = hall('bin');
   const [item] = fillSurfaces(m, [plan(m, 'inside', ['a'])], 4, 2);
@@ -220,6 +265,51 @@ it('binds requests after all stations even when written first, and never sends a
     expect(placed.find((o) => o.id === child.parentId)?.assetId).toBe('work');
     expect(isAutomaticDetail(child)).toBe(true);
   }
+});
+
+it('gives standing performers a little room to turn while real seats and untagged carriers keep their alignment', () => {
+  const layout = hall('work', 0);
+  const run = (tags: string[], seed: number) => {
+    const row = asset('chorus', [[0, 0, 0, 3, 1.08, 1.38], [0, 1.08, 0, .82, .73, .76]], tags);
+    (row.modelJson as { nodes: { id: string }[] }).nodes[1].id = 'head_1';
+    const levelDesign = JSON.stringify({
+      idea:'候场',
+      zones:[['g','观演区',[1,0,34,24],0,[30,12,0],22],['t','主持台',[-22,0,10,22],0,[1,1,0],12]],
+      watch:[20,0,-7],
+      routes:[['front','fast','g','t'],['back','hide','g','t']]
+    });
+    const code = `function plan(api) {
+      api.compose([{zone:"g",pattern:"aisle",series:true,signature:"chorus",items:["chorus"],face:"t",count:12}]);
+      api.nest({host:"chorus",at:"head",items:["a","b"]});
+    }`;
+    const r = executeMapCodePlan(code, {...layout,seed}, [...assets,row], {
+      levelDesign, manduckIntent:'候场',promptMode:'main',scope:'scene',requestMode:'generate',
+      spatialPolicy:'diagnose',legacyApis:false
+    });
+    const out = applyMapOperations({...layout,assets:[...assets,row]},r.operations).objects;
+    const actors = out.filter(a=>a.assetId==='chorus');
+    const hats = out.filter(a=>a.dressing?.at==='head');
+    expect(actors.length).toBeGreaterThanOrEqual(8);
+    for (const a of actors) {
+      const yaw = a.transform.rotation[1];
+      expect(Math.abs(Math.abs(yaw)-Math.PI/2)).toBeLessThan(.16);
+      for(const b of actors) if(b!==a){
+        const [x,,z] = a.transform.position, [u,,v] = b.transform.position;
+        expect(Math.abs(x-u)>1.77 || Math.abs(z-v)>3.17).toBe(true);
+      }
+    }
+    return {hats, angles: actors.map(a=>a.transform.rotation[1])};
+  };
+  const performers=['role-screen','carry-head','repeatable'];
+  const chorus=run(performers,42);
+  expect(chorus.hats.length).toBeGreaterThan(1);
+  expect(chorus.hats.length).toBeLessThan(chorus.angles.length);
+  expect(new Set(chorus.angles).size).toBeGreaterThan(3);
+  expect(run(performers,42).angles).toEqual(chorus.angles);
+  expect(run(performers,84).angles).not.toEqual(chorus.angles);
+  const seats=run(['role-seat','carry-seat'],42);
+  expect(new Set(seats.angles).size).toBe(1);
+  expect(seats.hats).toHaveLength(0);
 });
 
 it('keeps automatic props movable after importing new asset ids, excluding manual edits', async () => {

@@ -246,7 +246,7 @@ export interface MapObjectBehavior {
 /** Only the local composition tool writes this record. Older and manually
  * placed objects have no record and never participate in a shuffle. */
 export interface DetailPlacement {
-  at: 'top' | 'seat' | 'inside' | 'under';
+  at: 'top' | 'seat' | 'inside' | 'under' | 'head';
   hosts: string[];
   stamp: string;
   decor?: true;
@@ -1983,7 +1983,7 @@ function normalizeObject(input: Partial<MapObject>): MapObject {
     foundation: normalizeMapFoundation(input.foundation)
   };
   const info = input.dressing;
-  if (info && ['top','seat','inside','under'].includes(info.at) && object.parentId && object.assetId &&
+  if (info && ['top','seat','inside','under','head'].includes(info.at) && object.parentId && object.assetId &&
       Array.isArray(info.hosts) && info.hosts.length<=64 && info.hosts.includes(object.parentId) &&
       info.hosts.every(id=>typeof id==='string' && id.length<=120) && info.stamp===detailStamp(object)) {
     object.dressing={at:info.at,hosts:[...info.hosts],stamp:info.stamp,...(info.decor===true ? {decor:true} : {})};

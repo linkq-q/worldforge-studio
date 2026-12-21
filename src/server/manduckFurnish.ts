@@ -65,6 +65,7 @@ export interface Furnishing {
   planting?: boolean;
   repeatable?: boolean;
   series?: boolean;
+  standing?: boolean;
   trunk?: GroveTrunk;
   role?: string;
   fixed?: boolean;
@@ -188,6 +189,32 @@ export function furnishZone(
       candidates.every(c => c === row || c.backing || c.companion || c.portalOnly)) {
     const bank = options.face && options.peer && requested >= 4
       ? seatingWing(footprint, options.face, options.peer, row.dimensions[0]) : footprint;
+    // Only free-standing figures get a little freedom inside their own
+    // clearance. Chairs, partners, and manually positioned props stay aligned.
+    if (row.standing && !row.fixed && requested >= 3 && candidates.length === 1 &&
+        (pattern === 'aisle' || pattern === 'yard')) {
+      const [w,h,d] = row.dimensions;
+      const tilt = .12, drift = .19;
+      const padded: Vec3 = [w + d * tilt + 2 * drift, h, d + w * tilt + 2 * drift];
+      if (footprintClass(padded[0],padded[2]) !== 'large') {
+        const boxes = [...occupied], work: FloorBox[] = [], messages: string[] = [];
+        const sites = solveZone(map, bank, [{ ...row, dimensions: padded }], boxes, pattern,
+          requested, existing, spawn, maxBackings, b => work.push(b), s => messages.push(s), existing + requested, options);
+        if (sites.length >= 3) {
+          occupied.push(...boxes.slice(occupied.length));
+          for (const b of work) reserveWork?.(b);
+          for (const s of messages) report?.(s);
+          const turn = map.seed * .137 + bank.x * .29 + bank.z * .37;
+          for (const [i, site] of sites.entries()) {
+            const a = turn + i * 2.4;
+            site.position[0] += drift * Math.cos(a);
+            site.position[1] += drift * Math.sin(a);
+            site.rotationY += tilt * Math.sin(1.31 * a);
+          }
+          return sites;
+        }
+      }
+    }
     return solveZone(map, bank, candidates, occupied, pattern, requested, existing, spawn,
       maxBackings, reserveWork, report, existing + requested, options);
   }

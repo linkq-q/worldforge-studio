@@ -124,10 +124,40 @@ function joinedBoards(parts: Geometry['parts'], scale: Vec3, child: Vec3) {
   return joined;
 }
 
-function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, lowDeck: boolean) {
+// A performer can be part of a multi-figure mesh. A raised sign, a beak
+// or the top of an existing hat is not a second head.
+function* headSites(g: Geometry, child: Vec3, world: WorldTransform, draw: () => number) {
+  const [sx, sy, sz] = world.scale;
+  const [w, , d] = child;
+  const labeled = g.parts.filter(p => /(?:^|[-_. ])(?:head|skull)(?=$|[-_. 0-9])|头顶|头部|鸭头/i.test(p.nodeId ?? ''));
+  const crowns = labeled.length ? labeled : g.parts.filter(p =>
+    Math.abs(p.max[1] - g.localBounds!.max[1]) * sy < .02 && height(p) * sy >= .24
+  );
+  for (const p of shuffle(crowns, draw)) {
+    const a = width(p)*sx, b = depth(p)*sz;
+    if (!p.flatBoxTop || p.max[1]*sy < .45 || Math.min(a,b) < .25 ||
+        Math.max(a,b) > 2.1 * Math.min(a,b) || Math.max(w/a,d/b) > 1.48) continue;
+    yield { x: (p.min[0]+p.max[0])/2, y: p.max[1], z: (p.min[2]+p.max[2])/2 };
+  }
+}
+
+// Preserve one end of ordinary desks for another object or a disguise.
+// Start with either side and keep this small group together. Long market
+// stalls instead spread their stock across the full frontage.
+function worktopSites(u: number, v: number, sign: number, draw: () => number) {
+  const near = shuffle([.8,.38,.03],draw);
+  return near.flatMap(a => shuffle([-.72,-.08,.4,.78],draw)
+    .map(b => u >= v ? [a*sign,b] : [b,a*sign]));
+}
+
+function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, lowDeck: boolean, start?: Site) {
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
   const [w, h, d] = child;
+  if (at === 'head') {
+    yield* headSites(g, child, world, draw);
+    return;
+  }
   if (at === 'under') {
     // Place a side bay under a real overhang, preserving a walkable centre line.
     const halfX = (width(bounds) * sx) / 2,
@@ -178,7 +208,12 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
       v = (depth(p) - d / sz) / 2;
     const x0 = (p.min[0] + p.max[0]) / 2,
       z0 = (p.min[2] + p.max[2]) / 2;
-    const positions = shuffle(
+    const length = Math.max(width(p)*sx, depth(p)*sz);
+    const group = at === 'top' && length >= 2.4 && length <= 6 && width(p)*sx*depth(p)*sz >= 2.5;
+    const side = group && start ? Math.sign(u*sx >= v*sz ? start.x - x0 : start.z - z0) : 0;
+    const positions = group
+      ? (side ? [side] : shuffle([-1,1],draw)).flatMap(sign => worktopSites(u*sx, v*sz, sign, draw))
+      : shuffle(
       [
         [-0.74, 0.52],
         [0.75, 0.46],
@@ -279,6 +314,8 @@ function solver(map: EditableMap, seed: number) {
       Math.abs(width(b) - depth(b)) > 0.01 &&
       Math.abs(sx - sz) < 1e-4;
     const placed = contents.get(host.id) ?? [];
+    if (info.at === 'head' && (placed.length ||
+        !(model.tags?.includes('carry-head') || model.libraryMetadata?.tags?.includes('carry-head')))) return;
     for (const size of sizes)
       for (const turn of canTurn ? [false, true] : [false]) {
         const w = (turn ? depth(b) : width(b)) * size,
@@ -287,7 +324,7 @@ function solver(map: EditableMap, seed: number) {
         if (Math.max(w, d, h) > (info.at === 'under' ? 1.95 : 1.5) || w * d > 2.2 || Math.min(w, h, d) < 0.02) continue;
         const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
           dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
-        const candidates = sites(g, info.at, [w, h, d], world, draw, lowDeck);
+        const candidates = sites(g, info.at, [w, h, d], world, draw, lowDeck, placed[0]);
         const spread =
           placed.length &&
           (info.at === 'inside' ||
@@ -463,7 +500,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const spacious =
       plan.at === 'under' || shelves.size > hosts.length / 2 ||
       (plan.at === 'top' && hosts.filter((id) => areas.get(id)! >= 1.55).length > hosts.length / 2);
-    const ratio = (spacious ? 0.65 : 0.46) + 0.16 * draw();
+    const ratio = (plan.at === 'head' ? .36 : spacious ? .65 : .46) + .16 * draw();
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
     const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
@@ -510,17 +547,11 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
       } else if (at === 'inside') {
         const slots = group.shelves.get(host.id);
         display.max = slots ? Math.min(slots, group.items.length * 2) : area >= 6 ? 2 : 1;
-      } else if (at === 'top' && area >= 12) {
-        display.max = Math.min(6, 2 + Math.floor(area / 5));
       } else if (at === 'top') {
-        display.max =
-          area >= 4
-            ? group.order.length === 1 || draw() < 0.52
-              ? 3
-              : 2
-            : area >= 1.55
-              ? 1 + Number(draw() < 0.75)
-              : 1;
+        if (area >= 12) display.max = Math.min(6, 3 + Math.floor(area / 5));
+        else if (area >= 6) display.max = 3 + Math.floor(draw() * 3);
+        else if (area >= 3) display.max = group.order.length === 1 || draw() < .8 ? 3 : 2;
+        else if (area >= 1.55) display.max = 1 + Number(draw() < .75);
       } else if (at === 'seat' && area >= 1.5) display.max = 1 + Number(draw() < 0.22);
       displays.push(display);
     }
@@ -530,9 +561,11 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     for (const display of displays) {
       if (result.length >= limit) break;
       if (display.max <= i || display.count !== i) continue;
-      // Repeat the selected assortment only on a real set of shelves.
+      // Try every distinct model before repeating a setting on a
+      // substantial surface. A tiny table never receives a row of copies.
       if (display.placed.size === display.group.items.length) {
-        if (!display.group.shelves.has(display.host.id)) continue;
+        const table = display.group.info.at === 'top' && (display.group.areas.get(display.host.id) ?? 0) >= 3;
+        if (!table && !display.group.shelves.has(display.host.id)) continue;
         display.placed.clear();
       }
       add(display);
@@ -570,6 +603,7 @@ export function shuffleDressing(map: EditableMap, seed: number) {
     for (const id of order) {
       const host = objects.get(id);
       if (!host || host.assetId !== prev.assetId || host.designGroupId !== prev.designGroupId) continue;
+      if (info.at === 'head' && prev.id !== id && counts.get(id)) continue;
       const next = place(host, item, info, o);
       if (!next) continue;
       counts.set(prev.id, (counts.get(prev.id) ?? 1) - 1);
