@@ -127,3 +127,20 @@ it('leaves explicit contents and mounted children intact and skips unrecognized 
   expect(result.swaps).toEqual([]);
   expect(result.optional).toEqual([]);
 });
+
+it('offers a loose companion at a usable default scale and keeps specific ingredients opt-in',()=>{
+  const catalog=manduckSceneLibrary().filter(a=>a.tags?.includes('stocked'));
+  for (const base of catalog) {
+    const {loose}=bundledDisplaySet(base.id)!;
+    // One reference within a factor of 1.35 of a 1 m ordinary disguise.
+    const lengths=loose.map(a=>{
+      const b=inspectModelSpace(a.modelJson).localBounds!;
+      return Math.max(...b.max.map((v,k)=>v-b.min[k]));
+    });
+    expect(lengths.some(n=>n>=1/1.35 && n<=1.35),base.name).toBe(true);
+    if (base.name==='餐馆备菜台') {
+      // A prep bench is also chosen for pastry and fruit stands.
+      expect(loose.map(a=>a.name).join(' ')).not.toMatch(/蒜|鱼|卷心菜/);
+    }
+  }
+});
