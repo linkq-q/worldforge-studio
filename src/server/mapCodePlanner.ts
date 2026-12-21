@@ -1110,7 +1110,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
-      '第二段用 api.nest。每个主要活动都有可模仿的一组道具，也留能插进去的空位。普通变身最长边至少1米，几件大小合适的托盘、工具包或成组摆件比满桌碎屑更适合藏身。用户明确限制题材时服从。',
+      '第二段用 api.nest。主体可统一，附着物要有区别。按活动组合库存和主题新件，选几款形状有别、放在一起很自然的物品。优先留普通变身能模仿的实物（最长边至少1米）和同样大的空位。用户明确限制题材时服从。',
       indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。主墙有大片空白时，给主角后方留一组高窗，或做一件远看能认的宽幅挂件（宽约主墙的1/4，高约墙高的1/4，深≤0.6米）。与主角上下错开。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
@@ -3935,7 +3935,9 @@ function executeMapCodePlanInternal(
       for(const req of (Array.isArray(input)?input:[input]).slice(0,32)){
         if(nests.length>=96)break;
         if(!req||!Array.isArray(req.items))continue;
-        const items=req.items.slice(0,8).filter(id=>typeof id==='string'&&!!id).map(libraryId);
+        // Repeating a handle is not a weight. Deduplicate the bounded stock
+        // selection before consuming any of the eight available choices.
+        const items=[...new Set(req.items.slice(0,32).filter(id=>typeof id==='string'&&!!id).map(libraryId))].slice(0,8);
         if(req.host===undefined && typeof req.zone==='string' && req.zone && req.at){
           nests.push({items,at:req.at,zone:req.zone,decor:req.decor===true});
           continue;

@@ -209,6 +209,51 @@ it('can repeat a chosen prop in small sets on a real worktop, preserving a free 
     }
   }
 });
+
+it('does not turn a sparse offer into a host full of copies, even across equivalent models and calls', () => {
+  const m = hall('work', 5);
+  const original = asset('base', [[0,0,0,.32,.3,.32],[0,.3,0,.16,.14,.16]]);
+  const replica = { ...structuredClone(original), name: 'other-id', id: 'copy' };
+  m.assets = [...assets, original, replica];
+  const request = plan(m, 'top', ['base', 'copy']);
+  for (const offer of [[plan(m, 'top', ['a'])], [request], [request, request]]) {
+    const pieces = fillSurfaces(m, offer, 12, 50);
+    expect(pieces.length).toBeGreaterThan(1);
+    expect(new Set(pieces.map(p => p.parentId)).size).toBe(pieces.length);
+    expect(pieces.length).toBeLessThan(m.objects.length);
+  }
+});
+
+it('mixes distinct props locally across banks and adjoining zones, including after a redraw', () => {
+  const m = hall('stool', 18);
+  m.assets = [...assets, asset('stool', [[0,0,0,1,.72,.82]], ['carry-top']),
+    asset('c', [[0,0,0,.28,.26,.27]])];
+  m.objects.forEach((o,i) => {
+    o.transform.position = [i%6 * 1.3 - 4, 0, Math.floor(i/6) * 1.4];
+    o.designGroupId = i%2 ? 'west' : 'east';
+  });
+  const rows = ['west','east'].map(zone => ({...plan(m,'top',['a','b','c']),
+    hosts:m.objects.filter(h => h.designGroupId === zone).map(h => h.id)}));
+  const inspect = (all: MapObject[]) => {
+    const drafts = all.filter(isAutomaticDetail);
+    const worlds = getObjectWorldTransforms({ ...m, objects: all });
+    for(const [i,p] of drafts.entries()) for(const q of drafts.slice(i+1)) {
+      if (p.assetId !== q.assetId) continue;
+      const a=worlds.get(p.id)!.position, b=worlds.get(q.id)!.position;
+      expect(Math.hypot(a[0]-b[0], a[2]-b[2])).toBeGreaterThanOrEqual(2.699);
+    }
+    return drafts.length;
+  };
+  for (const seed of [23,95,144,310,515]) {
+    const added=fillSurfaces(m,rows,seed,75);
+    expect(added.length).toBeGreaterThanOrEqual(6);
+    expect(new Set(added.map(p=>p.assetId)).size).toBe(3);
+    const objects = m.objects.concat(added);
+    expect(inspect(objects)).toBe(added.length);
+    expect(inspect(shuffleDressing({...m,objects},seed+1))).toBe(added.length);
+  }
+});
+
 it('fits down into a recess below separate lips, and permits only shallow decorative embedding', () => {
   const m = hall('bin');
   const [item] = fillSurfaces(m, [plan(m, 'inside', ['a'])], 4, 2);
@@ -273,7 +318,7 @@ it('binds requests after all stations even when written first, and never sends a
     ]
   });
   const code = `function plan(api){
-  api.nest([{host:['work','bench'],items:['a','b','missing']},{host:'bench',at:'seat',items:['b']}]);
+  api.nest([{host:['work','bench'],items:['a','a','a','a','a','a','a','a','missing','b']},{host:'bench',at:'seat',items:['b']}]);
   api.compose([{zone:'g',pattern:'aisle',series:true,signature:'work',items:['work'],count:10}]);
  }`;
   const result = executeMapCodePlan(code, m, assets, {
@@ -289,6 +334,7 @@ it('binds requests after all stations even when written first, and never sends a
   expect(placed.some((o) => o.assetId === 'missing')).toBe(false);
   const children = placed.filter((o) => ['a', 'b'].includes(o.assetId!));
   expect(children.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(children.map(t => t.assetId))).toEqual(new Set(['a','b']));
   for (const child of children) {
     expect(placed.find((o) => o.id === child.parentId)?.assetId).toBe('work');
     expect(isAutomaticDetail(child)).toBe(true);

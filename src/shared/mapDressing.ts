@@ -17,6 +17,7 @@ import { mapGuidePolyline, squaredDistanceToSegment } from './mapGuide';
 import { isNearWater } from './mapWater';
 import { roomContainsPoint } from './roomOutline';
 import type { Vec3 } from './protocol';
+import { detailDistribution } from './detailDistribution';
 import { shelterClearance } from './manduckShelter';
 
 export interface DressingPlan {
@@ -281,6 +282,7 @@ function solver(map: EditableMap, seed: number) {
     }
     return result;
   };
+  const mix = detailDistribution(map, worlds, assets, geometry);
   function place(host: MapObject, item: MapAsset, info: Omit<DetailPlacement, 'stamp'>, old?: MapObject) {
     const model = host.assetId && assets.get(host.assetId),
       world = worlds.get(host.id);
@@ -374,6 +376,7 @@ function solver(map: EditableMap, seed: number) {
             Math.hypot(x - previous.position[0], y - previous.position[1], z - previous.position[2]) < 0.12
           )
             continue;
+          if (!mix.allows(host.id, item.id, x, y, z, old?.id)) continue;
           const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
           if (info.at === 'under') {
             const radius = Math.hypot(dx, dz);
@@ -441,6 +444,7 @@ function solver(map: EditableMap, seed: number) {
             size: [1, 1, 1]
           };
           child.dressing = { ...info, stamp: detailStamp(child) };
+          mix.remember(child, [x, y, z]);
           placed.push(s);
           contents.set(host.id, placed);
           blockers.set(child.id, { ...box, objectId: child.id });
@@ -499,17 +503,23 @@ function solver(map: EditableMap, seed: number) {
     if (heights.length < 2) return 0;
     return Math.min(5, heights.length * (width(g.localBounds) * sx >= 2.3 ? 2 : 1));
   }
-  return { draw, assets, objects, place, surfaceArea, shelfCapacity };
+  return { draw, assets, objects, place, surfaceArea, shelfCapacity, mix };
 }
 
 export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: number, limit: number) {
   const result: MapObject[] = [];
-  const { draw, assets, objects, place, surfaceArea, shelfCapacity } = solver(map, seed);
-  const counts = new Map<string, number>();
+  const { draw, assets, objects, place, surfaceArea, shelfCapacity, mix } = solver(map, seed);
   // Give every selected area a first pass before adding depth to a large
   // surface. In particular, a bank of counters must not spend the whole
   // detail allowance before the other zones get a turn.
-  const groups = plans.map((plan) => {
+  // A repeated declaration offers more choices, not another fill pass.
+  const unique = new Map<string, DressingPlan>();
+  for (const plan of plans) {
+    const key = JSON.stringify([plan.at, !!plan.decor, !!plan.recess, [...new Set(plan.hosts)].sort()]);
+    const prev = unique.get(key);
+    unique.set(key, prev ? { ...prev, items: [...prev.items, ...plan.items] } : plan);
+  }
+  const groups = [...unique.values()].map((plan) => {
     const hosts = [...new Set(plan.hosts)].slice(0, 64);
     const items = shuffle([...new Set(plan.items)].slice(0, 8), draw);
     const order = shuffle(hosts, draw);
@@ -530,7 +540,8 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const spacious =
       plan.at === 'under' || shelves.size > hosts.length / 2 ||
       (plan.at === 'top' && hosts.filter((id) => areas.get(id)! >= 1.55).length > hosts.length / 2);
-    const ratio = (plan.at === 'head' ? .36 : spacious ? .65 : .46) + .16 * draw();
+    const single = new Set(items.map(mix.shape)).size === 1;
+    const ratio = (single ? .28 : plan.at === 'head' ? .36 : spacious ? .65 : .46) + .16 * draw();
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
     const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
@@ -540,8 +551,9 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
   const displays: Display[] = [];
   const add = (display: Display, surface = display.group.info) => {
     const { host, group, placed } = display;
-    const offered = shuffle(group.items, draw).sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0));
-    for (const itemId of offered) {
+    const offered = shuffle(group.items, draw)
+      .map(id => ({id, cost:mix.cost(host.id, id)})).sort((a,b) => a.cost - b.cost);
+    for (const {id:itemId} of offered) {
       if (placed.has(itemId)) continue;
       const item = assets.get(itemId);
       if (!item || itemId === host.assetId || item.libraryMetadata?.enabled === false) continue;
@@ -550,7 +562,6 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
       display.count++;
       placed.add(itemId);
       result.push(child);
-      counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
       return true;
     }
     return false;
@@ -605,7 +616,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
 }
 
 export function shuffleDressing(map: EditableMap, seed: number) {
-  const { draw, assets, objects, place } = solver(map, seed);
+  const { draw, assets, objects, place, mix } = solver(map, seed);
   const parents = new Set(map.objects.map((o) => o.parentId));
   const updates = new Map<string, MapObject>();
   const counts = new Map<string, number>();
@@ -627,10 +638,13 @@ export function shuffleDressing(map: EditableMap, seed: number) {
       item = assets.get(o.assetId!);
     if (!prev || !prev.visible || !item || parents.has(o.id)) continue;
     const info = o.dressing!;
-    const order = shuffle(groups.get(key(info))?.hosts ?? info.hosts, draw).sort(
-      (a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0)
-    );
-    for (const id of order) {
+    const order = shuffle(groups.get(key(info))?.hosts ?? info.hosts, draw)
+      .map(id => ({id, cost:mix.cost(id,item.id,o.id) + (counts.get(id) ?? 0)}))
+      .sort((a,b) => a.cost - b.cost);
+    const leave = mix.canLeave(o);
+    for (const {id} of order) {
+      if (id !== prev.id && (!leave || (!counts.get(id) && (counts.get(prev.id) ?? 0) > 1 &&
+          info.hosts.filter(h => !counts.get(h)).length <= 1))) continue;
       const host = objects.get(id);
       if (!host || host.assetId !== prev.assetId || host.designGroupId !== prev.designGroupId) continue;
       if (info.at === 'head' && prev.id !== id && counts.get(id)) continue;

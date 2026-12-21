@@ -60,6 +60,9 @@ it('keeps farm-scale water, planting rows, actual sizes and room to switch disgu
   expect(planner).toContain('水面');
   expect(planner).toContain('宽面');
   expect(script).toContain('carry-under');
+  expect(planner).toContain('相邻');
+  expect(script).toContain('轮廓不同');
+  expect(script).toContain('同一候选池');
   expect(script).toContain('api.nest(');
   expect(script).not.toContain('api.hang(');
   expect(script).toContain('pattern:"field"');
