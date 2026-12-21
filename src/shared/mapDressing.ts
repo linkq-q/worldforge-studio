@@ -17,6 +17,7 @@ import { mapGuidePolyline, squaredDistanceToSegment } from './mapGuide';
 import { isNearWater } from './mapWater';
 import { roomContainsPoint } from './roomOutline';
 import type { Vec3 } from './protocol';
+import { displayReserve } from './displayReserve';
 import { detailDistribution } from './detailDistribution';
 import { shelterClearance } from './manduckShelter';
 
@@ -175,7 +176,7 @@ function worktopSites(u: number, v: number, sign: number, draw: () => number) {
     .map(b => u >= v ? [a*sign,b] : [b,a*sign]));
 }
 
-function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, lowDeck: boolean, start?: Site) {
+function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, lowDeck: boolean, start?: Site, stocked = false) {
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
   const [w, h, d] = child;
@@ -247,6 +248,17 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
       ],
       draw
     );
+    if (stocked && (at === 'top' || at === 'inside')) {
+      // Full-width boards may already carry objects precisely at the usual
+      // samples. Try gaps just beside those objects before giving up.
+      const front = Math.max(0, v-.035/sz);
+      for (const part of g.parts) {
+        if (part.max[1] <= p.max[1]+.003 || part.min[1] >= p.max[1]+h/sy) continue;
+        for (const edge of [part.min[0]-(w/2+.035)/sx, part.max[0]+(w/2+.035)/sx]) {
+          if (Math.abs(edge-x0) < u) positions.push([(edge-x0)/u, v>0 ? front/v : 0]);
+        }
+      }
+    }
     for (const [i, j] of positions) {
       const site = { x: x0 + i * u, y: p.max[1], z: z0 + j * v };
       if (at === 'inside') {
@@ -287,6 +299,7 @@ function solver(map: EditableMap, seed: number) {
     return result;
   };
   const mix = detailDistribution(map, worlds, assets, geometry);
+  const reserves = new Map<string, Aabb | undefined>();
   function place(host: MapObject, item: MapAsset, info: Omit<DetailPlacement, 'stamp'>, old?: MapObject) {
     const model = host.assetId && assets.get(host.assetId),
       world = worlds.get(host.id);
@@ -321,6 +334,11 @@ function solver(map: EditableMap, seed: number) {
       [ox, oy, oz] = world.position;
     const cos = Math.cos(world.rotation[1]),
       sin = Math.sin(world.rotation[1]);
+    const stocked = model.tags?.includes('stocked') === true;
+    if (stocked && !reserves.has(host.id) && (info.at === 'inside' || info.at === 'top')) {
+      reserves.set(host.id,displayReserve(g,world.scale,info.at));
+    }
+    const reserved = reserves.get(host.id);
     const natural = item.libraryMetadata?.recommendedScale ?? 1;
     const previous = old && worlds.get(old.id);
     if (old && !previous) return;
@@ -360,7 +378,7 @@ function solver(map: EditableMap, seed: number) {
         const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
           dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
         const candidates = crowns ? headSites(crowns, w, d, world.scale, draw)
-          : sites(g, info.at, [w, h, d], world, draw, lowDeck, placed[0]);
+          : sites(g, info.at, [w, h, d], world, draw, lowDeck, placed[0], stocked);
         const spread =
           placed.length &&
           (info.at === 'inside' ||
@@ -421,6 +439,7 @@ function solver(map: EditableMap, seed: number) {
             min: [s.x - w / 2 / sx, (y - oy + 0.003) / sy, s.z - d / 2 / sz],
             max: [s.x + w / 2 / sx, (y - oy + h + 0.01) / sy, s.z + d / 2 / sz]
           };
+          if (reserved && intersects(local,reserved,.003)) continue;
           if (g.parts.some((p) => intersects(local, p))) continue;
           const inset = info.decor && s.y > 0 ? Math.min(0.035, h * 0.08) : 0;
           const box: MapObjectAabb = {
@@ -544,7 +563,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const spacious =
       plan.at === 'under' || shelves.size > hosts.length / 2 ||
       (plan.at === 'top' && hosts.filter((id) => areas.get(id)! >= 1.55).length > hosts.length / 2);
-    const single = new Set(items.map(mix.shape)).size === 1;
+    const single = items.every(id => mix.same(id, items[0]));
     const ratio = (single ? .28 : plan.at === 'head' ? .36 : spacious ? .65 : .46) + .16 * draw();
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
@@ -556,7 +575,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
   const add = (display: Display, surface = display.group.info) => {
     const { host, group, placed } = display;
     const offered = shuffle(group.items, draw)
-      .map(id => ({id, cost:mix.cost(host.id, id)})).sort((a,b) => a.cost - b.cost);
+      .map(id => ({id, cost:mix.cost(host.id, id)})).filter(o=>Number.isFinite(o.cost)).sort((a,b) => a.cost - b.cost);
     for (const {id:itemId} of offered) {
       if (placed.has(itemId)) continue;
       const item = assets.get(itemId);
@@ -591,7 +610,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
         display.max = area >= 36 ? 4 : area >= 14 ? 3 : area >= 6 ? 2 : 1;
       } else if (at === 'inside') {
         const slots = group.shelves.get(host.id);
-        display.max = slots ? Math.min(slots, group.items.length * 2) : area >= 6 ? 2 : 1;
+        display.max = slots ? Math.min(slots, group.items.length) : area >= 6 ? 2 : 1;
       } else if (at === 'top') {
         if (area >= 12) display.max = Math.min(6, 3 + Math.floor(area / 5));
         else if (area >= 6) display.max = 3 + Math.floor(draw() * 3);
@@ -606,13 +625,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     for (const display of displays) {
       if (result.length >= limit) break;
       if (display.max <= i || display.count !== i) continue;
-      // Try every distinct model before repeating a setting on a
-      // substantial surface. A tiny table never receives a row of copies.
-      if (display.placed.size === display.group.items.length) {
-        const table = display.group.info.at === 'top' && (display.group.areas.get(display.host.id) ?? 0) >= 3;
-        if (!table && !display.group.shelves.has(display.host.id)) continue;
-        display.placed.clear();
-      }
+      if (display.placed.size === display.group.items.length) continue;
       add(display);
     }
   }

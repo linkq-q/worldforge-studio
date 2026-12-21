@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 import { MapStore } from '../src/server/mapStore';
 import {
   createEmptyMap,
@@ -12,6 +13,8 @@ import {
   type MapObject
 } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
+import { inspectModelSpace } from '../src/shared/modelBounds';
+import { displayReserve } from '../src/shared/displayReserve';
 import { fillSurfaces, shuffleDressing, isAutomaticDetail, type DressingPlan } from '../src/shared/mapDressing';
 import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { seatingBlock } from '../src/server/manduckSeating';
@@ -210,14 +213,15 @@ it('prefers the declared contact group over descriptive prose but never stacks o
   expect(trial()).toEqual([]);
 });
 
-it('can repeat a chosen prop in small sets on a real worktop, preserving a free side and some bare tables',()=>{
+it('sets distinct props in groups on a real worktop, preserving a free side and some bare tables',()=>{
   const m=hall('work',8);
-  const items=fillSurfaces(m,[plan(m,'top',['a','b'])],12,80);
+  m.assets = [...assets, asset('c', [[0,0,0,.29,.2,.32],[.06,.2,0,.13,.2,.18]])];
+  const items=fillSurfaces(m,[plan(m,'top',['a','b','c'])],12,80);
   const used=m.objects.map(o=>items.filter(t=>t.parentId===o.id));
   expect(used.some(list=>list.length===0)).toBe(true);
   expect(used.filter(list=>list.length>=3).length).toBeGreaterThanOrEqual(2);
   for(const list of used){
-    expect(list.length).toBeLessThanOrEqual(5);
+    expect(new Set(list.map(p=>p.assetId)).size).toBe(list.length);
     // The rear of this table is occupied by its built-in storage.
     for(const p of list) expect(p.transform.position[2]).toBeGreaterThan(-.22);
     if(list.length>=3){
@@ -239,6 +243,41 @@ it('does not turn a sparse offer into a host full of copies, even across equival
     expect(new Set(pieces.map(p => p.parentId)).size).toBe(pieces.length);
     expect(pieces.length).toBeLessThan(m.objects.length);
   }
+});
+
+it('does not count size, colour, extra trim or a second shelf as a different design', () => {
+  const map = hall('work', 6);
+  const body = [[0,0,0,.4,.1,.36], [0,.1,0,.23,.29,.21]];
+  const same = body.map(box=>box.map(n=>n*.75));
+  const options = [asset('first', body), asset('other', [...same, [0,.13,.08,.036,.02,.018]])];
+  map.assets = [...assets, ...options];
+  const hosts = map.objects.map(o=>o.id);
+  for (const seed of [4, 50, 1087]) {
+    const requests = ['first','other'].map(id=>({ hosts, items:['a',id,'b'], at:'top' as const }));
+    const pieces = fillSurfaces(map, requests, seed, 80);
+    const verify = (additions: MapObject[]) => {
+      const sets = hosts.map(id=>additions.filter(p=>p.parentId===id));
+      expect(sets.some(items=>items.length>=3)).toBe(true);
+      for (const items of sets) {
+        const ids = items.map(p => p.assetId === 'other' ? 'first' : p.assetId);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+    };
+    verify(pieces);
+    verify(shuffleDressing({...map,objects:[...map.objects, ...pieces]},seed+14).filter(isAutomaticDetail));
+  }
+});
+
+it('treats the aligned outlines of two shipped mount variants as one choice on the same display', () => {
+  const map = hall('work',6);
+  const variants = manduckSceneLibrary().filter(a=>['海军蓝遮阳渔夫帽','亚麻白遮阳帽'].includes(a.name));
+  expect(variants.length).toBe(2);
+  map.assets = [...assets, ...variants];
+  const ids = variants.map(a=>a.id);
+  const items = fillSurfaces(map, [plan(map, 'top', [...ids,'a','b'])], 42, 50);
+  const worn = items.filter(o=>ids.includes(o.assetId!));
+  expect(new Set(worn.map(o=>o.assetId)).size).toBe(2);
+  expect(new Set(worn.map(o=>o.parentId)).size).toBe(worn.length);
 });
 
 it('mixes distinct props locally across banks and adjoining zones, including after a redraw', () => {
@@ -734,6 +773,31 @@ it('distributes the offered set across long counters without filling the middle 
   expect(Math.max(...x)).toBeGreaterThan(4);
 });
 
+it('protects a reachable full-sized opening through additions, scaling and redraws',()=>{
+  const m=hall('cab');
+  const base=[[0,.45,0,4.4,.14,1.3],[0,1.95,0,4.4,.14,1.3],
+    [-2.16,0,0,.08,2,1.3],[2.16,0,0,.08,2,1.3],[0,.5,-.61,4.4,1.5,.08],
+    [-1.57,.59,-.02,1.1,.98,1.08],[.67,.59,-.01,1.3,.96,1.13]];
+  const cab=asset('cab',base,['role-screen','carry-inside','stocked']);
+  const body=inspectModelSpace(cab.modelJson);
+  const room=displayReserve(body,[1,1,1],'inside')!;
+  expect(room.min[1]).toBeCloseTo(.59);
+  expect(room.max[0]-room.min[0]).toBeGreaterThanOrEqual(1);
+  expect(room.max[0]).toBeLessThanOrEqual(.02);
+  expect(displayReserve(body,[.65,1,1],'inside')).toBeUndefined();
+  const sealed=asset('sealed',[...base,[0,0,.64,4.4,1.91,.04]]);
+  expect(displayReserve(inspectModelSpace(sealed.modelJson),[1,1,1],'inside')).toBeUndefined();
+  m.assets=[...assets,cab];
+  for(const seed of [31,76,1047]){
+    const placed=fillSurfaces(m,[plan(m,'inside',['a','b'])],seed,20);
+    const after=shuffleDressing({...m,objects:[...m.objects,...placed]},seed+7);
+    expect(placed.length).toBeGreaterThan(0);
+    for(const p of [...placed,...after.filter(isAutomaticDetail)]) {
+      expect(p.transform.position[0]).toBeGreaterThan(1.32);
+    }
+  }
+});
+
 it('shares an approved assortment between real shelf tiers without stocking the cap or every bay', () => {
   const m = hall('shelves', 4);
   const shelving = (id: string, shelves: number[]) =>
@@ -743,22 +807,22 @@ it('shares an approved assortment between real shelf tiers without stocking the 
       [1.55, 0, 0, 0.1, 2.6, 1.15],
       [0, 0, -0.63, 3, 2.6, 0.12],
     ], ['role-screen', 'carry-inside']);
-  m.assets = [...assets, shelving('shelves', [0.1, 1.3, 2.5])];
-  const stock = (limit: number) => fillSurfaces(m, [plan(m, 'inside')], 483, limit);
+  const extra = asset('c', [[0,0,0,.28,.18,.31],[.05,.18,0,.13,.22,.2]]);
+  m.assets = [...assets, extra, shelving('shelves', [0.1, 1.3, 2.5])];
+  const stock = (limit: number) => fillSurfaces(m, [plan(m, 'inside', ['a', 'b', 'c'])], 483, limit);
   const drawn = stock(30);
   const filled = new Set(drawn.map(o => o.parentId));
   expect(filled.size).toBeGreaterThanOrEqual(2);
   expect(filled.size).toBeLessThan(4);
   for (const key of filled) {
     const goods = drawn.filter(o => o.parentId === key);
-    expect(goods.length).toBeGreaterThanOrEqual(3);
-    expect(new Set(goods.map(o => o.assetId))).toEqual(new Set(['a', 'b']));
+    expect(goods).toHaveLength(3);
+    expect(new Set(goods.map(o => o.assetId))).toEqual(new Set(['a', 'b', 'c']));
     expect(new Set(goods.map(o => o.transform.position[1].toFixed(1)))).toEqual(new Set(['0.2', '1.4']));
-    expect(goods.length).toBeLessThanOrEqual(4);
   }
   expect(pose(stock(30))).toEqual(pose(drawn));
   expect(stock(1)).toHaveLength(1);
-  m.assets = [...assets, shelving('shelves', [0.1, 0.19, 2.5])];
+  m.assets = [...assets, extra, shelving('shelves', [0.1, 0.19, 2.5])];
   expect(stock(30).length).toBeLessThanOrEqual(3);
 });
 
