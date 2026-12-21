@@ -5,7 +5,7 @@ import { assetKit } from '../src/shared/mapAssetMetadata';
 import { matchStructureKit, structureKits } from '../src/shared/structureKit';
 import { MapStore } from '../src/server/mapStore';
 import { libraryIndex, selectSceneAssets } from '../src/server/manduckSelection';
-import { buildMapCodePlannerSystemPrompt } from '../src/server/mapCodePlanner';
+import { buildMapCodePlannerSystemPrompt, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { createEmptyMap } from '../src/shared/map';
 import { carrierModelHint } from '../src/server/manduckDressing';
 import { manduckSceneLibrary } from '../src/server/manduckLibrary';
@@ -19,6 +19,34 @@ describe('read-only scene library', () => {
     expect(selectSceneAssets(assets,true,'双鹅在台上说相声',brief)).toContain(pair);
     expect(selectSceneAssets(assets,true,'胶片首映礼',brief)).not.toContain(pair);
     expect(selectSceneAssets(assets,true,'音乐教室')).not.toContain(pair);
+  });
+
+  it('uses an exact approved prop without buying a model or guessing a lookalike after the cap',async()=>{
+    const size:[number,number,number]=[60,13.5,28.32];
+    const room=createEmptyMap('归还处','test',size,'voxel','indoor',size);
+    const lamp=assets.find(a=>a.name==='声部壁灯')!;
+    const run=(label:string, width=2.8, reuse=true, enabled=true, n=1)=>{
+      const code=`function plan(api){
+        api.requireAsset({key:'lights',name:'${label}',prompt:'双管灯，黄铜框',role:'decor',
+          dimensions:[${width},1.58,.46],tags:['wall-mounted','role-detail'],variants:${n}});
+        const f=api.wallFrame('north',2,2,.03);
+        api.place({assetId:api.asset('lights'),position:f.point,facing:{direction:f.inward}});
+      }`;
+      return generateMapCodeSuggestion('归还处',room,[{...lamp,libraryMetadata:{...lamp.libraryMetadata!,enabled}}],{
+        gameplayProfile:'manduck',promptMode:'main',scope:'scene',revisionMode:'first-pass',maxNewAssets:0,minNewAssets:0,
+        reuseExistingAssets:reuse,levelDesign:'制作单件',approvedCode:code,
+        createAsset:async()=>{throw new Error('unexpected paid request')},
+        fetchImpl:async()=>{throw new Error('unexpected planning')}
+      });
+    };
+    const placed=await run('声部壁灯');
+    expect(placed.generatedAssets).toHaveLength(0);
+    expect(placed.operations.some(o=>o.type==='object.add'&&o.object.assetId===lamp.id)).toBe(true);
+    expect(placed.diagnostics?.some(d=>d.message.includes('同名同尺寸'))).toBe(true);
+    for(const p of [run('华丽声部壁灯'),run('声部壁灯',6),run('声部壁灯',2.8,false),
+        run('声部壁灯',2.8,true,false),run('声部壁灯',2.8,true,true,2)]) {
+      expect((await p).operations.some(o=>o.type==='object.add'&&o.object.assetId===lamp.id)).toBe(false);
+    }
   });
 
   it('retrieves finished small props by use and exact name without leaking them into unrelated scenes',()=>{
