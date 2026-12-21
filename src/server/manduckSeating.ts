@@ -182,3 +182,62 @@ export function seatingBlock(
     if (admit(seats, work)) return { seats, work, rows: p.rows, columns: p.columns.length };
   }
 }
+
+// Lay out complete, mirrored banks on concentric arcs. Distances are measured
+// from the actual focal point, even when the stage is off the room axes.
+// Admission can reserve space, so only call it for complete proposals.
+export function fanBlock(
+  zone: ManduckZone, [w,h,d]: Vec3, limit: number, focus: [number,number],
+  legal: (box: FloorBox, height: number, approach: boolean) => boolean,
+  admit: (seats: FloorBox[], work: FloorBox[]) => boolean
+) {
+  const [fx,fz]=focus;
+  const distance=Math.hypot(fx-zone.x,fz-zone.z);
+  if (distance<.05 || limit<4 || !Number.isFinite(distance)) return;
+  const ux=(fx-zone.x)/distance, uz=(fz-zone.z)/distance;
+  const alongZ=Math.abs(uz)>=Math.abs(ux);
+  const half=(alongZ ? zone.depth : zone.width)/2;
+  const breadth=alongZ ? zone.width : zone.depth;
+  const sign=Math.sign(alongZ ? uz : ux);
+  const columns=Math.min(5,Math.floor(limit/4),Math.floor(breadth/(2*w)));
+  type Arc = {seats:(FloorBox & {yaw:number})[];work:FloorBox[];rows:number;columns:number};
+  const proposals:Arc[]=[];
+  const overlap=(a:FloorBox,b:FloorBox,pad=0)=>Math.abs(a.x-b.x)<a.dx+b.dx+pad && Math.abs(a.z-b.z)<a.dz+b.dz+pad;
+  const step=Math.max(.32,2*half/100);
+  for (let n=columns;n>0;n--) for (const aisle of [2,3.2,4.6]) {
+    const seats:Arc['seats']=[], work:FloorBox[]=[];
+    const cap=Math.min(9,Math.floor(limit/(2*n)));
+    let rows=0;
+    for (let r=Math.max(2,distance-half);r<=distance+half && rows<cap;r+=step) {
+      const start=seats.length;
+      for (let i=0;i<2*n;i++) {
+        const u=(i%2===0?1:-1)*((w+aisle)/2+Math.floor(i/2)*(w+Math.min(1.25,.24+d*.57)));
+        if (Math.abs(u)>.78*r) break;
+        const v=Math.sqrt(r*r-u*u);
+        const x=fx-ux*v+uz*u, z=fz-uz*v-ux*u;
+        const yaw=Math.atan2(fx-x,fz-z), a=Math.abs(Math.cos(yaw)), b=Math.abs(Math.sin(yaw));
+        const dx=(a*w+b*d)/2, dz=(a*d+b*w)/2;
+        const body={x,z,dx,dz,yaw};
+        // Reserve a human-width work strip beyond the conservative rotated
+        // bounds. Adjacent fronts may share open floor, never a solid body.
+        const front=alongZ ? {x,z:z+sign*(dz+.64),dx:Math.min(.8,dx),dz:.6}
+          : {x:x+sign*(dx+.64),z,dx:.6,dz:Math.min(.8,dz)};
+        if (!legal(body,h,false) || !legal(front,1.8,true) ||
+            seats.some(t=>overlap(t,body,.16)||overlap(t,front)) ||
+            work.some(t=>overlap(t,body))) break;
+        seats.push(body);
+        work.push(front);
+      }
+      if (seats.length-start!==2*n) {
+        seats.length=work.length=start;
+        continue;
+      }
+      rows++;
+      r+=d+1.2-step;
+    }
+    if (rows>=2) proposals.push({seats,work,rows,columns:2*n});
+  }
+  for (const layout of proposals.sort((a,b)=>b.seats.length-a.seats.length)) {
+    if (admit(layout.seats,layout.work)) return layout;
+  }
+}

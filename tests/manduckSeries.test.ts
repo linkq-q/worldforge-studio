@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { crossesFloorBox, furnishZone, type FloorBox } from '../src/server/manduckFurnish';
 import { compileManduckSpace } from '../src/server/manduckSpace';
-import { seatingBlock } from '../src/server/manduckSeating';
+import { fanBlock, seatingBlock } from '../src/server/manduckSeating';
 import type { ManduckZone } from '../src/shared/manduckPlan';
 import { createEmptyMap, type MapAsset } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
@@ -501,4 +501,60 @@ it('does not charge a row of small workstations as entire rooms when budgeting i
   const shelves = os.filter(o=>o.assetId==='rack');
   expect(shelves).toHaveLength(2);
   expect(shelves.every(o=>o.transform.position[2] > 12.5)).toBe(true);
+});
+
+it.each(['pew','bar'])('aims curved %s banks at the same real target with a clear centre and matched partners',id=>{
+  const group={pattern:'aisle',arc:true,series:true,face:'v',signature:id,count:14,
+    ...(id==='bar' ? {sets:[{host:id,companions:['chair']}]} : {items:[id]})};
+  const rows=run(group);
+  const hosts=rows(id);
+  expect(hosts.length).toBeGreaterThanOrEqual(8);
+  expect(hosts.length).toBeLessThanOrEqual(14);
+  expect(new Set(hosts.map(t=>t.transform.rotation[1].toFixed(2))).size).toBeGreaterThan(3);
+  const radii=new Set<number>();
+  for (const a of hosts) {
+    const [x,,z]=a.transform.position;
+    const yaw=a.transform.rotation[1];
+    const dx=18-x, dz=-z, dist=Math.hypot(dx,dz);
+    expect(Math.sin(yaw)).toBeCloseTo(dx/dist,3);
+    expect(Math.cos(yaw)).toBeCloseTo(dz/dist,3);
+    radii.add(Math.round(dist*100));
+    const side=(id==='pew'?2:1.5)*Math.abs(Math.sin(yaw))+(id==='pew'?.8:.9)*Math.abs(Math.cos(yaw));
+    expect(Math.abs(z)-side).toBeGreaterThan(.6);
+    if(id==='bar') {
+      const chairs=rows('chair').filter(c=>{
+        const [xx,,zz]=c.transform.position;
+        return Math.abs(xx-x+1.43*Math.sin(yaw))<.002 && Math.abs(zz-z+1.43*Math.cos(yaw))<.002;
+      });
+      expect(chairs).toHaveLength(1);
+      expect(chairs[0].transform.rotation[1]).toBeCloseTo(yaw);
+    }
+  }
+  expect(radii.size).toBeGreaterThanOrEqual(2);
+  if(id==='bar') expect(rows('chair')).toHaveLength(hosts.length);
+  expect(run(group)(id).map(t=>t.transform)).toEqual(hosts.map(t=>t.transform));
+});
+
+it('only admits a complete supported arc with its work strips, regardless of stage orientation',()=>{
+  const zone:ManduckZone={id:'q',name:'半环',x:2,z:1,y:0,width:28,depth:18,target:[4,15,0],cover:.24};
+  const target:[number,number]=[3,15];
+  const clear=(a:FloorBox)=>Math.abs(a.x-zone.x)+a.dx<=zone.width/2 &&
+    Math.abs(a.z-zone.z)+a.dz<=zone.depth/2 && Math.abs(a.z)>=a.dz+.6;
+  const overlap=(a:FloorBox,b:FloorBox)=>Math.abs(a.x-b.x)<a.dx+b.dx &&
+    Math.abs(a.z-b.z)<a.dz+b.dz;
+  const make=(ok:boolean)=>fanBlock(zone,[2.65,1.55,1.17],16,target,clear,()=>ok);
+  expect(make(false)).toBeUndefined();
+  const result=make(true)!;
+  expect(result.rows).toBeGreaterThanOrEqual(2);
+  expect(result.seats.length).toBeGreaterThanOrEqual(8);
+  expect(result.seats.length).toBe(result.work.length);
+  for (const a of result.seats) {
+    expect(clear(a)).toBe(true);
+    expect(result.work.some(b=>overlap(a,b))).toBe(false);
+    expect(result.seats.some(b=>a!==b && overlap(a,b))).toBe(false);
+    expect(Math.sin(a.yaw)).toBeCloseTo((target[0]-a.x)/Math.hypot(target[0]-a.x,target[1]-a.z));
+  }
+  expect(fanBlock(zone,[2,1,1],16,[zone.x,zone.z],clear,()=>true)).toBeUndefined();
+  expect(fanBlock(zone,[29,1,1],16,target,clear,()=>true)).toBeUndefined();
+  expect(fanBlock(zone,[2,1,1],3,target,clear,()=>true)).toBeUndefined();
 });

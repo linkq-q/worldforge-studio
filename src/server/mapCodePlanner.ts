@@ -992,8 +992,8 @@ async function generateMapCodeInner(
   const players=targetPlayers(options.playerCount);
   const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。低桌、空座和开放格可混入道具，另用有实心遮挡的柜背、货堆或摊背断视，约 1 米宽高，侧后留人能站和绕行的空位。'+
     (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
-    '从出生点的鸭子眼高看，近处左右有成组的框景，正前方能看清主角连同背景。远看要有够宽的一整块轮廓，主角小就用台座、背板或同色配套衬起来。'+
-    (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙只做一个视觉中心。门洞、窗组、招牌或壁画烘托主体，灯具作陪衬，检查从入口是否被挡。' : '');
+    '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
+    (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙用门窗、招牌或壁画交代各自的功能，灯具作陪衬。' : '');
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets) : [];
   const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
@@ -1115,7 +1115,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
       '第二段用 api.nest。主体可统一，附着物要有区别。按活动组合库存和主题新件，选几款形状有别、放在一起很自然的物品。陈列里要有中件和相近的空位，避免整片只放小摆饰。用户明确限制题材时服从。',
-      indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。主墙有大片空白时，给主角后方留一组高窗，或做一件远看能认的宽幅挂件（宽约主墙的1/4，高约墙高的1/4，深≤0.6米）。与主角上下错开。' : '',
+      indoorRoom ? '墙面服务分区。入口侧、工作面和休息区分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。主墙有大片空白时，给相邻活动留一组高窗，或做一件远看能认的宽幅挂件（宽约主墙的1/4，高约墙高的1/4，深≤0.6米）。不要挡住眼高的视线。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
       indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the fly-in openings and the undercroft usable. Design JSON:\n' + levelDesign : ''
@@ -4191,6 +4191,7 @@ function executeMapCodePlanInternal(
           key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
         }), {
           explicitCount: input.count !== undefined, space, upperDecks, workAreas:levelWork, large, limitRepeats:options.manduckIntent!==undefined,
+          arc:isManduckDraft && input.arc===true && input.pattern==='aisle',
           reserveSurface:activity?.reserveSurface, face, peer:otherFocus.get(input), around, views:islandViews.get(zone.id),
           arrivalYaw: isManduckDraft && !indoorRoom && options.automaticEndpoints ? entry?.yaw : undefined,
           cadence:isManduckDraft, along:along||undefined, grove,
@@ -4203,6 +4204,12 @@ function executeMapCodePlanInternal(
       }
       if (!upperDecks) furnished.push(...occupied.slice(reserved));
       stationCounts.set(zone.id,(stationCounts.get(zone.id)??0)+sites.filter(s=>!s.companion&&!s.backing).length);
+      if (isManduckDraft && input.arc === true) {
+        const row=sites.filter(s=>!s.companion && !s.backing);
+        const directions=new Set(row.map(s=>s.rotationY.toFixed(3))).size;
+        recordGenerationTrace('map.seating',{zone:zone.id,requested:'arc',count:row.length,directions,
+          layout:row.length===0?'omitted':directions>=2?'arc':'straight'});
+      }
       const original = sites.map(site=>site.assetId);
       const hosts = sites.map(({assetId,position,rotationY},index) => {
         const source=assetById.get(assetId);
@@ -6838,7 +6845,7 @@ Declare terrain and water before sampling candidate sites. Use api.environmentSa
 ## Landform and levels
 Shape the named landform before placing: canyon walls, cliffs, valleys, coasts, dunes and hills come from api.terrain or api.modifyTerrain, never surface paint or assets. preset:'plain' writes zero height before local grading. Choose a coherent cross-section for the theme. Shape connected playable districts, not just perimeter bumps or a single pit in an otherwise empty plane. Respect deliberately level sites. Use api.environmentSample to read the resulting heights. When the request names levels, make each climb legible: ${airborne ? 'a takeoff, an opening and a visible landing' : 'a route that climbs, a deck edge with a ramp, a switchback'}. Keep a canyon or valley's play area in its floor band, walls framing it as backdrop, the channel along the map's long side so both walls stay in frame.
 Before decorating, implement the route choice in the brief: a fast exposed line, a screened detour, where they reconnect and how a pursuer can cut across. A high route should reveal a destination but have a blind side and an escape. ${airborne ? 'Let the changing section show a chase choice, with open headroom on both sides.' : "Reserve each connector's full run plus clear landings before placing structures or props. Check intermediate terrain heights along and across ramps: keep the ground below the walking surface, including at terrace lips."} Color and frame entrances so a player can read the next move from eye level.
-Compose one focal landmark at the end of the main approach, with foreground detail and a framed middle ground. A large empty center needs an edge (water, planting, a deck) and a focal point; avoid a bare lawn or graded yard between props. Repeat props as deliberate rows, stalls or groves, not even sprinkles.
+${airborne ? 'Give each activity its own readable edge, sightline and scale. Trace a sequence, a shared working boundary or independent destinations as the brief suggests. Keep negative space useful.' : 'Compose one focal landmark at the end of the main approach, with foreground detail and a framed middle ground. A large empty center needs an edge (water, planting, a deck) and a focal point; avoid a bare lawn or graded yard between props. Repeat props as deliberate rows, stalls or groves, not even sprinkles.'}
 Route surfaces must contrast with the ground they cross; brick-paver for built plazas.
 
 Use shared helpers for repeated relations. Use api.sampleProbabilityField for vegetation and continuous variation, never a mandatory road or building rule. Generate-and-select is optional; choose spatially.
@@ -6860,13 +6867,13 @@ function placeTier(points, elevation, spec) {
 Use absolute Y (terrain:false), baseHeight + storyIndex * storyHeight. Vary outlines. Keep voids and access free of slabs. Reuse modules with fixed details.
 
 ## Settlement formation
-Let contours, shoreline and access shape connected neighborhoods. Changing a grid position by a small random offset does not change topology; sample safe ground and provide plausible crossings. Keep alleys and street widths proportionate to buildings. Use the urban morphology contract below; do not flatten the whole site to fit a grid.
+Let contours, shoreline and access shape connected neighborhoods. Changing a grid position by a small random offset does not change topology; sample safe ground and provide plausible crossings. Keep alleys and street widths proportionate to buildings. Do not flatten the whole site to fit a grid.
 
 ## Ground cover
 Use terrain/surface/grass/water APIs for continuous cover (snow, sand, mud, grass and similar effects), never model assets or tiled blocks, slabs or blankets. Use surface:'snow' for snowfields, ski routes and drifts; its renderer supplies thickness. Assets represent separate objects. Use supported API values.
 Where grass belongs, first cover broad suitable ground with habitat-aware layers, then add smaller overlapping patches. Vary height, density and flower mix. Keep paving, rock, water and paths legible.
 
-${URBAN_LAYOUT_CONTRACT}
+${airborne ? '' : URBAN_LAYOUT_CONTRACT}
 
 The sandbox exposes exactly these WorldForge API keys and any additional modules documented below:
 - Data: api.seed, api.bounds.
@@ -7065,7 +7072,8 @@ function buildIndoorMapCodePlannerSystemPrompt(
   airborne = false
 ): string {
   const room = requireIndoorRoom(map.room);
-  const supplied = airborne && requestMode === 'generate' && assets.some(a => !assetKit(a) && a.tags?.includes('stocked'));
+  const initialRoom = airborne && requestMode === 'generate';
+  const supplied = initialRoom && assets.some(a => !assetKit(a) && a.tags?.includes('stocked'));
   const buildAdvice = supplied
     ? 'Use matching stocked furniture first. Reuse the same handle for a coherent row. It includes alternate arrangements and a few movable accessories. Never add stocked to a new requirement. Count only gaps in the catalogue toward the new build budget. Keep the name and dimensions of reused assets.'
     : `For this room size, aim for about ${indoorAssetTargetCount(map, minNewAssets, maxNewAssets)} useful reusable families.`;
@@ -7078,7 +7086,7 @@ function buildIndoorMapCodePlannerSystemPrompt(
 ${CODE_ASSET_LIGHT_CONTRACT}
 ${CODE_ASSET_PROMPT_CONTRACT}
 
-${CODE_ACTIVITY_CONTRACT(true)}
+${initialRoom ? '' : CODE_ACTIVITY_CONTRACT(true)}
 
 ## Output contract
 Return only one synchronous JavaScript function: function plan(api) { ... }.
@@ -7113,21 +7121,21 @@ Use existing reusable IDs exactly as listed; never invent an asset ID. Do not ge
 
 ## Indoor composition philosophy
 Plan two conceptual passes inside this one program:
-1. Establish entrance/daylight fixtures, primary activity groups, service/storage furniture and one readable focal relationship.
+1. Establish entrance/daylight fixtures, primary activity groups, service/storage furniture and ${initialRoom ? 'their working edges' : 'one readable focal relationship'}.
 2. Add restrained lighting and decor only after function and circulation are clear.
-Build relationships rather than scattering props: desk+chair facing a board, dining chairs around a table, sofas around a focal table, checkout counter plus queue clearance, or workstations facing a shared screen.
+${initialRoom ? 'Keep the approaches to each activity readable. A user should be able to blend into a group or use a blind corner as well as hide on a surface.' : 'Build relationships rather than scattering props: desk+chair facing a board, dining chairs around a table, sofas around a focal table, checkout counter plus queue clearance, or workstations facing a shared screen.'}
 Keep a continuous route at least ${airborne ? 1.4 : 0.8} world units wide from every door into the primary activity area. Keep door clearance empty and preserve useful negative space.
 Scale repeated furniture counts to room area. Avoid piling everything at the center or lining every wall.
 Wall-mounted objects must use ${airborne && requestMode==='generate' ? 'api.hang or wallFrame' : 'wallFrame'}, ceiling objects must use ceilingPoint, and floor furniture must use roomPoint with height 0 unless intentionally supported above the floor.
 ${airborne ? `
 ## Section and functional floor plan
-Group complementary activities around a recognizable open hall. Give only the uses that need it a screened corner, side room, arch or service window; preserve at least 1.4 m clear at openings. A change in lighting or furniture orientation can mark a shared edge without empty gaps. Use one consistent facade direction per group.
+Connect the planned activities at their working boundaries. Give only the uses that need it a screened corner, side room, arch or service window; preserve at least 1.4 m clear at openings. A change in lighting or furniture orientation can mark a shared edge without empty gaps. Use one consistent facade direction per group.
 A gallery is optional; prefer a useful activity with a view across a tall room. For a planned upper zone use api.gallery({zone:'upperZoneId',form:'L',openTo:'lowerZoneId'}) before api.compose. It builds one editable deck at the exact zone height, fits wall cuts and keeps the watch point. Use L for a side workshop, U for two wings overlooking a lower focal activity, or form:'straight' (omit openTo) for a simple balcony. L/U require a distinct lower activity to face; reserve about 10 × 8 m or more. Don't lay another deck or rails across the open bay. Use the same zone ID to compose upstairs facilities, with their own signature. Leave 2.2 m clear above and below. Only for a custom profile use api.foundation({name,shape:'polygon',support:'deck',position:[x,topY,z],points:[[dx,dz],...],thickness:0.3,posts:'none'}) instead. Points are offsets. Keep an open landing.`
     : indoorVerticalityContract(room)}
-## Shared helpers
+${initialRoom ? '' : `## Shared helpers
 Constants: api.TAU, api.PHI, api.seed, api.bounds, api.room.
 Math/layout: api.clamp, api.lerp, api.remap, api.smoothstep, api.random, api.rotate2D, api.distance2D, api.faceYaw, api.tangentYaw, api.gridPoints, api.circlePoint, api.linePoint.
-Refine: api.move({objectId,position?,rotationY?,scale?}); api.removeObject(objectId); api.noChange(reason). These are available only during refinement and reject locked objects. noChange is exclusive: use it only when no operation is needed.
+Refine: api.move({objectId,position?,rotationY?,scale?}); api.removeObject(objectId); api.noChange(reason). These are available only during refinement and reject locked objects. noChange is exclusive: use it only when no operation is needed.`}
 
 ## Final self-check
 1. Exactly one function named plan and no Markdown.

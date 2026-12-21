@@ -10,11 +10,12 @@ import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type
 import { groveGround, groveSites, type GroveLine, type GroveTrunk } from './manduckGrove';
 import { fieldRow, streetAxes, streetFronts, surfaceAxes, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
-import { seatingBlock, seatingWing } from './manduckSeating';
+import { fanBlock, seatingBlock, seatingWing } from './manduckSeating';
 
 type Point = [number, number];
 interface PlacementChecks {
   face?: Point;
+  arc?: boolean;
   peer?: Point;
   around?: FloorBox;
   views?: [Point,Point][];
@@ -35,6 +36,7 @@ interface PlacementChecks {
 export interface FurnishInput {
   zone: string;
   face?: string;
+  arc?: boolean;
   along?: string;
   around?: string;
   pattern?: 'stall' | 'aisle' | 'yard' | 'island' | 'wall' | 'street' | 'field' | 'grove';
@@ -954,21 +956,33 @@ function solveZone(
       const extra = chair ? cd + .24 : 0;
       // Project a desk and its rear seat as a single footprint. The free
       // aisle belongs to the pair. Splitting it afterwards cannot occupy it.
-      const part = (b:FloorBox, offset:number, width:number, depth:number):FloorBox => alongX
-        ? { x:b.x, z:b.z + offset * directed.sign, dx:width/2, dz:depth/2 }
-        : { x:b.x + offset * directed.sign, z:b.z, dx:depth/2, dz:width/2 };
-      const block = (lead.fixed && yaw !== 0 || assigned.length && !chair) ? undefined :
-        seatingBlock(zone, [Math.max(w,cw),Math.max(h,ch),d+extra],
-          Math.min(limit,lead.remaining??limit,chair?.remaining??limit), directed,
-          (b,height,work) => clear(b.x,b.z,b.dx,b.dz,height,work?'approach':'singleRow'),admit);
+      const fixed = lead.fixed || chair?.fixed;
+      const dimensions:Vec3=[Math.max(w,cw),Math.max(h,ch),d+extra];
+      const count=Math.min(limit,lead.remaining??limit,chair?.remaining??limit);
+      const legal=(b:FloorBox,height:number,work:boolean)=>clear(b.x,b.z,b.dx,b.dz,height,work?'approach':'singleRow');
+      const missing=assigned.length && !chair;
+      const fan=checks?.arc && target && !fixed && !missing
+        ? fanBlock(zone,dimensions,count,target,legal,admit) : undefined;
+      if (checks?.arc && !fan) notes.push('弧形组无法完整落位，保留朝向改试直排');
+      const block=fan ?? ((lead.fixed && yaw !== 0 || missing) ? undefined :
+        seatingBlock(zone,dimensions,count,directed,legal,admit));
       if (block) {
         for (const b of block.seats) {
-          add(lead, part(b,-extra/2,w,d), yaw);
-          if (chair) add(chair, part(b,(d+.24)/2,cw,cd), yaw);
+          const angle='yaw' in b && typeof b.yaw==='number' ? b.yaw : yaw;
+          const sn=fan ? Math.sin(angle) : alongX ? 0 : -directed.sign;
+          const cs=fan ? Math.cos(angle) : alongX ? -directed.sign : 0;
+          const part=(offset:number,width:number,depth:number):FloorBox=>({
+            x:b.x+sn*offset,z:b.z+cs*offset,
+            dx:(Math.abs(cs)*width+Math.abs(sn)*depth)/2,
+            dz:(Math.abs(sn)*width+Math.abs(cs)*depth)/2
+          });
+          add(lead,part(extra/2,w,d),angle);
+          if (chair) add(chair,part(-(d+.24)/2,cw,cd),angle);
         }
         for (const w of block.work) { workspaces.push(w); reserveWork?.(w); }
         if (!chair && sides.length) for (const b of block.seats) {
-          const slot = sideSlots(b,lead.assetId,yaw+Math.PI/2,1,yaw)[0];
+          const angle='yaw' in b && typeof b.yaw==='number' ? b.yaw : yaw;
+          const slot = sideSlots(b,lead.assetId,angle+Math.PI/2,1,angle)[0];
           if (slot && admit([slot.box])) add(slot.item,slot.box,slot.angle);
         }
         placePortals();

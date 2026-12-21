@@ -40,7 +40,15 @@ it.each(['indoor', 'outdoor'] as const)(
     expect(calls[0].messages[1].content).toContain(sceneMode);
     expect(calls[1].messages[1].content).toContain(brief);
     const layout=calls[1].messages.map(m=>m.content).join('');
+    const concept = calls[0].messages.map(m=>m.content).join('');
+    for (const prompt of [concept,layout]) {
+      expect(prompt).toContain('多个活动中心');
+      expect(prompt).not.toMatch(/主墙只做一个视觉中心|一个围观焦点|正前方能看清主角|入口看见一个有辨识度的主轮廓/);
+    }
     expect(layout).toContain('主角连同背景');
+    expect(concept).toContain('扇形');
+    // A legacy prose brief has no zone IDs to aim at.
+    expect(layout).not.toContain('arc:true');
     expect(layout.includes('主墙')).toBe(sceneMode==='indoor');
     expect(layout.includes('闭合门扇')).toBe(sceneMode==='indoor');
     expect(calls[1].messages[0].content).toContain('api.cluster');
