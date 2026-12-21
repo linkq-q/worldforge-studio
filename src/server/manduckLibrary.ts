@@ -5,6 +5,13 @@ import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 
 let cached: Map<string, MapAsset> | undefined;
 const legacy = new Map<string, MapAsset>();
+let stockRevision: Record<string,MapAsset> | undefined;
+function stockedDisplays() {
+  if (stockRevision) return stockRevision;
+  const bytes=readFileSync(new URL('../../assets/manduck/displays-v2.json.gz', import.meta.url));
+  stockRevision=JSON.parse(gunzipSync(bytes).toString('utf8')) as Record<string,MapAsset>;
+  return stockRevision;
+}
 function catalog() {
   if (cached) return cached;
   const compressed = readFileSync(new URL('../../assets/manduck/scene-v1.json.gz', import.meta.url));
@@ -22,15 +29,19 @@ function catalog() {
   const revised: Record<string, MapAsset> = JSON.parse(gunzipSync(modules).toString('utf8'));
   const flights = readFileSync(new URL('../../assets/manduck/gallery-v3.json.gz', import.meta.url));
   const landings: Record<string, MapAsset> = JSON.parse(gunzipSync(flights).toString('utf8'));
-  cached = new Map(assets.map(original => {
+  const revisions=[revised,landings,stockedDisplays()];
+  const entries = assets.map(original => {
     let a=original;
-    for (const update of [revised, landings]) {
+    for (const update of revisions) {
       if (!update[a.id]) continue;
       legacy.set(a.id,a);
       a=update[a.id];
     }
-    return [a.id,a];
-  }));
+    return [a.id,a] as const;
+  });
+  if (new Set(entries.map(([id])=>id.slice(6,14))).size!==entries.length)
+    throw Error('manduck_library_short_id_collision');
+  cached = new Map(entries);
   return cached;
 }
 
@@ -42,8 +53,15 @@ function arrangements() {
   if (displaySets) return displaySets;
   const bytes = readFileSync(new URL('../../assets/manduck/display-sets-v1.json.gz', import.meta.url));
   const data: {assets:MapAsset[]; sets:Record<string,SetIds>} = JSON.parse(gunzipSync(bytes).toString('utf8'));
+  // Retain every original variation by ID. Only the current frames and
+  // variations take part in new layouts. Loose items are version-independent.
+  const changes=stockedDisplays();
+  const upgrade=(id:string)=>changes[id]?.id ?? id;
+  const original=data.assets.slice();
+  for (const asset of original) if (changes[asset.id]) data.assets.push(changes[asset.id]);
   const assets = new Map(data.assets.map(a=>[a.id,a]));
-  const sets = new Map(Object.entries(data.sets));
+  const sets = new Map(Object.entries(data.sets).map(([base,{versions,loose}])=>
+    [upgrade(base),{versions:versions.map(upgrade),loose}] as const));
   if (assets.size!==data.assets.length || data.assets.some(a=>a.libraryId!==MANDUCK_SCENE_LIBRARY || !a.modelJson ||
     catalog().has(a.id) || legacy.has(a.id))) throw Error('manduck_display_collision');
   for (const [base,ids] of sets) {

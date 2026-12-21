@@ -39,7 +39,7 @@ export function carrierModelHint(tags: readonly string[]) {
     surface
       ? [
           supports.includes('inside')
-            ? 'For open display storage, distribute varied built-in clusters across several bays or tiers, with different silhouettes.'
+            ? 'Distribute built-in groups across several bays. Fit each group to the shelf\'s clear height. Use tall upright items or natural stacks in high bays, low objects on shallow tiers. Vary silhouettes and leave local gaps.'
             : 'On working surfaces, group varied built-in tools near the back or side.',
           'Leave a continuous free patch reachable from the front at hand height. Respect empty or explicitly counted designs.'
         ].join(' ')

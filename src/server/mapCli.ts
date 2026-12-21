@@ -12,7 +12,7 @@ import {
 } from '../shared/map';
 import type { Vec3 } from '../shared/protocol';
 import type { MapOperation, MapTransactionSource } from '../shared/mapOperations';
-import { createLibraryAsset, libraryAssetBrief, type LibrarySpec } from './manduckLibraryBuild';
+import { createLibraryAsset, libraryAssetBrief, packLibraryShelf, type LibrarySpec } from './manduckLibraryBuild';
 import { generateModel } from './modelApi';
 import { MapStore, mapEditorCliManifest } from './mapStore';
 import { terrainCapabilitySummary } from '../shared/terrainGeneration';
@@ -183,6 +183,15 @@ async function main(): Promise<void> {
 
   if (command === 'list-assets') {
     print({ assets: await store.listAssets() });
+    return;
+  }
+
+  if (command === 'pack-library-shelf') {
+    const file=required(args,'out');
+    const input=JSON.parse(await readFile(required(args,'file'),'utf8'));
+    const pack=packLibraryShelf(input);
+    await writeFile(file,JSON.stringify(pack),{flag:'wx'});
+    print({file,name:pack.assets[0].name,id:pack.assets[0].id});
     return;
   }
 

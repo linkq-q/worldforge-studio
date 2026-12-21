@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -162,3 +164,21 @@ it('redraws extras on their original display when the sampled neighbour has a di
     }
   }
 },15000);
+
+it('keeps older frames and variants resolvable while the planner only sees upgraded frames',()=>{
+  const stock=JSON.parse(gunzipSync(readFileSync(new URL('../assets/manduck/displays-v1.json.gz',import.meta.url))).toString()).assets;
+  const old=JSON.parse(gunzipSync(readFileSync(new URL('../assets/manduck/display-sets-v1.json.gz',import.meta.url))).toString()).sets;
+  const current=manduckSceneLibrary().filter(t=>t.tags?.includes('stocked'));
+  expect(current).toHaveLength(stock.length);
+  for (const a of stock) {
+    const next=current.find(t=>t.name===a.name)!;
+    expect(next).toBeDefined();
+    expect(next.id).not.toBe(a.id);
+    const versions=bundledDisplaySet(next.id)!.versions.map(t=>t.id);
+    expect(bundledSceneAsset(a.id)?.modelJson).toEqual(a.modelJson);
+    for (const id of old[a.id].versions) {
+      expect(bundledSceneAsset(id)?.id).toBe(id);
+      expect(versions).not.toContain(id);
+    }
+  }
+});

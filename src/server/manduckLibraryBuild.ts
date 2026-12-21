@@ -3,6 +3,7 @@ import { normalizeAssetLibrary, normalizeAssetLibraryMetadata, type AssetLibrary
 import { assetFootprintRadius, assetSizeClass } from '../shared/mapAssetMetadata';
 import { buildModelColliderPlan, inspectModelSpace } from '../shared/modelBounds';
 import type { Vec3 } from '../shared/protocol';
+import { arrangeShelfStock } from './manduckShelves';
 import { generateModel, type ModelApiOptions } from './modelApi';
 
 export interface LibrarySpec {
@@ -21,7 +22,7 @@ export function libraryAssetBrief(spec: LibrarySpec) {
   return [
     name + '。宽×高×深约 ' + size.join('×') + ' 米。' + prompt,
     '单件体素地图资产，按题目分色，正背面完整。按实际材料分组，木、布、金属只写 base，不指定贴图或变体。',
-    slot === 'inside' ? '主体为正面敞开的分层陈列。空位融在货物之间，保留连续层板。' :
+    slot === 'inside' ? '按物品的真实摆法分配层板净高。高格以立放的高件、成组器具或自然叠放为主，矮件集中在矮格。柜内保留可见的背板和局部空位，连续层板前沿可接近。' :
       slot === 'top' ? '台面有在用的物品，留一块可从前侧接近的连续平面。' : '',
     slot !== 'plain' && size[0] >= 2.5 && size[2] >= 1.22
       ? '在伸手够得着的高度，留一处宽深各 1.1 米、上方净高至少 1.1 米的空位，足以藏下普通伪装。不可用大空格代替陈列。' : ''
@@ -66,6 +67,18 @@ export function packLibraryModel(spec: LibrarySpec, source: unknown): AssetLibra
       colliderPlan, footprintRadius, sizeClass, createdAt:0, updatedAt:0,
       libraryMetadata:normalizeAssetLibraryMetadata({tags, recommendedScale:1, recommendedSizeClass:sizeClass}) }]
   };
+}
+
+// Artist tooling only. Reuse a reviewed shell and reviewed product models.
+export function packLibraryShelf(recipe: Parameters<typeof arrangeShelfStock>[0] & {use:string;seed:number}) {
+  if (!recipe?.frame?.name?.trim() || !Array.isArray(recipe.frame.nodes) ||
+      !Array.isArray(recipe.boards) || !recipe.boards.length ||
+      !Array.isArray(recipe.goods) || !recipe.goods.length || !Number.isSafeInteger(recipe.seed) ||
+      typeof recipe.use!=='string' || !/^[a-z][a-z0-9-]{0,28}$/.test(recipe.use)) throw Error('invalid_shelf_recipe');
+  const {model}=arrangeShelfStock(recipe,recipe.seed);
+  const b=inspectModelSpace(model).localBounds!;
+  const size:Vec3=[b.max[0]-b.min[0],b.max[1]-b.min[1],b.max[2]-b.min[2]];
+  return packLibraryModel({name:model.name,prompt:'',size,slot:'inside',use:recipe.use},model);
 }
 
 export async function createLibraryAsset(spec: LibrarySpec, options: Pick<ModelApiOptions,'apiBase'|'fetchImpl'|'signal'> = {}) {
