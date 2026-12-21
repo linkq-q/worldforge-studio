@@ -13,8 +13,12 @@ function exterior(a:MapAsset) {
   return a.tags?.includes('exterior');
 }
 
+function insideBuilding(a:MapAsset) {
+  return a.tags?.includes('interior') && a.tags.includes('use-architecture');
+}
+
 function title(asset: MapAsset) {
-  if (exterior(asset)) return asset.name.split('·').at(-1)!.trim();
+  if (exterior(asset) || asset.tags?.includes('building')) return asset.name.split('·').at(-1)!.trim();
   return asset.name
     .split(/[\/｜]/)
     .at(-1)!
@@ -30,7 +34,8 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false) {
   const names = new Map<string, Set<string>>();
   const displays = new Map<string, string>();
   for (const a of assets) {
-    if (!sceneEntry(a) || assetKit(a) || (exterior(a) ? indoor : assetSpatialRole(a)==='structure')) continue;
+    if (!sceneEntry(a) || assetKit(a) || (!indoor && insideBuilding(a)) ||
+        (exterior(a) ? indoor : assetSpatialRole(a)==='structure')) continue;
     const key = family(a);
     const values = names.get(key) ?? new Set<string>();
     const label = title(a);
@@ -99,7 +104,7 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
         (exterior(a) ? indoor : role === 'structure' && !entrance) ||
         role === 'terrain' ||
         tags.includes('place-ceiling') ||
-        (!indoor && tags.includes('place-wall'))
+        (!indoor && (tags.includes('place-wall') || insideBuilding(a)))
       )
         return [];
       const label = entrance ? a.name : title(a),

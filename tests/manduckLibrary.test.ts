@@ -21,6 +21,19 @@ describe('read-only scene library', () => {
     expect(selectSceneAssets(assets,true,'音乐教室')).not.toContain(pair);
   });
 
+  it('separates venue-specific facades from useful outside spans and matches by part name',()=>{
+    const inside=selectSceneAssets(assets,true,'两处售票亭，使用菱格高窗');
+    expect(inside.some(a=>a.name.includes('侧入售票亭'))).toBe(true);
+    expect(inside.some(a=>a.name.includes('菱格高窗'))).toBe(true);
+    const outside=selectSceneAssets(assets,false,'街头售票亭和棚子','{"stock":["architecture"]}');
+    expect(outside.some(a=>a.name.includes('侧入售票亭'))).toBe(false);
+    for (const key of ['锅炉房','蒸汽管廊','条纹连篷','扇贝凉棚','锯齿采光厂房','穿堂木仓','木船台']) {
+      const building=selectSceneAssets(assets,false,key).find(a=>a.name.includes(key));
+      expect(building?.tags).toContain('exterior');
+      expect(building!.colliderPlan.boxes.length).toBeGreaterThan(0);
+    }
+  });
+
   it('lists a small building family once per example and retrieves a playable part by its use',()=>{
     const indoor=libraryIndex(assets,true).find(row=>row[0]==='architecture')!;
     expect(indoor.slice(2)).toContain('朱漆短舞台');
