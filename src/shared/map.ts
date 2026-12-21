@@ -2260,7 +2260,7 @@ function displayCable(map: EditableMap, asset: MapAsset, t: WorldTransform) {
   return true;
 }
 
-function transformBounds(bounds: Aabb, transform: WorldTransform): Aabb {
+export function transformBounds(bounds: Aabb, transform: WorldTransform): Aabb {
   let result: Aabb | null = null;
   for (const corner of boundsCorners(bounds)) {
     result = includePoint(result, addVec3(transform.position, rotateEuler(mulVec3(transform.scale, corner), transform.rotation)));

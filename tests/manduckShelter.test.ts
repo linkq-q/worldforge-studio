@@ -92,6 +92,29 @@ it('gives every open bay a useful work station before packing one end of the blo
   expect(desks.length).toBeLessThanOrEqual(7);
 });
 
+it('checks the parts and collision volumes where a tall overhang crosses the open corner of a shelter', () => {
+  const map=createEmptyMap('市集','spec',[60,16,60],'voxel','outdoor');
+  const roof={...shelter(),name:'workshop'};
+  const sign={...model('sign',[],[[0,0,0,.4,5,.4],[0,5,0,4,.3,4]]),name:'shop'};
+  sign.colliderPlan.boxes = [{min:[-.2,0,-.2],max:[.2,5,.2]},{min:[-2,5,-2],max:[2,5.3,2]}];
+  map.assets=[roof,sign];
+  const [a,b] = map.objects = [createMapObject(roof.name,roof.id),createMapObject(sign.name,sign.id)];
+  a.transform.position=[0,.5,0];
+  a.heightMode=b.heightMode='fixed';
+  b.transform.rotation[1]=-.8;
+  const conflicts=(x:number)=>{
+    b.transform.position=[x,.5,0];
+    return lintMap(map,{simulateRepairs:false}).issues.filter(i=>i.code==='object.overlap');
+  };
+  expect(conflicts(11)).toHaveLength(0);
+  expect(conflicts(9)).toHaveLength(1);
+  sign.colliderPlan.boxes.push({min:[-1,3,-1],max:[1,5,1]});
+  expect(conflicts(11)).toHaveLength(1);
+  sign.colliderPlan.boxes.pop();
+  sign.modelJson=model('braced',[],[[0,0,0,.4,5,.4],[0,5,0,4,.3,4],[-1,3.5,1,1,1,1]]).modelJson;
+  expect(conflicts(11)).toHaveLength(1);
+});
+
 it('distinguishes the space below a canopy from an actual post or roof hit in the first-pass lint', () => {
   const map = createEmptyMap('作业场','spec',[60,16,60],'voxel','outdoor');
   const roof = { ...shelter(), name: 'workshop' };

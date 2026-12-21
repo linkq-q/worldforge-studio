@@ -11,7 +11,7 @@ import {
   type MapObject,
   type MapObjectAabb
 } from './map';
-import { shelterClearance } from './manduckShelter';
+import { separateCanopyParts, shelterClearance } from './manduckShelter';
 import { assetFootprintRadius } from './mapAssetMetadata';
 import { indoorSemanticDimensions, isCeilingMountedSemantic, isElevatedWallSemantic } from './indoorScale';
 import { evaluateIndoorLightCoverage } from './indoorLighting';
@@ -1123,6 +1123,7 @@ function lintOverlaps(
         if (reportedPairs.has(pairKey) || !isMeaningfulSolidOverlap(solidBounds[left], solidBounds[right], Boolean(room))) continue;
         if (below && (below(solidBounds[left].objectId, solidBounds[right]) ||
             below(solidBounds[right].objectId, solidBounds[left]))) continue;
+        if (!room && separateCanopyParts(workingMap,assets,solidBounds[left].objectId,solidBounds[right].objectId)) continue;
         overlap = [solidBounds[left], solidBounds[right]];
         break;
       }

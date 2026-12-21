@@ -1,4 +1,4 @@
-import { getObjectWorldTransforms, type EditableMap, type MapAsset, type MapObjectAabb, type WorldTransform } from './map';
+import { getMapObjectAabbs, getObjectWorldTransforms, transformBounds, type EditableMap, type MapAsset, type MapObjectAabb, type WorldTransform } from './map';
 import { inspectModelSpace } from './modelBounds';
 import { MANDUCK_STANDING } from './manduckGameplay';
 
@@ -68,4 +68,30 @@ export function shelterClearance(
     return !roof.some(b => !b.canopy && box.max[0] + gap > b.x-b.dx && box.min[0] - gap < b.x+b.dx &&
       box.max[2] + gap > b.z-b.dz && box.min[2] - gap < b.z+b.dz);
   };
+}
+
+// A tall neighbour can overhang the edge of a canopy without touching it.
+// Refine only an existing lint candidate. Check both visual parts and the
+// real collision volumes, including fallback colliders on imported models.
+export function separateCanopyParts(
+  map: EditableMap, assets: ReadonlyMap<string, MapAsset>, leftId: string, rightId: string
+) {
+  const left = map.objects.find(o=>o.id===leftId), right = map.objects.find(o=>o.id===rightId);
+  if (!left || !right || left.parentId || right.parentId || left.foundation || right.foundation) return false;
+  const a = left.assetId && assets.get(left.assetId), b = right.assetId && assets.get(right.assetId);
+  const open = (m: MapAsset) => m.tags?.includes('carry-under') || m.libraryMetadata?.tags?.includes('carry-under');
+  if (!a || !b || (!open(a) && !open(b))) return false;
+  const pair = { ...map, objects:[left,right], assets:[a,b] };
+  const worlds = getObjectWorldTransforms(pair), boxes = getMapObjectAabbs(pair);
+  const components = (id:string, model:MapAsset) => {
+    const world = worlds.get(id);
+    if (!world || world.rotation[0] || world.rotation[2]) return;
+    const colliders = boxes.filter(box=>box.objectId===id);
+    const { parts } = inspectModelSpace(model.modelJson);
+    if (!colliders.length || !parts.length || parts.length>2048) return;
+    return [...colliders, ...parts.map(p=>transformBounds(p,world))];
+  };
+  const l = components(leftId,a), r = components(rightId,b);
+  if (!l || !r || l.length*r.length>250000) return false;
+  return l.every(u => r.every(v => u.max.some((n,i)=> n+.02<v.min[i] || v.max[i]+.02<u.min[i])));
 }
