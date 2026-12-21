@@ -620,6 +620,37 @@ it('builds only the chosen extras, preserving the intended seating axis when its
   );
 });
 
+it('resolves a short library handle and preserves the cabinet and independent additions without any generation', async () => {
+  const m=hall('work',0);
+  const lib=manduckSceneLibrary();
+  const cabinet=lib.find(a=>a.tags?.includes('stocked') && a.tags?.includes('use-wardrobe') && a.tags?.includes('carry-inside'));
+  expect(cabinet).toBeDefined();
+  const before=structuredClone(cabinet);
+  const levelDesign=JSON.stringify({
+    idea:'散场领物',stock:['wardrobe'],
+    zones:[['q','领物',[-12,0,22,22],0,[4,3,0],22],['r','通廊',[12,0,22,22],0,[5,3,0],20]],
+    watch:[-22,0,-4],routes:[['one','fast','q','r'],['two','hide','q','r']]
+  });
+  let calls=0;
+  const all=[...assets,...lib];
+  const result=await generateMapCodeSuggestion('寄帽架',m,all,{
+    approvedCode:`function plan(api) {
+      const c=api.place({assetId:'@${cabinet!.id.slice(6,14)}',position:[-12,0,0]});
+      api.nest({host:c,at:'inside',items:['a','b']});
+    }`, levelDesign,reuseExistingAssets:true,gameplayProfile:'manduck',mode:'generate',promptMode:'main',
+    scope:'scene',revisionMode:'first-pass',legacyApis:false,spatialPolicy:'diagnose',
+    fetchImpl:async()=>{calls++;throw Error('unexpected planning');},
+    createAsset:async()=>{calls++;throw Error('unexpected generation');}
+  });
+  expect(calls).toBe(0);
+  expect(result.draftFallback).toBeUndefined();
+  const out=applyMapOperations({...m,assets:all},result.operations);
+  const host=out.objects.find(o=>o.assetId===cabinet?.id);
+  expect(host).toBeDefined();
+  expect(out.objects.some(o=>o.parentId===host!.id&&isAutomaticDetail(o))).toBe(true);
+  expect(cabinet).toEqual(before);
+});
+
 it('gives usable broad counters variety while preserving blank carriers on every reshuffle', () => {
   const m = hall('work', 8);
   m.assets = [...assets, asset('new', [[0, 0, 0, 0.31, 0.32, 0.31]])];

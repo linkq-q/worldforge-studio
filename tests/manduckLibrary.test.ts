@@ -5,6 +5,7 @@ import { assetKit } from '../src/shared/mapAssetMetadata';
 import { matchStructureKit, structureKits } from '../src/shared/structureKit';
 import { MapStore } from '../src/server/mapStore';
 import { libraryIndex, selectSceneAssets } from '../src/server/manduckSelection';
+import { carrierModelHint } from '../src/server/manduckDressing';
 import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
@@ -67,6 +68,31 @@ describe('read-only scene library', () => {
     const furniture = selectSceneAssets(assets, true, '古籍办公室', '早期的文字策划');
     expect(furniture.some((a) => a.name.includes('书桌'))).toBe(true);
     expect(furniture.some((a) => a.tags?.includes('place-water'))).toBe(false);
+  });
+  it('shows a furnished example in a fixed-size index and keeps unrelated stocked pieces out of a neutral brief', () => {
+    const displays = assets.filter(a => a.tags?.includes('stocked'));
+    expect(displays.length).toBeGreaterThan(3);
+    const label = (a:typeof assets[number]) => a.tags!.find(t=>t.startsWith('use-'))!.slice(4);
+    const index = libraryIndex(assets);
+    for (const key of new Set(displays.map(label))) {
+      const row = index.find(r=>r[0]===key)!;
+      expect(row.length).toBeLessThanOrEqual(6);
+      expect(displays.some(a=>label(a)===key && row.slice(2).includes(a.name))).toBe(true);
+    }
+    const rack = displays.find(a=>label(a)==='wardrobe')!;
+    expect(rack.tags).toContain('carry-inside');
+    expect(selectSceneAssets(assets,true,'寄帽架')).toContain(rack);
+    expect(selectSceneAssets(assets,true,'', '{"stock":["wardrobe"]}')).toContain(rack);
+    expect(selectSceneAssets(displays,true,'空旷的大厅', '{"stock":[]}')).not.toContain(rack);
+    expect(selectSceneAssets(displays,false,'岩壁下的荒地')).toHaveLength(0);
+  });
+  it('keeps openings usable without demanding an empty display or invented cargo on a seat', () => {
+    expect(carrierModelHint(['carry-inside'])).toMatch(/built-in/);
+    expect(carrierModelHint(['carry-top'])).toMatch(/free patch/);
+    expect(carrierModelHint(['carry-top','carry-seat'])).toContain('seat');
+    expect(carrierModelHint(['carry-head'])).toContain('No hats');
+    expect(carrierModelHint(['carry-under'])).not.toContain('built-in');
+    expect(carrierModelHint(['role-host'])).toBe('');
   });
   it('supplies real paired gallery parts, even when no custom asset library exists', () => {
     const kits = structureKits(assets);

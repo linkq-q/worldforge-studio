@@ -334,7 +334,7 @@ function solver(map: EditableMap, seed: number) {
       [ox, oy, oz] = world.position;
     const cos = Math.cos(world.rotation[1]),
       sin = Math.sin(world.rotation[1]);
-    const stocked = model.tags?.includes('stocked') === true;
+    const stocked = !!(model.tags?.includes('stocked') || model.libraryMetadata?.tags?.includes('stocked'));
     if (stocked && !reserves.has(host.id) && (info.at === 'inside' || info.at === 'top')) {
       reserves.set(host.id,displayReserve(g,world.scale,info.at));
     }

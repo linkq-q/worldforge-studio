@@ -6552,7 +6552,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       const {sizeClass,dimensions} = assetPlacementSize(asset);
       const actual = footprintClass(dimensions[0],dimensions[2]);
       const tags = withAssetSlots(asset, [...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])])
-        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted)/.test(t));
+        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted|stocked$)/.test(t));
       return JSON.stringify([byId.get(asset.id) ?? asset.id,asset.name,...dimensions.map(contextNumber),
         actual[0].toUpperCase(),sizeClass[0].toUpperCase(),Math.round(assetVisualDetail(asset).detail*3),...[...new Set(['role-'+assetSpatialRole(asset),...tags])]]);
     }
@@ -6567,7 +6567,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       for(const asset of list){
         const {dimensions}=assetPlacementSize(asset);
         const tags=[...new Set([...asset.tags??[],...asset.libraryMetadata?.tags??[]])].filter(t=>!t.startsWith('use-')&&!t.startsWith('role-')&&
-          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted)/.test(t)));
+          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted|stocked$)/.test(t)));
         rows.push(JSON.stringify([byId.get(asset.id)??asset.id,asset.name,...dimensions.map(contextNumber),
           Math.round(assetVisualDetail(asset).detail*3),...tags]));
       }

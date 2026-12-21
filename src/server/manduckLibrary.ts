@@ -9,7 +9,12 @@ function catalog() {
   if (cached) return cached;
   const compressed = readFileSync(new URL('../../assets/manduck/scene-v1.json.gz', import.meta.url));
   const { assets }: { assets: MapAsset[] } = JSON.parse(gunzipSync(compressed).toString('utf8'));
-  if (!assets.length || assets.some((a) => a.libraryId !== MANDUCK_SCENE_LIBRARY || !a.modelJson))
+  const displays = readFileSync(new URL('../../assets/manduck/displays-v1.json.gz', import.meta.url));
+  const stock: MapAsset[] = JSON.parse(gunzipSync(displays).toString('utf8')).assets;
+  if (!stock.length || !assets.length || !stock.every(a => a.tags?.includes('stocked')))
+    throw new Error('manduck_library_empty');
+  assets.push(...stock);
+  if (new Set(assets.map(a => a.id.slice(6, 14))).size !== assets.length || assets.some((a) => a.libraryId !== MANDUCK_SCENE_LIBRARY || !a.modelJson))
     throw new Error('manduck_library_invalid');
   // Workshop stair + railing modules in coordinated finishes. Replaced parts stay
   // addressable by their original IDs, outside the new-generation catalogue.

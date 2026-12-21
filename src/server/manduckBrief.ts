@@ -71,7 +71,7 @@ export function activityPlan(indoor: boolean) {
     'furnishing 给出候选[名称,宽,高,深]，mediumCandidates 是实测中件，uprightCandidates 是窄立面，availableModels 为其他候选。artistSizes 只补充美术指定的[名称,建议档,推荐宽,高,深]。库存缺什么，先用新建名额补本图特色建筑、生产装置和环境组，不跨题材凑数。'
   ];
   return [...common, ...(indoor ? [
-    '在入口、主场背景与侧厅选成组可读的墙饰。宽面大柜、长桌可与较小的同类成组。从远端也要认得主角，巨型主体应有宽沿或可利用的脚边。看清库存尺寸，远望的巨型道具用 api.place 的 dimensions 等比放大到预留空间，普通家具保持正常比例。勿把全套道具合在一件模型里。',
+    '在入口、主场背景与侧厅选成组可读的墙饰。宽面大柜、长桌可与较小的同类成组。从远端也要认得主角，巨型主体应有宽沿或可利用的脚边。看清库存尺寸，远望的巨型道具用 api.place 的 dimensions 等比放大到预留空间，普通家具保持正常比例。配套家具分别放置。',
     '在给定外壳内做一处通高主场和相通的侧厅。用 links 指定必要的开口、屏风或门，保留门窗；单层可用成组的中岛和柜面界定区域。组内共用一条轴，组间可以转向。面向来客的一侧看得见入口，服务侧有操作空间。',
     '参考工坊，底层陈设投影约占12–18%，繁忙处与安静处有差别。不要沿每面墙排满或压住厅心天光。按题材用地毯标出一两块接待、展陈或休息区，湿区和炉边留素地。灯光有明确来源。',
     '默认单层。只有需要独立活动的侧厅才设局部夹层，给出楼上实际工位与用途，不能只放一块空观景板或复制一楼。尽量靠墙并与下方同区，检查上下净高。上层须有工位纵深、落脚点和俯瞰对象，工具能让L形或U形工作翼露出中庭。从下层通向二楼要有一架宽楼梯，楼板一侧朝向开敞空间，预留约4米宽、层高1.7倍的进深及两端转身位，避开主角和主通道。'
@@ -102,6 +102,7 @@ export const moduleGuide = [
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
   '观众面向同一目标用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:20}。按规划件数与场地选短排模块（每段约宽3.2 × 深1.4米，前方+Z），同款多排多列，过半座位空着供变身，工具留通道。两个阵营各自面对并列目标时，同区在同一批 compose 里写两组，各用自己的 face。不要把整面看台做成一条长墙。',
   'pattern 可选 island 围合、wall 贴墙、stall 摊组、aisle 行列、yard 群落。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
+  '库存 stocked 表示自带固定陈列。优先按用途选，朝向活动区。整组不要反复复制同一套内饰，可搭配同类空架。用 api.nest 补不同轮廓的小物，保留前沿空位。',
   '家具定稿后声明小物 api.nest([{host:[桌ID,柜台ID],at:"top",items:[托盘ID,工具包ID,杯ID]},{host:连座ID,at:"seat",items:[随身物甲ID,随身物乙ID,随身物丙ID]}])。host 是款式ID或放置返回值，可用 zone 限区。同区全选用 {zone:"作业区ID",at:"under",items:[货筐ID,工具箱ID]}。成片同款主体共享同一候选池，给3–5款用途相容、轮廓不同的配件，兼顾大小。只给一款会稀疏点缀；无需逐件指定位置或重复ID。sets 的 goods:[商品ID,...] 可代替台面 nest。工具会成簇陈列，也会空出一端和部分同款。',
   '新载体 tags 加 carry-top 台面、carry-seat 座面、carry-inside 内槽或 carry-under 棚下，给对应 at 留真实水平面。可穿行建筑即使是地标也加 carry-under，给内部活动留出真实净空。用 compose 安排内部工位，under 配陈列，留中间过人。小装饰可 decor:true。车顶不放杂物。',
   '题面有成群站立的角色时，用单个或两三只一组的短模型，标 role-screen 和 standing-crowd，series:true 配 aisle 或 yard。工具会保留队形、略微错开站姿。有合适的头饰时角色另加 carry-head，留出扁平头顶并调用 api.nest({host:角色ID,at:"head",items:[配饰甲ID,配饰乙ID,配饰丙ID]})，工具只给部分角色佩戴。座椅和固定队列不标 standing-crowd。'

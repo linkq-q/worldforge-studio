@@ -21,22 +21,26 @@ function title(asset: MapAsset) {
 // order to make discovery, approval and final execution agree.
 export function libraryIndex(assets: readonly MapAsset[]) {
   const names = new Map<string, Set<string>>();
+  const displays = new Map<string, string>();
   for (const a of assets) {
     if (!sceneEntry(a) || assetKit(a) || assetSpatialRole(a) === 'structure') continue;
     const key = family(a);
     const values = names.get(key) ?? new Set<string>();
-    values.add(title(a));
+    const label = title(a);
+    values.add(label);
+    // One useful example in the existing four, even for a very large family.
+    if (a.tags?.includes('stocked') && (!displays.has(key) || label < displays.get(key)!))
+      displays.set(key, label);
     names.set(key, values);
   }
   return [...names]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => {
       const all = [...v].sort();
-      return [
-        k,
-        all.length,
-        ...Array.from({ length: Math.min(4, all.length) }, (_, j) => all[Math.floor((j * all.length) / 4)])
-      ];
+      const examples = Array.from({ length: Math.min(4, all.length) }, (_, j) => all[Math.floor((j * all.length) / 4)]);
+      const sample = displays.get(k);
+      if (sample && !examples.includes(sample)) examples[0] = sample;
+      return [k, all.length, ...examples];
     });
 }
 
@@ -99,11 +103,14 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
         role === 'seat' ||
         role === 'screen' ||
         tags.some((t) => t.startsWith('carry-') || t === 'wall-mounted');
-      if (k < 0 && !match && !portable) return [];
+      // Fully furnished stock carries a specific activity. An ordinary screen
+      // or table can cross themes more freely than the contents built into it.
+      const stocked = tags.includes('stocked');
+      if (k < 0 && !match && (!portable || stocked)) return [];
       if (indoor && tags.some((t) => t === 'place-soil' || t === 'place-water') && match === 0) return [];
       // Keep a neutral closed leaf available when the brief gives no style.
       const entryScore = entrance ? (tags.includes('entrance') ? 9 : 8) : 0;
-      const score = entryScore + match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
+      const score = entryScore + match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (stocked ? 2 : portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
       return [{ a, role, label, group, score, match, entrance }];
     })
     .sort((a, b) => b.score - a.score || a.a.id.localeCompare(b.a.id));

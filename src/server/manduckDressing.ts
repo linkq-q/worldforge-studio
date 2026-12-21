@@ -30,14 +30,16 @@ export function carrierModelHint(tags: readonly string[]) {
     top: 'a broad horizontal box worktop',
     seat: 'exposed box seat pads near sitting height',
     head: 'a bare box head per figure, named head_1, head_2 etc. No hats, crests or hair on top',
-    inside: 'a real flat recessed bottom with separate low edges',
+    inside: 'a real open recess with a continuous flat shelf and a clear front',
     under: 'an open central passage with usable side space under the canopy'
   };
-  return (
-    'Keep ' +
-    supports.map((k) => details[k]).join(' and ') +
-    ' clear for separate items. Do not fill those surfaces or close the opening with a solid box.'
-  );
+  const surface = supports.some(k => k === 'inside' || k === 'top');
+  return [
+    'Provide ' + supports.map(k => details[k]).join(' and ') + '.',
+    surface
+      ? 'If used for display or work, show a few varied built-in contents against the back or side. Leave a wide free patch reachable from the front for separate props. Respect empty or explicitly counted designs.'
+      : 'Keep those contact areas clear for independent items.'
+  ].join(' ');
 }
 export function surfaceFor(model: Source, at?: Slot): Slot | undefined {
   const tags = [...(model.tags ?? []), ...(model.libraryMetadata?.tags ?? [])];

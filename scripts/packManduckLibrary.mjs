@@ -5,8 +5,10 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 
 const sources = process.argv.slice(2);
-if (sources.length < 2)
-  throw Error('Usage: node scripts/packManduckLibrary.mjs active.json architecture.json [supplement.json ...]');
+const displays = sources[0] === '--displays';
+if (displays) sources.shift();
+if (sources.length < (displays ? 1 : 2))
+  throw Error('Usage: node scripts/packManduckLibrary.mjs active.json architecture.json [supplement.json ...] | --displays reviewed.json [...]');
 const libraryId = 'library-manduck-scene-v1';
 const slots = new Map([
   ['595c8b60', 'deck'],
@@ -32,7 +34,7 @@ for (const [index, source] of sources.entries()) {
     if (aliases.has(alias)) throw Error('Nonunique short handle');
     aliases.add(alias);
     const id = 'asset-' + alias + '-' + hash.slice(8, 16) + '-md1';
-    const slot = index === 0 && slots.get(a.id.slice(6, 14));
+    const slot = !displays && index === 0 && slots.get(a.id.slice(6, 14));
     const tags = [
       ...new Set([
         ...(slot ? ['kit-museum', 'slot:' + slot] : []),
@@ -41,6 +43,9 @@ for (const [index, source] of sources.entries()) {
         ...(a.libraryMetadata?.tags ?? [])
       ])
     ].slice(0, 16);
+    if (displays && (!tags.includes('stocked') || !tags.includes('finish-voxel') ||
+      !tags.some(t => t === 'carry-top' || t === 'carry-inside')))
+      throw Error('Expected a reviewed display with fixed contents and a support surface');
     const { name, mode, colliderPlan, footprintRadius, sizeClass, light } = a;
     const libraryMetadata = { ...a.libraryMetadata, tags };
     delete libraryMetadata.analysisError;
@@ -78,5 +83,5 @@ if (/https?:\/\/|file:\/|[a-zA-Z]:[\\\/]|apiKey|credentials|authorization|(?:^|[
   throw Error('External reference or non-asset data in input');
 mkdirSync('assets/manduck', { recursive: true });
 const archive = gzipSync(data, { level: 9 });
-writeFileSync('assets/manduck/scene-v1.json.gz', archive);
+writeFileSync(displays ? 'assets/manduck/displays-v1.json.gz' : 'assets/manduck/scene-v1.json.gz', archive);
 console.log(packed.length + ' assets, ' + archive.length + ' bytes');
