@@ -5,6 +5,16 @@ import { isBuildingModule } from '../shared/manduckVariety';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
 
+/** Catalogue titles can change. A vetted model may carry its original
+ * commission, but a near name or a near requested size is never a match. */
+export function fitsStockRequest(asset: MapAsset, name: string, size: readonly number[]) {
+  const actual=assetPlacementSize(asset).dimensions;
+  if (asset.name===name && actual.every((n,i)=>Math.abs(n-size[i])<.005)) return true;
+  const source=asset.libraryMetadata?.sourceSpec;
+  return source?.name===name && Array.isArray(source.dimensions) && source.dimensions.length===3 && size.length===3 && size.every((n,i)=>n===source.dimensions[i]
+    && actual[i]<=n+.005 && actual[i]>=n*.97);
+}
+
 export function sceneEntry(asset: MapAsset) {
   return asset.libraryId === MANDUCK_SCENE_LIBRARY;
 }

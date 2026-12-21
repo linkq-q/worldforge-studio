@@ -49,6 +49,34 @@ describe('read-only scene library', () => {
     }
   });
 
+  it('binds a renamed subject only to its approved request and keeps the measured geometry',async()=>{
+    const dims:[number,number,number]=[60,13.5,28.32];
+    const room=createEmptyMap('演出','test',dims,'voxel','indoor',dims);
+    const duo=assets.find(a=>a.name==='相声逗捧双鹅')!;
+    const run=async(label:string,width=4.65,stock=[duo])=>{
+      const code=`function plan(api){
+        api.requireAsset({key:'performers',name:'${label}',prompt:'舞台喜剧，两只鹅同台',role:'functional',
+          dimensions:[${width},3.65,1.95],variants:1});
+        api.place({assetId:api.asset('performers'),position:[0,0,-8]});
+      }`;
+      const s=await generateMapCodeSuggestion('演出',room,stock,{
+        gameplayProfile:'manduck',promptMode:'main',scope:'scene',revisionMode:'first-pass',minNewAssets:0,maxNewAssets:0,
+        reuseExistingAssets:true,levelDesign:'演出',approvedCode:code,
+        createAsset:async()=>{throw new Error('unexpected paid request')},
+        fetchImpl:async()=>{throw new Error('unexpected planning')}
+      });
+      return s.operations.find(o=>o.type==='object.add' && o.object.assetId===duo.id);
+    };
+    const used=await run('逗捧双鹅');
+    expect(used?.type==='object.add' && used.object.transform?.scale).toEqual([1,1,1]);
+    expect(await run('逗捧双鹅',4.64)).toBeUndefined();
+    expect(await run('双鹅')).toBeUndefined();
+    expect(await run('改编逗捧双鹅')).toBeUndefined();
+    const scaled={...duo,libraryMetadata:{...duo.libraryMetadata!,recommendedScale:1.04}};
+    expect(await run('逗捧双鹅',4.65,[scaled])).toBeUndefined();
+    expect(await run('逗捧双鹅',4.65,[duo,{...duo,id:'asset-aaff9988-12345678-md1'}])).toBeUndefined();
+  });
+
   it('retrieves finished small props by use and exact name without leaking them into unrelated scenes',()=>{
     const generic=selectSceneAssets(assets,true,'玻璃温室');
     for (const [label,role] of [['黄铜书挡','place-surface'],['黄拖鞋','place-ground'],['声部壁灯','place-wall']]) {

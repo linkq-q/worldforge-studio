@@ -58,7 +58,7 @@ import { shelterFloor } from '../shared/manduckShelter';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
-import { libraryIndex, planningInventory, sceneEntry, selectSceneAssets } from './manduckSelection';
+import { libraryIndex, planningInventory, fitsStockRequest, sceneEntry, selectSceneAssets } from './manduckSelection';
 import { galleryGuide, galleryPlate, type GalleryRequest } from './manduckGallery';
 import { compileManduckSpace } from './manduckSpace';
 import { targetPlayers } from '../shared/manduckCapacity';
@@ -1229,7 +1229,8 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
     // A finished prop may not have fit in the model's shortlist. Look at
     // permitted, vetted pieces only, after the script has named its needs.
     const named=availableAssets.filter(a=>sceneEntry(a) && a.tags?.includes('subject-specific') &&
-      code.includes(a.name) && (indoorRoom || !a.tags.includes('place-wall')));
+      (code.includes(a.name) || (a.libraryMetadata?.sourceSpec && code.includes(a.libraryMetadata.sourceSpec.name))) &&
+      (indoorRoom || !a.tags.includes('place-wall')));
     layoutPreferences.namedProps=named.map(a=>a.id);
     for(const item of named) if(!reusableAssets.some(a=>a.id===item.id)) reusableAssets.push(item);
   }
@@ -3901,16 +3902,15 @@ function executeMapCodePlanInternal(
       if (!existing) {
         const size=requirement.dimensions;
         const candidates=isManduckDraft && size && requirement.variants===1 && !requirement.mountOnAssetId
-          ? namedProps.filter(a=>a.name===requirement.name &&
+          ? namedProps.filter(a=>fitsStockRequest(a,requirement.name,size) &&
               (!requirement.light || a.light?.kind===requirement.light.kind) &&
-              requirement.tags.every(t=>!t.startsWith('place-') && t!=='wall-mounted' || a.tags?.includes(t)) &&
-              assetPlacementSize(a).dimensions.every((n,i)=>Math.abs(n-size[i])<.005))
+              requirement.tags.every(t=>!t.startsWith('place-') && t!=='wall-mounted' || a.tags?.includes(t)))
           : [];
         if(candidates.length===1) {
           const id=candidates[0].id;
           supplied.set(requirement.key,{requirement,id});
           reportIssue({key:'stock-match:'+requirement.key,code:'code.declaration-normalized',repaired:true,
-            message:'「'+requirement.name+'」采用已审核的同名同尺寸库存，不占用新建模型额度。'});
+            message:'「'+requirement.name+'」采用已审核的'+(candidates[0].name===requirement.name?'同名同尺寸库存':'原规格库存「'+candidates[0].name+'」')+'，不占用新建模型额度。'});
         } else if (requirements.size < maxNewAssets) requirements.set(requirement.key, requirement);
         else {
           // A trailing accessory must not discard an entire first draft. Preserve

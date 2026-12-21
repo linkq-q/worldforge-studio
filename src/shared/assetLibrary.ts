@@ -30,6 +30,8 @@ export interface AssetLibraryMetadata {
   /** Artist guidance for the main planner. A class alone never resizes a model. */
   recommendedSizeClass?: MapAssetSizeClass;
   recommendedScale?: number;
+  /** Exact approved source request. Placement always uses the measured model. */
+  sourceSpec?: { name: string; dimensions: [number, number, number] };
   rotation: AssetLibraryRotationPolicy;
 }
 
@@ -62,6 +64,8 @@ export function normalizeAssetLibraryMetadata(
   const scaleRange = normalizeScaleRange(input?.scaleRange);
   const size = input?.recommendedSizeClass;
   const scale = input?.recommendedScale;
+  const spec = input?.sourceSpec;
+  const name = cleanText(spec?.name, '', 96);
   return {
     tags: normalizeAssetTags(input?.tags ?? fallbackTags) ?? [],
     applicableZones: [...new Set<AssetLibraryZoneTag>(zones.length > 0 ? zones : ['any'])],
@@ -77,6 +81,9 @@ export function normalizeAssetLibraryMetadata(
       ? { minSpacing: clampNumber(input?.minSpacing, 0.1, 100, 1) }
       : {}),
     ...(scaleRange ? { scaleRange } : {}),
+    ...(spec && name && Array.isArray(spec.dimensions) && spec.dimensions.length===3 &&
+      spec.dimensions.every(n=>Number.isFinite(n) && n>0)
+      ? {sourceSpec:{name, dimensions:[...spec.dimensions] as [number,number,number]}} : {}),
     ...(size === 'small' || size === 'medium' || size === 'large' ? { recommendedSizeClass: size } : {}),
     ...(typeof scale === 'number' && scale >= 0.05 && scale <= 20 ? { recommendedScale: scale } : {}),
     rotation: input?.rotation === 'fixed' ? 'fixed' : 'random'
