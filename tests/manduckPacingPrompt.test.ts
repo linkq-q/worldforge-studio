@@ -40,6 +40,21 @@ async function capture(scene: 'indoor' | 'outdoor', title: string) {
     mock.mockRestore();
   }
 }
+it('shows stair requests and joins only where useful and leaves the scale of seating to the activity',async()=>{
+  const hall=await capture('indoor','观众围着开放舞台');
+  expect(hall.script).toMatch(/自动.*宽梯/);
+  expect(hall.script).not.toMatch(/api\.(ramp|placeBetween)\b|雪道和滑板/);
+  expect(hall.script).not.toMatch(/face:[^\n]{0,40}count:20|宽3\.2×深1\.4/);
+  expect(hall.script).toContain('模块数');
+  const field=await capture('outdoor','平坦草原的定向赛');
+  expect(field.script).not.toMatch(/api\.ramp\b|室内二楼已由程序配梯/);
+  const gate=await capture('outdoor','山门前有一道迎宾大台阶');
+  expect(gate.script).toContain('api.ramp(');
+  const no=await capture('outdoor','不要楼梯的山门');
+  expect(no.script).not.toContain('api.ramp(');
+  expect((await capture('indoor','沿折线拼接两端的柜台')).script).toContain('api.placeBetween(');
+});
+
 it('allocates density once, ties growth to terrain, and bounds an authored sports space', async () => {
   const { planner, data, script, result } = await capture('outdoor', '高山滑雪场与木屋集市');
   expect(data.outdoorDensityPer100UsableM2).toBe(7);
