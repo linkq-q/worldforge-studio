@@ -23,6 +23,7 @@ export function solveCluster(
   onAdjustment?: (note: string) => void,
   sizing?: {
     measure: (assetId: string) => [number, number, number] | undefined;
+    unavailable?: (assetId: string) => boolean;
     onNoFit?: (reason: string) => void;
   }
 ) {
@@ -31,6 +32,10 @@ export function solveCluster(
     || !Number.isFinite(input.passage) || input.passage < 0 || !['cluster','courtyard'].includes(input.formation)
     || !Array.isArray(input.items) || input.items.length < 2 || input.items.length > 12) {
     throw new Error('invalid_map_code_cluster');
+  }
+  if (sizing?.onNoFit && input.items.some(t => typeof t?.assetId==='string' && sizing.unavailable?.(t.assetId))) {
+    sizing.onNoFit('有成员缺失');
+    return [];
   }
   const { center: [cx, cz], radius, passage } = input;
   const items = Array.from(input.items, item => {

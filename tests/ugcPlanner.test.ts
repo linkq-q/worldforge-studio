@@ -27,6 +27,35 @@ it('replays library handles in a different order and measures omitted dress size
   expect(r.operations.flatMap(o=>o.type==='object.add'?[o.object.assetId]:[])).toEqual([assets[0].id,assets[1].id,assets[1].id]);
   expect(()=>executeMapCodePlan(code.replace('@56781234\'',"@56781234',dimensions:[-1,1,1]"),map,assets)).toThrow('dress_item_dimensions');
 });
+it('keeps the host and siblings if a prop failed even with no structured design', () => {
+  const snippet = `function plan(api) {
+    api.requireAsset({key:'lost',name:'手套',prompt:'单只绒布手套',dimensions:[.45,.2,.25],role:'decor'});
+    const desk=api.place({assetId:'@12345678',position:[3,3]});
+    api.dress({hostId:desk,items:[{assetId:api.asset('lost')},{assetId:'@56781234'}]});
+  }`;
+  const reply=executeMapCodePlan(snippet,map,assets,{scope:'scene',promptMode:'main',manduckIntent:'失物招领',
+    maxNewAssets:1,legacyApis:false,levelDesign:'室内摆放失物',assetBindings:new Map()});
+  const added=reply.operations.flatMap(op=>op.type==='object.add'?[op.object.assetId]:[]);
+  expect(added).toContain(assets[0].id);
+  expect(added).toContain(assets[1].id);
+  expect(reply.diagnostics?.some(d=>d.message.includes('保留主体'))).toBe(true);
+});
+
+it('skips only the incomplete cluster on a model failure and suppresses attachments to its empty references', () => {
+  const snippet = `function plan(api) {
+    api.requireAsset({key:'lost',name:'手套',prompt:'单只绒布手套',dimensions:[.45,.2,.25],role:'decor'});
+    const desk=api.place({assetId:'@12345678',position:[3,3]});
+    const refs=api.cluster({center:[-12,0],radius:4,passage:.65,formation:'cluster',items:[{assetId:'@56781234'},{assetId:api.asset('lost')}]});
+    api.dress({hostId:refs[0],items:[{assetId:'@56781234'}]});
+  }`;
+  const reply=executeMapCodePlan(snippet,map,assets,{scope:'scene',promptMode:'main',manduckIntent:'失物招领',
+    maxNewAssets:1,legacyApis:false,levelDesign:'室内摆放失物',assetBindings:new Map()});
+  const added=reply.operations.flatMap(op=>op.type==='object.add'?[op.object.assetId]:[]);
+  expect(added).toContain(assets[0].id);
+  expect(added).not.toContain(assets[1].id);
+  expect(reply.diagnostics?.some(d=>d.message.includes('整组'))).toBe(true);
+});
+
 it('uses explicit quantities instead of the ocean bounding box for both requests', async () => {
   const prompts:string[] = [];
   const fetchImpl = vi.fn(async (_url:unknown, init?:RequestInit) => {

@@ -111,6 +111,15 @@ it('keeps an ordered visit upstairs and back without allowing duplicate zone def
   expect(parseManduckPlan(JSON.stringify({...raw,zones,clear:stops}))).toBeUndefined();
 });
 
+it('reads simple signed offsets in zone coordinates as data and keeps titles and invalid references intact', () => {
+  const base=JSON.stringify({...raw,idea:'保留 [1+2,3] 原文'});
+  expect(parseManduckPlan(base.replace(',-8,0,',',-2-6,0+7.25,'))?.zones[0]).toMatchObject({x:-8,z:7.25});
+  expect(parseManduckPlan(base.replace(',-8,0,',',-2-6,0+7.25,'))?.idea).toBe('保留 [1+2,3] 原文');
+  for (const bad of ['eval(8)','a+1','1+1+1','0/0','0+-1','12 * 4']) {
+    expect(parseManduckPlan(base.replace(',-8,0,',','+bad+',0,'))).toBeUndefined();
+  }
+});
+
 it('ignores blank zone rows without weakening validation of the real plan', () => {
   const parse = (zones: unknown[]) => parseManduckPlan(JSON.stringify({ ...raw, zones }));
   expect(parse([...raw.zones, ['']])).toEqual(parse(raw.zones));

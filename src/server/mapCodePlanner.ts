@@ -4307,6 +4307,10 @@ function executeMapCodePlanInternal(
           const scale = (mainMode || spatialPlan) ? assetById.get(id)?.libraryMetadata?.recommendedScale ?? 1 : 1;
           return dimensionsOf(id)?.map(d => d * scale) as Point3 | undefined;
         },
+        unavailable(handle) {
+          const id = libraryId(handle.trim());
+          return skippedHandles.has(id) || missingAssetBindings.has(id);
+        },
         onNoFit: isManduckDraft ? (reason) => {
           reportIssue({ key: 'cluster-skip:' + skippedLoose, code:'scene.cluster-adjusted', repaired:false,
             message:'物件组 '+(input.groupId || input.center.join(','))+' '+reason+'，整组 '+input.items.length+' 件未摆放，通道和其他设施保留。' });
@@ -4744,7 +4748,7 @@ function executeMapCodePlanInternal(
       // Ignore only diagnosed, unavailable props. Malformed IDs or dimensions still fail.
       const selected = input.items.slice(0, 12).filter(item=>{
         if (isManduckDraft && skippedHandles.has(libraryId(item.assetId))) return false;
-        if (!spatialPlan || !missingAssetBindings.has(item.assetId)) return true;
+        if ((!isManduckDraft && !spatialPlan) || !missingAssetBindings.has(item.assetId)) return true;
         reportIssue({key:'dress:unbound:'+item.assetId, code:'asset.unplaced',
           message:(isManduckDraft && input.where === 'beside' ? '地面配件' : '台面配件')+'未绑定到可用模型，已略过该配件并保留主体。',repaired:false});
         return false;

@@ -59,10 +59,16 @@ const coordinate = (v: number) => Number.isFinite(v) && Math.abs(v) <= 4096;
 export function parseManduckPlan(text?: string): ManduckPlan | undefined {
   if (!text || text.length > 2000 || !text.includes('{')) return;
   let data;
+  const source=text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
   try {
-    data = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    data = JSON.parse(source);
   } catch {
-    return;
+    // Read one signed numeric offset in an array. Skip quoted strings, never
+    // evaluate expressions, and run the full schema checks below as usual.
+    const clean=source.replace(/"(?:[^"\\]|\\.)*"|([,[])\s*(-?\d+(?:\.\d+)?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*(?=[,\]])/g,
+      (token,start,a,op,b)=>start ? start+String(Number(a)+(op==='+'?1:-1)*Number(b)) : token);
+    if (clean===source) return;
+    try { data=JSON.parse(clean); } catch { return; }
   }
   if (
     !data ||
