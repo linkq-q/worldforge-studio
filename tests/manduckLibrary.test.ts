@@ -12,6 +12,15 @@ import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('offers a specific performance for a matching brief, not for every venue in its family',()=>{
+    const brief='{"stock":["theater"]}';
+    const pair=assets.find(a=>a.name==='相声逗捧双鹅');
+    expect(pair?.colliderPlan.boxes.length).toBeGreaterThan(0);
+    expect(selectSceneAssets(assets,true,'双鹅在台上说相声',brief)).toContain(pair);
+    expect(selectSceneAssets(assets,true,'胶片首映礼',brief)).not.toContain(pair);
+    expect(selectSceneAssets(assets,true,'音乐教室')).not.toContain(pair);
+  });
+
   it('lists a small building family once per example and retrieves a playable part by its use',()=>{
     const indoor=libraryIndex(assets,true).find(row=>row[0]==='architecture')!;
     expect(indoor.slice(2)).toContain('朱漆短舞台');

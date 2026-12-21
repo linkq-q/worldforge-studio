@@ -22,7 +22,9 @@ function catalog() {
     throw new Error('manduck_library_empty');
   const buildings=readFileSync(new URL('../../assets/manduck/buildings-v1.json.gz', import.meta.url));
   const buildingParts:MapAsset[]=JSON.parse(gunzipSync(buildings).toString('utf8')).assets;
-  assets.push(...stock,...buildingParts);
+  const subjects=readFileSync(new URL('../../assets/manduck/subjects-v1.json.gz', import.meta.url));
+  const features:MapAsset[]=JSON.parse(gunzipSync(subjects).toString('utf8')).assets;
+  assets.push(...stock,...buildingParts,...features);
   if (new Set(assets.map(a => a.id.slice(6, 14))).size !== assets.length || assets.some((a) => a.libraryId !== MANDUCK_SCENE_LIBRARY || !a.modelJson))
     throw new Error('manduck_library_invalid');
   // Workshop stair + railing modules in coordinated finishes. Replaced parts stay

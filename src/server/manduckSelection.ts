@@ -105,6 +105,8 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       const label = entrance ? a.name : title(a),
         match = affinity(label, brief),
         k = choices.indexOf(group);
+      // A venue tag alone is too broad for a named act or other unique subject.
+      if (tags.includes('subject-specific') && !match) return [];
       const portable =
         entrance ||
         role === 'host' ||
