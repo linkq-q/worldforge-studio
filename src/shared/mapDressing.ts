@@ -22,6 +22,8 @@ import { detailDistribution } from './detailDistribution';
 import { shelterClearance } from './manduckShelter';
 
 export interface DressingPlan {
+  /** Library-provided accessories supplement an already furnished display. */
+  accessory?: boolean;
   hosts: string[];
   items: string[];
   at: DetailPlacement['at'];
@@ -568,7 +570,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
     const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
-    return { order, items, info, active, areas, shelves, finished: 0, recess: plan.recess && plan.at === 'top' };
+    return { order, items, info, active, areas, shelves, accessory:plan.accessory, finished: 0, recess: plan.recess && plan.at === 'top' };
   });
   type Display = { host: MapObject; group: (typeof groups)[number]; placed: Set<string>; max: number; count: number };
   const displays: Display[] = [];
@@ -617,6 +619,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
         else if (area >= 3) display.max = group.order.length === 1 || draw() < .8 ? 3 : 2;
         else if (area >= 1.55) display.max = 1 + Number(draw() < .75);
       } else if (at === 'seat' && area >= 1.5) display.max = 1 + Number(draw() < 0.22);
+      if (group.accessory) display.max = Math.min(2, display.max);
       displays.push(display);
     }
     if (!pending) break;

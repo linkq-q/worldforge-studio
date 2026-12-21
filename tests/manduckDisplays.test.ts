@@ -1,0 +1,129 @@
+import { it, expect } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { furnishDisplays } from '../src/server/manduckDisplays';
+import { createEmptyMap, createMapObject, normalizeMap } from '../src/shared/map';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import { isAutomaticDetail, shuffleDressing } from '../src/shared/mapDressing';
+import { displayReserve } from '../src/shared/displayReserve';
+import { inspectModelSpace } from '../src/shared/modelBounds';
+import { generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
+import { MapStore } from '../src/server/mapStore';
+import { bundledDisplaySet, bundledSceneAsset, manduckSceneLibrary } from '../src/server/manduckLibrary';
+
+async function shelves(seed: number, prompt = '社区图书馆') {
+  const m = createEmptyMap('Library', 'test', [60, 12, 28], 'voxel', 'indoor', [60, 12, 28]);
+  const lib = manduckSceneLibrary();
+  const base = lib.find(a => a.tags?.includes('stocked') && a.tags.includes('use-classroom'))!;
+  const levelDesign = JSON.stringify({
+    idea:prompt, stock:['classroom'],
+    zones:[['q','书架',[-12,0,24,22],0,[4,3,0],22],['r','通廊',[12,0,22,22],0,[5,3,0],20]],
+    watch:[-22,0,-4], routes:[['one','fast','q','r'],['two','hide','q','r']]
+  });
+  let calls = 0;
+  const result = await generateMapCodeSuggestion(prompt,m,lib,{
+    approvedCode:`function plan(api) {
+      for (let i=0; i<4; i++) api.place({assetId:'@${base.id.slice(6,14)}',position:[-21+6*i,0,0]});
+    }`, levelDesign, reuseExistingAssets:true, gameplayProfile:'manduck', mode:'generate', promptMode:'main',
+    scope:'scene', revisionMode:'first-pass', legacyApis:false, spatialPolicy:'diagnose', layoutPreferences:{ dressingSeed:seed },
+    fetchImpl:async()=>{calls++;throw Error('unexpected planning');},
+    createAsset:async()=>{calls++;throw Error('unexpected generation');}
+  });
+  expect(calls).toBe(0);
+  expect(result.draftFallback).toBeUndefined();
+  expect(result.generatedAssets).toHaveLength(0);
+  const map = applyMapOperations({...m,assets:lib},result.operations);
+  const rootDir = await mkdtemp(join(tmpdir(),'library-displays-'));
+  try {
+    const store = new MapStore({rootDir});
+    return await store.hydrateMap(normalizeMap(JSON.parse(JSON.stringify({...map,assets:[]}))));
+  } finally { await rm(rootDir,{force:true,recursive:true}); }
+}
+
+it('loads four distinct built-in arrangements by saved ID without buying models or moving the frame',async()=>{
+  const map = await shelves(741,'防水图书馆，只有书怕水。');
+  const hosts = map.objects.filter(o=>!o.parentId);
+  expect(hosts).toHaveLength(4);
+  expect(new Set(hosts.map(o=>o.assetId)).size).toBe(4);
+  const displays = hosts.map(h=>map.assets!.find(a=>a.id===h.assetId)!);
+  const g = displays.map(a=>inspectModelSpace(a.modelJson));
+  for(const m of g) {
+    expect(m.localBounds).toEqual(g[0].localBounds);
+    expect(displayReserve(m,[1,1,1],'inside')).toBeDefined();
+  }
+  const byId = new Map(map.assets!.map(a=>[a.id,a]));
+  expect(map.objects.every(o=>byId.has(o.assetId!))).toBe(true);
+  const extra = map.objects.filter(isAutomaticDetail);
+  expect(extra.length).toBeGreaterThan(0);
+  expect(extra.length).toBeLessThanOrEqual(hosts.length*2);
+  const rearranged = shuffleDressing(map,432);
+  expect(rearranged.filter(o=>!o.parentId)).toEqual(hosts);
+  expect(rearranged.filter(isAutomaticDetail).map(o=>o.transform)).not.toEqual(extra.map(o=>o.transform));
+  const again = await shelves(741,'防水图书馆，只有书怕水。');
+  expect(again.objects.map(o=>[o.assetId,o.transform])).toEqual(map.objects.map(o=>[o.assetId,o.transform]));
+},30000);
+
+it('leaves a deliberately empty surface clear of optional accessories', async()=>{
+  const map = await shelves(912,'社区图书馆，禁止添加额外小物');
+  expect(map.objects.filter(isAutomaticDetail)).toHaveLength(0);
+});
+
+it('keeps the automatic structure lock but dresses newly generated stalls with the matching set',()=>{
+  const a=manduckSceneLibrary().find(a=>a.tags?.includes('stocked')&&a.tags.includes('carry-top'))!;
+  const group=Array.from({length:5},(_,i)=>{
+    const o=createMapObject('food',a.id);
+    o.id='stall-'+i;
+    o.locked=true;
+    o.transform.position=[-17+i*7,0,0];
+    return o;
+  });
+  const {swaps,optional}=furnishDisplays(group,new Map([[a.id,a]]),[],456,'小摊连排，中间留空，只有面包怕雨');
+  expect(new Set(swaps.map(d=>d.to)).size).toBe(3);
+  expect(optional[0].hosts).toHaveLength(5);
+  expect(group.every(o=>o.locked && o.assetId===a.id)).toBe(true);
+});
+
+it('bakes unique IDs with the same structural boxes, safe headroom and real editable extras for every family',()=>{
+  const catalog=manduckSceneLibrary();
+  const ids=new Set(catalog.map(a=>a.id));
+  const displays=catalog.filter(a=>a.tags?.includes('stocked'));
+  expect(displays.length).toBeGreaterThan(0);
+  for (const base of displays) {
+    const {versions,loose}=bundledDisplaySet(base.id)!;
+    expect(versions).toHaveLength(3);
+    expect(loose.length).toBeGreaterThanOrEqual(2);
+    const frame=inspectModelSpace(base.modelJson);
+    const at=base.tags?.includes('carry-top')?'top':'inside';
+    // Include all load-bearing boards and side panels, not just outer bounds.
+    const big=frame.parts.filter(p=>Math.max(...p.min.map((v,i)=>p.max[i]-v))>=2);
+    expect(big.length).toBeGreaterThan(0);
+    for (const a of [...versions,...loose]) {
+      expect(ids.has(a.id)).toBe(false);
+      ids.add(a.id);
+      expect(bundledSceneAsset(a.id)).toEqual(a);
+      expect(a.colliderPlan?.boxes?.length).toBeGreaterThan(0);
+    }
+    for (const a of versions) {
+      const variant=inspectModelSpace(a.modelJson);
+      expect(variant.localBounds).toEqual(frame.localBounds);
+      expect(displayReserve(variant,[1,1,1],at),a.name).toBeDefined();
+      const parts=new Map(variant.parts.map(p=>[p.nodeId,p]));
+      for (const board of big) expect(parts.get(board.nodeId),a.name+' '+board.nodeId).toEqual(board);
+    }
+    // Neither repeated furniture nor its accessories inflate the AI catalogue.
+    expect(catalog.filter(a=>a.name===base.name&&a.tags?.includes('stocked'))).toHaveLength(1);
+  }
+});
+
+it('leaves explicit contents and mounted children intact and skips unrecognized assets',()=>{
+  const a=manduckSceneLibrary().find(a=>a.tags?.includes('stocked'))!;
+  const b=createMapObject('backdrop',a.id), c=createMapObject('attached',a.id);
+  const item=createMapObject('hand-placed','child');
+  item.parentId=c.id;
+  const d=createMapObject('extra','not-an-asset');
+  const result=furnishDisplays([b,c,item,d],new Map([[a.id,a]]),
+    [{hosts:[b.id],at:'inside',items:['explicit']}],12,'社区展览');
+  expect(result.swaps).toEqual([]);
+  expect(result.optional).toEqual([]);
+});

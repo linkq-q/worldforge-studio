@@ -29,9 +29,41 @@ function catalog() {
   return cached;
 }
 
+
+type SetIds = {versions:string[]; loose:string[]};
+let displaySets: { assets:Map<string,MapAsset>; sets:Map<string,SetIds> } | undefined;
+
+function arrangements() {
+  if (displaySets) return displaySets;
+  const bytes = readFileSync(new URL('../../assets/manduck/display-sets-v1.json.gz', import.meta.url));
+  const data: {assets:MapAsset[]; sets:Record<string,SetIds>} = JSON.parse(gunzipSync(bytes).toString('utf8'));
+  const assets = new Map(data.assets.map(a=>[a.id,a]));
+  const sets = new Map(Object.entries(data.sets));
+  if (assets.size!==data.assets.length || data.assets.some(a=>a.libraryId!==MANDUCK_SCENE_LIBRARY || !a.modelJson ||
+    catalog().has(a.id) || legacy.has(a.id))) throw Error('manduck_display_collision');
+  for (const [base,ids] of sets) {
+    if (!catalog().get(base)?.tags?.includes('stocked') || !ids.versions.length ||
+      ids.versions.some(id=>!assets.get(id)?.tags?.includes('stocked')) ||
+      ids.loose.some(id=>!assets.has(id))) throw Error('manduck_display_incomplete');
+  }
+  displaySets={assets,sets};
+  return displaySets;
+}
+
+// Keep the planner's short list compact. Alternatives remain addressable by
+// their immutable IDs for previews, saved maps and previous gallery exports.
+export function bundledDisplaySet(id:string) {
+  if (!catalog().get(id)?.tags?.includes('stocked')) return;
+  const {sets,assets}=arrangements();
+  const set=sets.get(id);
+  if (!set) return;
+  const get=(key:string)=>structuredClone(assets.get(key)!);
+  return {versions:set.versions.map(get),loose:set.loose.map(get)};
+}
+
 export function bundledSceneAsset(id: string): MapAsset | undefined {
   if (!/^asset-[a-f0-9]{8}-[a-f0-9]{8}-md1$/.test(id)) return;
-  const entry = catalog().get(id) ?? legacy.get(id);
+  const entry = catalog().get(id) ?? legacy.get(id) ?? arrangements().assets.get(id);
   return entry && structuredClone(entry);
 }
 

@@ -1,0 +1,77 @@
+import type { MapAsset, MapObject } from '../shared/map';
+import type { DressingPlan } from '../shared/mapDressing';
+import { displayReserve } from '../shared/displayReserve';
+import { inspectModelSpace } from '../shared/modelBounds';
+import { bundledDisplaySet } from './manduckLibrary';
+
+// Pick a reviewed fixed arrangement only after the furniture has its final
+// location. A library handle always designates the whole matching set.
+// Only the chosen asset IDs and any real child objects go into the save.
+export function furnishDisplays(
+  objects: MapObject[], available: ReadonlyMap<string,MapAsset>, plans: DressingPlan[], seed: number, intent: string
+) {
+  const assigned = new Set([...objects.flatMap(o => o.parentId ? [o.parentId] : []), ...plans.flatMap(p=>p.hosts)]);
+  const groups = new Map<string,MapObject[]>();
+  const selected = new Map<string,MapAsset>();
+  const swaps: { host:string; from:string; to:string }[] = [];
+  const optional: DressingPlan[] = [];
+  const identical = /(?:完全一样|一模一样)|陈列(?:一致|相同)|相同的陈列|identical/i.test(intent);
+  // A joke such as “只有书怕水” and a request for an open aisle do not
+  // restrict the contents of the shelves. Respect actual dressing limits.
+  const skip = identical || /空柜|(?:柜|架|桌面|陈列面|台面|格子)[^，。；\n]{0,6}(?:留空|空着|全空)|(?:不要|禁止|不得|不许|不(?:再)?(?:放|加|摆))[^，。；\n]{0,10}(?:额外|装饰|道具|摆件|陈列|小物|配件|东西|杂物|物品)|(?:只|仅)(?:放|摆|限|允许|能放)|\b(?:bare|empty) (?:shelves|counters?|tables?)|\b(?:avoid|without|no) (?:extra|props|objects|decorations|accessories)/i.test(intent);
+  for (const o of objects) {
+    // These are pending additions to an empty map. Outdoor structures receive
+    // an automatic lock at construction. The lock and placement stay intact.
+    if (!o.assetId || !o.visible || o.foundation || o.parentId || o.behavior || o.roomOpeningId ||
+      !available.get(o.assetId)?.tags?.includes('stocked')) continue;
+    const group = groups.get(o.assetId) ?? [];
+    group.push(o);
+    groups.set(o.assetId, group);
+  }
+  for (const [id, group] of groups) {
+    const kit = bundledDisplaySet(id);
+    if (!kit) continue;
+    const base = available.get(id)!;
+    const at = base.tags?.includes('carry-inside') ? 'inside' : 'top';
+    const choices = [base,...kit.versions];
+    const history = new Map<string,MapObject[]>();
+    const hosts:string[] = [];
+    const near = (a:MapObject,b:MapObject) => Math.hypot(...a.transform.position.map((v,i)=>v-b.transform.position[i]));
+    const geometry = choices.map(a=>inspectModelSpace(a.modelJson));
+    // Start at one end, then visit close neighbours first even when the
+    // layout program emitted the two ends of an aisle in alternating order.
+    group.sort((a,b)=>a.transform.position[0]-b.transform.position[0] || a.transform.position[2]-b.transform.position[2]);
+    const remaining = new Set(group);
+    let prev = group[0];
+    while (remaining.size) {
+      const o = [...remaining].reduce((a,b)=>near(prev,b)<near(prev,a)?b:a);
+      remaining.delete(o);
+      prev = o;
+      const open = choices.flatMap((a,i)=>{
+        if (i && (identical || objects.some(child=>child.parentId===o.id))) return [];
+        if (!displayReserve(geometry[i],o.transform.scale,at)) return [];
+        const used = history.get(a.id) ?? [];
+        const distance = Math.min(...used.map(other=>near(o,other)));
+        return [{a,used,distance,order:(i+(seed>>>0))%choices.length}];
+      });
+      if (!open.length) continue;
+      const best = open.sort((a,b)=>a.used.length-b.used.length || b.distance-a.distance || a.order-b.order)[0];
+      // A single instance keeps the requested original. Use up the other
+      // arrangements before repeating one in a row of matching displays.
+      const choice = !history.size ? open.find(e=>e.a.id===id) ?? best : best;
+      const asset = choice.a;
+      choice.used.push(o);
+      history.set(asset.id,choice.used);
+      if (asset.id!==id) {
+        selected.set(asset.id,asset);
+        swaps.push({host:o.id,from:id,to:asset.id});
+      }
+      if (!skip && !assigned.has(o.id)) hosts.push(o.id);
+    }
+    if (hosts.length && kit.loose.length) {
+      for (const a of kit.loose) selected.set(a.id,a);
+      optional.push({at,hosts,items:kit.loose.map(a=>a.id),accessory:true});
+    }
+  }
+  return { assets:[...selected.values()], optional, swaps };
+}

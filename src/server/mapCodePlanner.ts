@@ -49,6 +49,7 @@ import { manduckRugs } from './manduckRugs';
 import { bindDressing, carrierModelHint, type NestRequest } from './manduckDressing';
 import { hangingSites, type HangingRequest } from './manduckHanging';
 import { fillSurfaces } from '../shared/mapDressing';
+import { furnishDisplays } from './manduckDisplays';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
@@ -3844,6 +3845,8 @@ function executeMapCodePlanInternal(
         hasValidRole ? input : { ...input, role: undefined },
         map.sceneMode
       );
+      // Only a reviewed library model can advertise baked contents.
+      if (isManduckDraft) requirement.tags=requirement.tags.filter(t=>t!=='stocked');
       if (scope === 'scene' && !hasValidRole) {
         const semantic = `${requirement.name} ${requirement.prompt} ${requirement.tags.join(' ')}`;
         requirement.role = map.sceneMode === 'indoor'
@@ -5858,11 +5861,28 @@ function executeMapCodePlanInternal(
       if (rugs.length) finish.artDirection = { ...finish.artDirection, rugs };
     }
   }
-  if (dressing.length && (mode==='final'||!requirements.size)) {
+  const finalLayout = mode==='final'||!requirements.size;
+  const seed=options.dressingSeed??map.seed;
+  const requests=dressing.map(group=>({...group,hosts:group.hosts.flatMap(ref=>objectIdByReference.get(ref)??[])}));
+  if (isManduckDraft && !map.objects.length && finalLayout && operations.some(op=>
+    op.type==='object.add' && op.object.assetId && assetById.get(op.object.assetId)?.tags?.includes('stocked'))) {
+    const hosts=applyMapOperations(planningMap,operations).objects;
+    const displays=furnishDisplays(hosts,assetById,requests,seed,options.manduckIntent!);
+    if (displays.assets.length) {
+      const swaps=new Map(displays.swaps.map(s=>[s.host,s.to]));
+      for (const op of operations) if (op.type==='object.add' && op.object.id && swaps.has(op.object.id))
+        op.object.assetId=swaps.get(op.object.id)!;
+      for (const asset of displays.assets) if (!assetById.has(asset.id)) {
+        planningMap.assets!.push(asset);
+        assetById.set(asset.id,asset);
+      }
+      requests.push(...displays.optional);
+      recordGenerationTrace('map.displays',{seed,swaps:displays.swaps,groups:displays.optional.length});
+    }
+  }
+  if (requests.length && finalLayout) {
     const scene=applyMapOperations(planningMap,operations);
-    const requests=dressing.map(group=>({...group,hosts:group.hosts.flatMap(ref=>objectIdByReference.get(ref)??[])}));
     const roomLeft=MAX_MAP_CODE_PLACEMENTS-operations.filter(op=>op.type==='object.add').length;
-    const seed=options.dressingSeed??map.seed;
     const additions=fillSurfaces(scene,requests,seed,Math.min(roomLeft,96));
     // Enforce creator limits across both stages without modifying the main layout.
     const details=additions.map(o=>({name:o.name,assetId:o.assetId,referenceId:o.id}));
@@ -5871,7 +5891,7 @@ function executeMapCodePlanInternal(
       (key,message,repaired)=>reportIssue({key:'nest:'+key,code:'scene.object-budget',message,repaired}));
     const placed=additions.filter((o,i)=>all.includes(details[i]));
     for(const object of placed)operations.push({type:'object.add',object});
-    for(const group of requests)if(!placed.some(o=>group.hosts.includes(o.parentId!)&&group.items.includes(o.assetId!))){
+    for(const group of requests)if(!group.accessory && !placed.some(o=>group.hosts.includes(o.parentId!)&&group.items.includes(o.assetId!))){
       const host=scene.objects.find(o=>o.id===group.hosts[0]);
       reportIssue({key:'empty-nest:'+host?.id+':'+group.at,code:'scene.object-budget',repaired:false,
         message:'「'+(host?.name??'主体')+'」无可用陈列位置或配件名额，保留空位。'});
@@ -7047,7 +7067,7 @@ function buildIndoorMapCodePlannerSystemPrompt(
   const room = requireIndoorRoom(map.room);
   const supplied = airborne && requestMode === 'generate' && assets.some(a => !assetKit(a) && a.tags?.includes('stocked'));
   const buildAdvice = supplied
-    ? 'Use matching stocked furniture first. Count only gaps in the catalogue toward the new build budget. Keep the name and dimensions of reused assets.'
+    ? 'Use matching stocked furniture first. Reuse the same handle for a coherent row. It includes alternate arrangements and a few movable accessories. Never add stocked to a new requirement. Count only gaps in the catalogue toward the new build budget. Keep the name and dimensions of reused assets.'
     : `For this room size, aim for about ${indoorAssetTargetCount(map, minNewAssets, maxNewAssets)} useful reusable families.`;
   const assetCatalog = requestMode === 'refine' || !assets.length ? assetCatalogContext(assets) : '';
   const refinableObjectIds = new Set(refinableIds);
