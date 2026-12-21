@@ -243,6 +243,20 @@ it('steps a shared, portable supply cabinet behind a narrow booth at the side, k
   expect(work.every(w=>Math.abs(w.z-23)-w.dz >= .99)).toBe(true);
 });
 
+
+it('budgets stations on the actual upper floor without charging the whole stair flight as upstairs furniture',()=>{
+  const m=createEmptyMap('室内','test',[60,12,28],'voxel','indoor',[60,12,28]);
+  const upstairs:ManduckZone={...zone,x:0,z:0,y:5,width:20,depth:20,cover:.16,target:[16,8,0]};
+  const unit:Furnishing={assetId:'desk',dimensions:[4,1,2],role:'host'};
+  const stair={x:5,z:5,dx:4.5,dz:2,access:true};
+  const deck:[number,number][]=[[-10,-10],[10,-10],[10,0],[0,0],[0,10],[-10,10]];
+  const reserve=(b:FloorBox[],outline=deck)=>stationBudget(m,upstairs,[unit],b,8,0,0,undefined,'island',undefined,true,[outline]);
+  expect(reserve([stair])).toBe(4);
+  expect(reserve([])).toBe(4);
+  expect(reserve([{...stair,x:-5,z:-5,access:false}])).toBeLessThan(2);
+  expect(reserve([], [[-10,-10],[10,-10],[10,-6],[-10,-6]])).toBe(1);
+});
+
 it('keeps a medium series agreed by both plans when there is space within a small cover margin',()=>{
   const m=createEmptyMap('阅览室','test',[60,12,28],'voxel','indoor',[60,12,28]);
   const district:ManduckZone={...zone,name:'阅览室',width:20,depth:24,target:[22,8,0],cover:.17};

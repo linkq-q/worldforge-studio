@@ -85,6 +85,7 @@ export interface FloorBox {
   dz: number;
   ceiling?: number;
   canopy?: boolean;
+  access?: boolean;
   deck?: { top: number; outline: Point[] };
 }
 

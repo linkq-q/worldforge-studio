@@ -193,6 +193,23 @@ it('resolves the named parent of thin crown meshes and fits small stock accessor
   expect(fillSurfaces(noHead,[plan(noHead,'head')],5,8)).toEqual([]);
 });
 
+it('prefers the declared contact group over descriptive prose but never stacks on existing headwear', () => {
+  const actor = asset('actor', [[0,0,0,1,1,.9],[0,1,0,.78,.8,.74]], ['carry-head']);
+  const parts = (actor.modelJson as {nodes:{id:string;parent?:string;name?:string}[]}).nodes;
+  parts[1].parent='head_1';
+  parts.push({id:'head_1',name:'无帽演员',parent:'body'}, {id:'body',name:'服装帽饰展示队'});
+  const m=hall('actor',6);
+  m.assets=[...assets,actor];
+  const trial=()=>fillSurfaces(m,[plan(m,'head')],99,10);
+  const chosen=trial();
+  expect(chosen.length).toBeGreaterThan(1);
+  expect(chosen.length).toBeLessThan(m.objects.length);
+  expect(chosen.every(p=>Math.abs(p.transform.position[1]-1.8)<.001)).toBe(true);
+  const hat = asset('fixed',[[0,1.8,0,.85,.3,.79]]);
+  parts.push({...(hat.modelJson as {nodes:typeof parts}).nodes[0], id:'cap_1', parent:'head_1'});
+  expect(trial()).toEqual([]);
+});
+
 it('can repeat a chosen prop in small sets on a real worktop, preserving a free side and some bare tables',()=>{
   const m=hall('work',8);
   const items=fillSurfaces(m,[plan(m,'top',['a','b'])],12,80);

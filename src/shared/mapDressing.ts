@@ -141,6 +141,10 @@ function headPatches(g: Geometry, model: MapAsset, [sx,sy,sz]: Vec3) {
     const seen = new Set<Node>();
     for (let cur: Node | undefined = n; cur && !seen.has(cur); cur = cur.parent ? nodes.get(cur.parent) : undefined) {
       seen.add(cur);
+      // The carrier contract names its actual contact groups head_1 etc.
+      // A display label (or an ancestor's description) is not evidence of
+      // a second mesh. Closer accessories still win, and place() tests solids.
+      if (/^head_\d+$/i.test(cur.id ?? '')) { marked.add(id); break; }
       const name = cur.id + ' ' + (cur.name ?? '');
       if (accessory.test(name)) { covered.add(id); break; }
       if (head.test(name)) marked.add(id);

@@ -79,7 +79,8 @@ export function stationBudget(
   protectedSurface?: (x: number, z: number, dx: number, dz: number) => boolean,
   pattern?: FurnishInput['pattern'],
   laterDemand?: number,
-  explicitCount = false
+  explicitCount = false,
+  upperDecks?: [number,number][][]
 ) {
   if (!requested) return 0;
   const room = map.sceneMode === 'indoor',
@@ -90,13 +91,20 @@ export function stationBudget(
   // The final test still uses each model's full bounds, not this coarse grid.
   const wet = !room && map.waterBodies.length ? manduckWaterTest(map).wet : undefined;
   let usable = zone.width * zone.depth;
-  if (protectedSurface || wet) {
-    const cells = 12;
+  // A stair spans floors. Only the part intersecting the upper floor
+  // takes usable space there. Charging its entire footprint as furniture
+  // can spend the whole allowance before a single station is considered.
+  const decks = room && upperDecks?.length ? upperDecks : undefined;
+  if (protectedSurface || wet || decks) {
+    const access = decks ? physical.filter(b => b.access) : [];
+    const cells = decks ? 24 : 12;
     let dry = 0;
     for (let i = 0; i < cells; i++)
       for (let j = 0; j < cells; j++) {
         const x = zone.x + ((i + 0.5) / cells - 0.5) * zone.width;
         const z = zone.z + ((j + 0.5) / cells - 0.5) * zone.depth;
+        if (decks && (!decks.some(outline => pointInPolygon(x,z,outline)) ||
+            access.some(b => Math.abs(x-b.x) <= b.dx && Math.abs(z-b.z) <= b.dz))) continue;
         if (!wet?.(x, z) && !protectedSurface?.(x, z, 0.05, 0.05)) dry++;
       }
     usable *= dry / (cells * cells);
@@ -117,6 +125,7 @@ export function stationBudget(
   // A building and its fitted foundation share one position on the same floor.
   const usage = new Map<string, number>();
   for (const b of physical) {
+    if (decks && b.access) continue;
     if (b.ceiling !== undefined && b.ceiling > zone.y + 1.8) continue;
     const key = b.x + ':' + b.z;
     usage.set(key,Math.max(usage.get(key) ?? 0, Math.min(room ? 30 : protectedSurface ? 15 : 19, planBounds(zone,b))));

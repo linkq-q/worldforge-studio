@@ -2268,7 +2268,7 @@ function executeMapCodePlanInternal(
     }
     return approaches.flatMap(({min,max})=>max[1]<y+.01 ? [] : [{
       x:(min[0]+max[0])/2,z:(min[2]+max[2])/2,dx:(max[0]-min[0])/2+.08,dz:(max[2]-min[2])/2+.08,
-      ceiling:min[1]>y+.01?min[1]:undefined
+      access:true, ceiling:min[1]>y+.01?min[1]:undefined
     }]);
   };
   let skippedLoose = 0;
@@ -4174,7 +4174,7 @@ function executeMapCodePlanInternal(
       const entry = spawnRequest ?? options.discoveredEntry;
       const extent = apron===undefined ? zone : {...zone,y:apron};
       const physical = isManduckDraft || indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : [];
-      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input),input.count!==undefined) : count;
+      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input),input.count!==undefined,upperDecks) : count;
       if (accepted < count) reportIssue({
         key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
       });
