@@ -38,6 +38,8 @@ it('keeps hard references, warns about missing partners, and selects compact tas
   expect(parseManduckPlan(levelDesign.replace('["wing"]','["bad"]'))).toBeUndefined();
   expect(briefForLayout({...plan,routes:plan.routes.slice(0,1)},[26,9,22])).toContain('缺少');
   expect(designCards('indoor','plan',true)).toContain('I05');
+  expect(designCards('indoor','plan',true)).not.toContain('不必配楼梯');
+  expect(designCards('indoor','plan',true)).toContain('楼梯接到上层');
   expect(designCards('outdoor','layout',false)).not.toContain('I05');
 });
 it('respects authored spatial roles and preserves them during library analysis',()=>{

@@ -16,7 +16,7 @@ type Ray = { depth: number; obstacle?: '地形' | '实物' | '边界'; landmark?
 
 // Read-only. The caller owns first-generation and user-pinned spawn/heading checks.
 // A short straight walk is evidence about the first steps, not a complete route test.
-export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan) {
+export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan, fromRoute = false) {
   if (map.world || map.sceneMode === 'mixed' || !map.spawnPoints.length || !Number.isFinite(map.spawnYaw)) return;
   const [x, y, z] = getSpawnPoints(map)[0];
   const originalYaw = map.spawnYaw;
@@ -31,10 +31,22 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan) {
   const landmarks = objects.filter(b => focused.has(b.objectId));
   const guides = map.guides.filter(g => !plan || plan.routes.some(r => r.id === g.id));
   const exits: number[] = [];
+  let bend: number | undefined;
   for (const guide of guides) {
-    const [start, next] = guide.points;
-    if (next && Math.hypot(start[0] - x, start[1] - z) <= 4)
-      exits.push(Math.atan2(x - next[0], z - next[1]));
+    const [start, next, beyond] = guide.points;
+    if (!next || Math.hypot(start[0] - x, start[1] - z) > 4) continue;
+    const heading = Math.atan2(x - next[0], z - next[1]);
+    exits.push(heading);
+    // A straight first leg parallel to the wall can show only the end
+    // wall. Frame the two legs together, without moving either endpoint.
+    if (!fromRoute || !map.room || !beyond || Math.cos(heading-originalYaw)<.98 ||
+        (plan && !plan.routes.some(r=>r.kind==='fast' && r.id===guide.id))) continue;
+    const room=map.room;
+    const edge=(u:number,v:number)=>Math.max(
+      Math.abs(u-room.position[0])/room.size[0],Math.abs(v-room.position[2])/room.size[2]);
+    const aim=Math.atan2(x-beyond[0],z-beyond[1]);
+    if (edge(x,z)>.29 && edge(...next) >= edge(x,z)-.04 && edge(...beyond)<edge(x,z)-.08 &&
+        Math.cos(heading-aim)<.7 && Math.cos(heading-aim)>-.35) bend=aim;
   }
 
   // A central 90° fan. Cache shared rays across candidate headings.
@@ -145,6 +157,19 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan) {
   const crowded = !original.center && original.walk < 1.5 && (enclosed ||
     (original.foreground >= .35 && original.middle >= 1 / 3 && original.blocked >= 2 / 7));
   const severe = wall || crowded || (low[3] && lowHits >= 4);
+  if (!severe && bend!==undefined && !original.landmark) {
+    let best=-Infinity;
+    for (let tick=1; tick<48; tick++) {
+      const turn=(tick%2 ? 1 : -1)*Math.ceil(tick/2)/2;
+      const alignment=Math.cos(originalYaw+turn*sector-bend);
+      if (alignment<.74) continue;
+      const view=measure(turn);
+      if (view.walk<3 || view.depth<Math.max(7,original.depth*.70) ||
+          view.center || view.foreground>.32 || view.middle>.2 || view.blocked>2/7) continue;
+      const score=alignment*5+view.depth*.16+view.walk*.22+Number(view.landmark)-view.foreground*4;
+      if (score>best) {selected=view;best=score}
+    }
+  }
   if (severe) {
     let best = -Infinity;
     // If a generated heading points out of the arena, a small turn just
@@ -172,7 +197,7 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan) {
   const describe = (v: typeof original) => '眼高遮挡' + Math.round(v.blocked * 7) + '/7，近景遮挡采样' +
     Math.round(v.foreground * 100) + '%，平均视深' + v.depth.toFixed(1) +
     '米，直行探测' + v.walk.toFixed(1) + '米' + (v.landmark ? '，可见地标' : '') + (v.route ? '，朝向动线' : '');
-  const reason = wall ? '出生正对' + original.center : low[3] && lowHits >= 4 ?
+  const reason = changed && !severe ? '沿墙起步，兼顾转角后的活动' : wall ? '出生正对' + original.center : low[3] && lowHits >= 4 ?
     '出生点前方的台面挡住起步（' + lowHits + '/7）' : crowded ? '出生近景遮挡且起步受阻' : '出生视野检查';
   const message = reason + '，' + describe(original) +
     (changed ? '。原地转向' + Math.round(selected.yaw / sector * 150) / 10 + '°，' + describe(selected) +

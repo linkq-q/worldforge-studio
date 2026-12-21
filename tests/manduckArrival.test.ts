@@ -129,6 +129,24 @@ it('两侧都开阔时优先沿入口动线，矮柜挡住后换另一侧', () =
   expect(reviewManduckArrival(map)!.yaw).toBeGreaterThan(0);
 });
 
+it('室内快线沿侧墙起步时能预见拐点后的活动，保留原地标视角和指定朝向', () => {
+  const room=createEmptyMap('大厅','entry',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  room.spawnPoints=[[-24,0,0]];
+  room.spawnYaw=Math.PI;
+  room.guides.push({id:'rush',name:'入口',points:[[-24,0],[-24,8],[2,8]],curve:'polyline',closed:false,width:1.6,tags:['route']});
+  const before=JSON.stringify(room);
+  expect(reviewManduckArrival(room)!.changed).toBe(false);
+  const turn=reviewManduckArrival(room,undefined,true)!;
+  expect(turn.changed).toBe(true);
+  expect(-Math.sin(turn.yaw)).toBeGreaterThan(.6);
+  expect(turn.selected.walk).toBeGreaterThanOrEqual(3);
+  expect(JSON.stringify(room)).toBe(before);
+  expect(reviewManduckArrival({...room,spawnYaw:turn.yaw},undefined,true)!.changed).toBe(false);
+  const exhibit=wall(room,-24,9,4);
+  room.designSemantics.focuses.push({id:'show',name:'展示',kind:'primary',rank:1,groupId:'g',objectId:exhibit.id,reveal:'visible'});
+  expect(reviewManduckArrival(room,undefined,true)!.changed).toBe(false);
+});
+
 it('实墙后的地标不能让朝墙方向获得地标加分', () => {
   const map = scene();
   wall(map, 0, -6, 10);

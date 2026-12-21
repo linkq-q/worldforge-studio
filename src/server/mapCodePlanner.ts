@@ -5847,8 +5847,9 @@ function executeMapCodePlanInternal(
   if (modular && options.manduckIntent!==undefined && options.automaticEndpoints && !options.preserveHeading) {
     const entry = operations.find(op => op.type==='reference.set');
     if (entry?.type==='reference.set') {
-      const review = reviewManduckArrival(applyMapOperations(planningMap, operations), spatialPlan);
-      if (review?.severe) {
+      const review = reviewManduckArrival(applyMapOperations(planningMap, operations), spatialPlan,
+        !!indoorRoom && !spawnRequest && !map.guides.length && !map.objects.length);
+      if (review?.severe || review?.changed) {
         if (review.changed) entry.yaw=review.yaw;
         reportIssue({key:'arrival-view', code:review.changed?'scene.cluster-adjusted':'code.route-unresolved',
           message:review.message, repaired:review.changed && !review.partial});
