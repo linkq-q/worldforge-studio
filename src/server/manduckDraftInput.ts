@@ -30,6 +30,29 @@ export function normalizeDraftRoleCalls(source:string) {
   }
 }
 
+// Only correct a bare property in a numeric placement call when V8 points at
+// that token and the same property is already used unquoted in this script.
+export function normalizeDraftReference(source:string) {
+  const call=/^(\s*[A-Za-z_]\w*\(\s*([A-Za-z_]\w*\.[A-Za-z_]\w*))["'](\s*,[\s0-9.,+-]+\)\s*;?\s*)$/;
+  const lines=source.split('\n');
+  if (!lines.some(l=>call.test(l))) return;
+  try {
+    new vm.Script(source,{filename:'draft-call.js'});
+  } catch(error) {
+    if (!(error instanceof Error && error.name==='SyntaxError')) return;
+    const marker=error.stack?.match(/^draft-call\.js:(\d+)\r?\n[^\n]*\n([ \t]*)(\^+)/);
+    if (!marker) return;
+    const line=Number(marker[1]), parts=call.exec(lines[line-1]);
+    if (!parts || marker[2].length+marker[3].length!==parts[1].length) return;
+    const other=new RegExp('\\b'+parts[2].replace('.','\\.')+'\\s*[,\\])]');
+    if (!lines.some((s,i)=>i!==line-1 && other.test(s))) return;
+    lines[line-1]=parts[1]+parts[3];
+    const code=lines.join('\n');
+    try { new vm.Script(code); } catch { return; }
+    return {code,line};
+  }
+}
+
 interface Rim { width:number; depth:number; highest:number }
 type Shelf = {y:number;region?:{kind?:string;points?:number[][]}};
 

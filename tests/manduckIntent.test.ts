@@ -74,18 +74,20 @@ it('keeps explicit negative furnishing lists in indoor prompts without excusing 
   for (const positive of ['非地毯，但另加墙纸。','不是墙纸而是地毯。','非地毯材质的地毯']) {
     expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
   }
-  for (const exclusion of ['四联绒椅，无地台、地毯和人。','魔术师，脚下没有底板、地毯、台座或其他场景。','展架。无底座、墙纸或地毯。']) {
+  for (const exclusion of ['柜台本体不带人物、不带背景墙、不带地毯。','立柜，无附件、不含墙纸。','四联绒椅，无地台、地毯和人。','魔术师，脚下没有底板、地毯、台座或其他场景。','展架。无底座、墙纸或地毯。']) {
     expect(run(exclusion)[0].prompt).toContain(exclusion);
   }
-  for (const positive of ['无边框的地毯','无底板、添加墙纸。','无地毯但有墙纸。','无底板、地毯和人，另加一块地毯。','无靠背座椅配地毯']) {
+  for (const positive of ['柜台，不带背景墙、地毯加厚。','柜台不带人物、不带背景墙、另配地毯。','无边框的地毯','无底板、添加墙纸。','无地毯但有墙纸。','无底板、地毯和人，另加一块地毯。','无靠背座椅配地毯']) {
     expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
   }
   const kit='鼓组，底部不带地毯，鼓皮无品牌。';
   expect(run(kit)[0].prompt).toContain(kit);
-  for (const list of ['鼓标，不含地毯、隔墙或人物。','木腿。没有茶几、地毯、墙或其他家具。','Red barrier. No floor slab, no exhibit, no signs.']) {
+  for (const list of ['鼓标，不含地毯、隔墙或人物。','木腿。没有茶几、地毯、墙或其他家具。','Red barrier. No floor slab, no exhibit, no signs.',
+    'Open rear, no glazing, no backdrop or room shell. Broad header.',
+    'Only two marks, no backing sheet, rug, base, or rectangular panel.']) {
     expect(run(list)[0].prompt).toContain(list);
   }
-  for (const positive of ['No floor slab, but add a rug.', '木腿。没有茶几、地毯，但需要墙纸。','No floor slab with a rug.']) {
+  for (const positive of ['No floor slab, but add a rug.', 'No backing sheet, rug, and include wallpaper.', 'No glass or room shell with a carpet.', '木腿。没有茶几、地毯，但需要墙纸。','No floor slab with a rug.']) {
     expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
   }
   expect(() => run('底部不带地毯，上面是地毯。')).toThrow(/indoor_map_code_forbidden_content/);

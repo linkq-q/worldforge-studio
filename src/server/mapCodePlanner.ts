@@ -66,7 +66,7 @@ import { normalizeUniqueObjects, uniqueObjectsPrompt } from '../shared/manduckUn
 import { enforceUniqueObjects } from './manduckUniqueObjects';
 import { cableSpan, type CablewayInput } from './manduckCableway';
 import { resolveManduckIntersections, type IntersectionOrigin } from './manduckIntersections';
-import { alignDraftShelves, normalizeDraftRoleCalls } from './manduckDraftInput';
+import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } from './manduckDraftInput';
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { manduckAccess, flightBrief } from './manduckMobility';
@@ -244,8 +244,17 @@ const INDOOR_FORBIDDEN_CONTENT = /\b(?:whole|complete|entire)\s+(?:room|interior
 // Validation only. Never rewrite what the artist or planner asked the model to make.
 function indoorPromptForCheck(prompt: string): string {
   return prompt
+    .replace(/、\s*(?:不带|不含|不铺|没有|无)\s*(?:房间外壳|地毯|墙纸|地板饰面|墙面饰面|天花饰面)(?=\s*[、，,。！？；;\n]|$)/g,'')
     .replace(/(^|[，,。！？；;\n])\s*(?:并?非|不是)\s*(?:房间外壳|地毯|墙纸|地板饰面|墙面饰面|天花饰面)\s*(?=[，,。！？；;\n]|$)/g,'$1')
     .replace(/(^|[，,。！？；;\n])\s*(?:整套)?(?:无(?:底板|底座|地台|地毯|墙纸|房间外壳))+(?=[，,。！？；;\n]|$)/g,'$1')
+    .replace(/(^|[.,;!?\n])\s*no\s+([^.;!?\n]{1,220})(?=[.;!?\n]|$)/gi,
+      (clause: string, boundary: string, list: string) => {
+        const nouns=list.split(/,|\b(?:or|and)\b/i).map(s=>s.trim().replace(/^no\s+/i,'')).filter(Boolean);
+        // Only plain exclusions. In particular, "no base, add a rug" must still fail.
+        if (!nouns.every(s=>/^[a-z-]+(?:\s+[a-z-]+){0,2}$/i.test(s) &&
+          !/\b(?:but|then|with|plus|add|place|include|build|create|needs?|use|make|put|draw|install|except|on|over|has|is)\b/i.test(s))) return clause;
+        return boundary + nouns.filter(s=>!/^(?:floor slab|carpet|rug|room shell|wallpaper)$/i.test(s)).join(', ');
+      })
     .replace(/(^|[.,;!?\n])\s*no\s+(?:floor slab|carpet|rug|room shell|wallpaper)(?=\s*(?:[.,;!?\n]|$))/gi, '$1')
     .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有|不铺设|不铺|不要铺设|不要铺|无)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
       (clause: string, boundary: string, list: string) => {
@@ -266,6 +275,7 @@ type CodeSceneIntent = 'natural' | 'authored';
 interface LayoutPreferences {
   dressingSeed?: number;
   roleBracketLines?:number[];
+  quoteLine?:number;
   manduckIntent?: string;
   uniqueObjects?: string[];
   playerCount?:number;
@@ -1107,6 +1117,8 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       'backs?: 浅高立柜ID列表，供 aisle、stall 或街铺搭出连续立面。',
       activityTools(prompt,!!indoorRoom),
       briefForLayout(designPlan, indoorRoom?.size ?? map.box.size),
+      indoorRoom && designPlan.zones.some(zone=>zone.y>=indoorRoom.position[1]+2.5)
+        ? "A gallery is optional; prefer a useful activity with a view across a tall room. For a planned upper zone use api.gallery({zone:'upperZoneId',form:'L',openTo:'lowerZoneId'}) before api.compose. It builds one editable deck at the exact zone height, fits wall cuts and keeps the watch point. Use L for a side workshop, U for two wings overlooking a lower focal activity, or form:'straight' (omit openTo) for a simple balcony. L/U require a distinct lower activity to face; reserve about 10 × 8 m or more. Don't lay another deck or rails across the open bay. Use the same zone ID to compose upstairs facilities, with their own signature. Leave 2.2 m clear above and below." : '',
       indoorRoom ? galleryGuide(indoorRoom,designPlan) : '',
       compileManduckSpace(designPlan,indoorRoom?'indoor':'outdoor').brief,
       structureKitBrief(reusableAssets,map.name+' '+prompt),
@@ -1191,6 +1203,12 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       }));
   if (!code) throw new Error('invalid_map_code_plan');
   if (layoutPreferences && options.revisionMode==='first-pass' && !options.approvedCode) {
+    const reference=normalizeDraftReference(code);
+    if (reference) {
+      code=reference.code;
+      layoutPreferences.quoteLine=reference.line;
+      recordGenerationTrace('map.asset-reference',{line:reference.line});
+    }
     const normalized=normalizeDraftRoleCalls(code);
     if (normalized) {
       code=normalized.code;
@@ -2091,6 +2109,10 @@ function executeMapCodePlanInternal(
   }
   const pistes = createManduckPistes(!options.preserveFinishes);
   let pisteBindings = 0;
+  if (isManduckDraft && options.quoteLine) reportIssue({
+    key:'asset-reference',code:'code.declaration-normalized',repaired:true,
+    message:'已移除生成脚本中物件引用后的多余引号（行 '+options.quoteLine+'）。'
+  });
   if (isManduckDraft && options.roleBracketLines?.length) reportIssue({
     key:'role-arguments',code:'code.declaration-normalized',repaired:true,
     message:'已移除生成脚本中角色参数末尾 '+options.roleBracketLines.length+' 处多余的右方括号（行 '+options.roleBracketLines.join('、')+'）。'
@@ -7128,7 +7150,7 @@ Wall-mounted objects must use ${airborne && requestMode==='generate' ? 'api.hang
 ${airborne ? `
 ## Section and functional floor plan
 Connect the planned activities at their working boundaries. Give only the uses that need it a screened corner, side room, arch or service window; preserve at least 1.4 m clear at openings. A change in lighting or furniture orientation can mark a shared edge without empty gaps. Use one consistent facade direction per group.
-A gallery is optional; prefer a useful activity with a view across a tall room. For a planned upper zone use api.gallery({zone:'upperZoneId',form:'L',openTo:'lowerZoneId'}) before api.compose. It builds one editable deck at the exact zone height, fits wall cuts and keeps the watch point. Use L for a side workshop, U for two wings overlooking a lower focal activity, or form:'straight' (omit openTo) for a simple balcony. L/U require a distinct lower activity to face; reserve about 10 × 8 m or more. Don't lay another deck or rails across the open bay. Use the same zone ID to compose upstairs facilities, with their own signature. Leave 2.2 m clear above and below. Only for a custom profile use api.foundation({name,shape:'polygon',support:'deck',position:[x,topY,z],points:[[dx,dz],...],thickness:0.3,posts:'none'}) instead. Points are offsets. Keep an open landing.`
+For a custom profile use api.foundation({name,shape:'polygon',support:'deck',position:[x,topY,z],points:[[dx,dz],...],thickness:0.3,posts:'none'}) instead. Points are offsets. Keep an open landing.`
     : indoorVerticalityContract(room)}
 ${initialRoom ? '' : `## Shared helpers
 Constants: api.TAU, api.PHI, api.seed, api.bounds, api.room.

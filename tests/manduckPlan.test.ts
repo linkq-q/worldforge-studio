@@ -102,6 +102,15 @@ it('keeps old prose readable and rejects malformed, duplicated or dangling desig
     expect(parseManduckPlan(JSON.stringify({ ...raw, ...changes }))).toBeUndefined();
   }
 });
+it('keeps an ordered visit upstairs and back without allowing duplicate zone definitions or unexplained stops', () => {
+  const zones = [...raw.zones, ['lo', '西翼', 0, 0, 10, 10, 0, 3, 4, 0, 20], ['hi', '阁楼', 0, 0, 10, 10, 4, 2, 4, 0, 23]];
+  const parse = (via:string[])=>parseManduckPlan(JSON.stringify({...raw,zones,routes:[raw.routes[0],['h','hide','a','b',via]]}));
+  const stops=['lo','hi','lo'];
+  expect(parse(stops)?.routes[1].via).toEqual(stops);
+  for (const invalid of [['lo','lo'],['lo','missing'],['lo','b'],['a','hi']]) expect(parse(invalid)).toBeUndefined();
+  expect(parseManduckPlan(JSON.stringify({...raw,zones,clear:stops}))).toBeUndefined();
+});
+
 it('ignores blank zone rows without weakening validation of the real plan', () => {
   const parse = (zones: unknown[]) => parseManduckPlan(JSON.stringify({ ...raw, zones }));
   expect(parse([...raw.zones, ['']])).toEqual(parse(raw.zones));

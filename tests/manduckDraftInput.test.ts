@@ -24,6 +24,32 @@ const map=createEmptyMap('山地花园','test',[60,16,60]);
 map.terrain.style='terrace';
 const setup={scope:'scene' as const,promptMode:'main' as const,gameplayProfile:'manduck' as const,legacyApis:false,
   revisionMode:'first-pass' as const,maxNewAssets:0,reuseExistingAssets:true};
+it('fixes one surplus quote at a proven asset reference only at the compiler error, without revising the script',async()=>{
+  const code=`function plan(api){
+  const catalog={box:'@aabb2211'};
+  function put(id,x,z) { api.place({assetId:id,position:[x,z]}); }
+  put(catalog.box", 2, -4);
+  put(catalog.box, -3, 4);
+}`;
+  const validateCode=vi.fn();
+  const request=async(source:string)=>{
+    let calls=0;
+    const fetchImpl:typeof fetch=async()=>Response.json({ok:true,content:++calls===1?levelDesign:source});
+    const reply=await generateMapCodeSuggestion('庭院',map,[stock],{...setup,validateCode,fetchImpl});
+    expect(calls).toBe(2);
+    return reply;
+  };
+  const good=code.replace('box"','box');
+  const result=await request(code);
+  expect(validateCode).toHaveBeenLastCalledWith(good);
+  expect(result.draftFallback).toBeUndefined();
+  expect(result.diagnostics?.some(d=>d.message.includes('引号')&&d.message.includes('4'))).toBe(true);
+  for (const intact of [good,code.replace('box"','unknown"'),code.replace('box"','box""'),code.replace('box"','box" +name')]) {
+    await request(intact);
+    expect(validateCode).toHaveBeenLastCalledWith(intact);
+  }
+});
+
 it('accepts only clearly surplus closing brackets on generated role arguments before validation without another request',async()=>{
   let calls=0;
   const fetchImpl:typeof fetch=async()=>Response.json({ok:true,content:++calls===1?levelDesign:plan});
