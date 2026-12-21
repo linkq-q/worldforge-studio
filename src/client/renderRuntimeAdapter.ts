@@ -253,7 +253,34 @@ export class RenderRuntimeAdapter {
     if (sceneChanged && contentRoot) this.frameCoordinator.notifySceneLoaded();
   }
 
-  applyColorGrade(grade: RuntimeColorGrade): void {
+  // Game's saved farm split tone, after LUT tint but before OutputPass.
+  // Bake the two fixed linear-light gains. Never stack them on a scheme switch.
+  private farmGrade?: { original: string; graded: string };
+  private setFarmGrade(active: boolean) {
+    const material = this.toneMapPass.material;
+    if (!material?.fragmentShader || active === !!this.farmGrade) return;
+    if (this.farmGrade) {
+      const { original, graded } = this.farmGrade;
+      this.farmGrade = undefined;
+      if (material.fragmentShader !== graded) return;
+      material.fragmentShader = original;
+    } else {
+      const original = material.fragmentShader;
+      if (!original.includes('color *= uTint;')) return;
+      // #E3CFF2 at 14% in shadows, #FFF0CE at 22% in highlights.
+      const graded = original.replace('color *= uTint;', `color *= uTint;
+        float farmHighlight = smoothstep(0.3, 0.7, dot(color, vec3(0.2126, 0.7152, 0.0722)));
+        color *= mix(vec3(0.9675412, 0.9473545, 0.9843092), vec3(1.0), farmHighlight);
+        color *= mix(vec3(1.0), vec3(1.0000000, 0.9717008, 0.9157854), farmHighlight);`)
+        .replace('vec4(clamp(color, 0.0, 1.0), 1.0)', 'vec4(max(color, vec3(0.0)), 1.0)');
+      material.fragmentShader = graded;
+      this.farmGrade = { original, graded };
+    }
+    material.needsUpdate = true;
+  }
+
+  applyColorGrade(grade: RuntimeColorGrade & { farm?: boolean }): void {
+    this.setFarmGrade(grade.farm === true);
     const recipes: Record<RuntimeColorGrade['recipe'], {
       temperature: number;
       contrast: number;

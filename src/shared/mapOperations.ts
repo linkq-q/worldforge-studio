@@ -1,4 +1,4 @@
-import { MANDUCK_DAYLIGHT } from './renderScheme';
+import { MANDUCK_FARM } from './renderScheme';
 import { isPerimeterId, type PerimeterStyle } from './manduckPerimeter';
 import {
   applyTerrainBrushInPlace,
@@ -311,7 +311,7 @@ export function applyMapOperations(map: EditableMap, operations: readonly MapOpe
           || operation.size[2] !== next.world.bundle.plan.recipe.size)) throw new Error('world_size_is_recipe_owned');
         if (operation.name !== undefined) next.name = operation.name;
         if (operation.outdoorDaylight === true && next.sceneMode === 'outdoor' && !next.world &&
-            !next.renderSchemeId && next.confirmedAt == null) next.renderSchemeId = MANDUCK_DAYLIGHT.id;
+            !next.renderSchemeId && next.confirmedAt == null) next.renderSchemeId = MANDUCK_FARM.id;
         if (isIndoorLightingPreset(operation.lighting?.indoorPreset)) {
           next.lighting.indoorPreset=operation.lighting.indoorPreset;
           if (operation.lighting.indoorDaylight === true && operation.lighting.indoorPreset !== 'workshop') {

@@ -45,6 +45,37 @@ function createTargets() {
 }
 
 describe('applyRenderScheme', () => {
+  it('restores the original tone pass when leaving farm daylight',()=>{
+    const material = new THREE.ShaderMaterial({
+      fragmentShader:'color *= uTint; gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);'
+    });
+    const source=material.fragmentShader;
+    const adapter=Object.assign(Object.create(RenderRuntimeAdapter.prototype),{
+      frameCoordinator:{setPassEnabled:vi.fn()},toneMapPass:{material},setNumber:vi.fn(),setVector3:vi.fn()
+    });
+    const render=(farm=false)=>adapter.applyColorGrade({recipe:'neutral',farm});
+    render(true);
+    const tinted=material.fragmentShader;
+    expect(tinted).toContain('farmHighlight');
+    expect(tinted).not.toContain('vec4(clamp(color');
+    render(true);expect(material.fragmentShader).toBe(tinted);
+    render();expect(material.fragmentShader).toBe(source);
+    material.dispose();
+  });
+
+  it('uses the exact farm light colours once and removes them on a switch', () => {
+    const {targets,hdriSky}=createTargets();
+    const farm=BUILTIN_RENDER_SCHEMES.find(s=>s.id==='render-manduck-farm')!;
+    applyRenderScheme(targets, farm);
+    expect(targets.sunLight.color.getHexString()).toBe('fecc7c');
+    expect(targets.sunLight.intensity).toBe(7.01);
+    expect(targets.hemisphereLight.intensity).toBe(3.98);
+    expect(targets.hemisphereLight.groundColor.getHexString()).toBe('917e8d');
+    expect(hdriSky.apply).toHaveBeenLastCalledWith(expect.objectContaining({texture:'farm-clouds-blue-4k-v8.png'}));
+    applyRenderScheme(targets, MANDUCK_DAYLIGHT);
+    expect(targets.sunLight.intensity).toBe(3.32);
+  });
+
   it('removes local scattering when clearing the scheme', () => {
     const { targets } = createTargets();
     const volumetricLight = { apply: vi.fn(), clear: vi.fn() };

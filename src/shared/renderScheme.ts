@@ -77,6 +77,45 @@ export const MANDUCK_DAYLIGHT = builtinScheme(DAYLIGHT_ID, '晴空暖日',
     ]
   });
 
+// Same saved farm day as the game, with the map's own paving. The game
+// restores the exact sun colour after light-rig warmth, so keep it neutral here.
+const FARM_ID = 'render-manduck-farm';
+export const MANDUCK_FARM = builtinScheme(FARM_ID, '农庄日光',
+  '沿用农庄的云天、日光、水面和草地设置，保留本图铺装。', {
+    background: '#4FBDE2',
+    fogColor: '#91C9D6',
+    fogDensity: 0.0002,
+    hemisphereSkyColor: '#F2E3EA',
+    hemisphereGroundColor: '#917E8D',
+    hemisphereIntensity: 3.98,
+    sunColor: '#FECC7C',
+    sunIntensity: 7.01,
+    exposure: 1.05
+  }, {
+    version: 2, baseSchemeId: FARM_ID,
+    modules: [
+      {id: 'runtime.light-rig', params: {recipe: 'neutral', strength: 1, warmth: 0, shadowSoftness: 0.55}},
+      {id: 'runtime.color-grade', params: {recipe: 'neutral', temperature: 0, contrast: 1.03, saturation: 1.06, shadowLift: 0.02,
+        tint: '#FFFFFF'}},
+      {key: 'pond-calm-reflection', id: 'runtime.water-style', scope: {target: 'water', tag: 'water'},
+        params: {recipe: 'stylized', opacity: 0.95, color: '#32ACCE', shallowColor: '#68CCDF', depthColor: '#259BC7',
+        waveStrength: 0.32, waveSpeed: 0.22, foamStrength: 0.26, foamColor: '#FFFFFF', waveScale: 0.7, waveDirection: 28,
+        waveSharpness: 2.3, shoreFoamWidth: 0.045, shoreWaveRange: 0.42, shoreWaveFrequency: 5.5, shoreWaveWidth: 0.2,
+        shoreWaveBreakup: 0.26, environmentReflectionStrength: 0.05, environmentReflectionExposure: 0.35}},
+      {id: 'runtime.grass-style', params: {rootColor: '#4A8F62', tipColor: '#94B977', paletteVariation: 0.1, bands: '3',
+        bladeHeight: 0.88, bladeWidth: 0.32, windStrength: 0.05, windAngle: 14, normalFlatten: 0.55, rootDarken: 0.9,
+        gradientBias: 0.75, cellSize: 1.2, fadeStart: 72, fadeEnd: 140, maxInstances: 15000, groundTint: 'on',
+        groundColor: '#93B762', groundTintStrength: 0.1}},
+      {id: 'runtime.post-quality', params: {bloom: 'off', ssao: 'soft'}},
+      {id: 'environment.hdri', params: {texture: 'farm-clouds-blue-4k-v8.png', backgroundVisibility: 'visible', rotation: 24,
+        exposure: 1, saturation: 1, intensity: 1, tint: '#FFF1D8', tintStrength: 0, environmentIntensity: 0,
+        useAsEnvironment: 'off'}},
+      {id: 'runtime.terrain-materials', params: {detailStrength: 0.12, soilRecipe: 'dry', sandRecipe: 'beach',
+        compactedEarthColor: '#F6DBA3', roadDetailStrength: 0.08, roadTextureScale: 1}},
+      { id:'runtime.underwater', params:{mode:'clear'} }
+    ]
+  });
+
 export const BUILTIN_RENDER_SCHEMES: readonly RenderScheme[] = [
   builtinScheme('render-runtime-sketch-mist', '淡彩素描晨雾', '程序化交叉排线与柔和晨雾，保留少量原始色彩。', {
     background: '#c9d2cf',
@@ -175,7 +214,8 @@ export const BUILTIN_RENDER_SCHEMES: readonly RenderScheme[] = [
       { id: 'runtime.post-quality', params: { bloom: 'off', ssao: 'soft' } }
     ]
   }),
-  MANDUCK_DAYLIGHT
+  MANDUCK_DAYLIGHT,
+  MANDUCK_FARM
 ];
 
 export function createRenderScheme(input: Partial<RenderScheme>): RenderScheme {

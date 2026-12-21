@@ -22,13 +22,22 @@ function build(prompt:string, map=fresh(), legacyApis=false) {
 it('selects the shipped panorama for a new daylight draft without altering ground, assets or camera',async()=>{
   const m=build('露天剧场');
   const scheme=BUILTIN_RENDER_SCHEMES.find(t=>t.id===m.renderSchemeId);
-  expect(scheme?.id).toBe('render-manduck-daylight');
+  expect(scheme?.id).toBe('render-manduck-farm');
   const plan=normalizeRenderScheme(scheme!).renderPlan!;
   expect(plan.baseSchemeId).toBe(m.renderSchemeId);
   const sky=compileRuntimeHdriSky(plan);
   expect(sky.backgroundVisibility).toBe('visible');
   expect(sky.texture).toBe('farm-clouds-blue-4k-v8.png');
   await access('assets/hdri/'+sky.texture);
+  expect(scheme?.settings).toMatchObject({
+    sunColor:'#FECC7C',sunIntensity:7.01,hemisphereIntensity:3.98,exposure:1.05
+  });
+  expect(sky.exposure).toBe(1);
+  expect(sky.saturation).toBe(1);
+  expect(plan.modules.find(t=>t.id==='runtime.color-grade')?.params).toMatchObject({
+    contrast:1.03,saturation:1.06,shadowLift:.02
+  });
+  expect(BUILTIN_RENDER_SCHEMES.find(t=>t.id==='render-manduck-daylight')?.settings.sunIntensity).toBe(3.32);
   expect(compileRuntimeUnderwater(plan).mode).toBe('clear');
   expect(m.box.colors.floor).toBe(build('露天剧场，指定夜间').box.colors.floor);
   expect(m.lighting.sunPosition).toEqual(fresh().lighting.sunPosition);

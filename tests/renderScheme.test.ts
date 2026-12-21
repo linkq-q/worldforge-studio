@@ -24,7 +24,8 @@ describe('render schemes', () => {
       'render-runtime-sketch-mist',
       'render-runtime-comic-print',
       'render-indoor-neutral',
-      'render-manduck-daylight'
+      'render-manduck-daylight',
+      'render-manduck-farm'
     ]);
   });
 
