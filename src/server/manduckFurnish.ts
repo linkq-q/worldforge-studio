@@ -209,7 +209,7 @@ export function furnishZone(
             const a = turn + i * 2.4;
             site.position[0] += drift * Math.cos(a);
             site.position[1] += drift * Math.sin(a);
-            site.rotationY += tilt * Math.sin(1.31 * a);
+            site.rotationY += tilt * Math.sin(turn * .73 + i * 1.75);
           }
           return sites;
         }

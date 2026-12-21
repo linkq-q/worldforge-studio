@@ -126,17 +126,37 @@ function joinedBoards(parts: Geometry['parts'], scale: Vec3, child: Vec3) {
 
 // A performer can be part of a multi-figure mesh. A raised sign, a beak
 // or the top of an existing hat is not a second head.
-function* headSites(g: Geometry, child: Vec3, world: WorldTransform, draw: () => number) {
-  const [sx, sy, sz] = world.scale;
-  const [w, , d] = child;
-  const labeled = g.parts.filter(p => /(?:^|[-_. ])(?:head|skull)(?=$|[-_. 0-9])|头顶|头部|鸭头/i.test(p.nodeId ?? ''));
-  const crowns = labeled.length ? labeled : g.parts.filter(p =>
-    Math.abs(p.max[1] - g.localBounds!.max[1]) * sy < .02 && height(p) * sy >= .24
-  );
-  for (const p of shuffle(crowns, draw)) {
+function headPatches(g: Geometry, model: MapAsset, [sx,sy,sz]: Vec3) {
+  type Node = { id?: string; name?: string; parent?: string };
+  const list = (model.modelJson as { nodes?: Node[] } | null)?.nodes;
+  const nodes = new Map(Array.isArray(list) ? list.filter(n=>n?.id).map(n=>[n.id!,n]) : []);
+  const head = /(?:^|[-_. ])(?:head|skull)(?=$|[-_. 0-9])|头顶|头部|鸭头/i;
+  const accessory = /(?:^|[-_. ])(?:hat|cap|hair|helmet)(?=$|[-_. 0-9])|帽|头盔|头发/i;
+  // Voxel output usually names the anatomical group. Its individual mesh
+  // IDs (m0, m1, …) carry no semantics. Resolve the local parent chain once.
+  const marked = new Set<string>();
+  const covered = new Set<string>();
+  for (const [id,n] of nodes) {
+    const seen = new Set<Node>();
+    for (let cur: Node | undefined = n; cur && !seen.has(cur); cur = cur.parent ? nodes.get(cur.parent) : undefined) {
+      seen.add(cur);
+      const name = cur.id + ' ' + (cur.name ?? '');
+      if (accessory.test(name)) { covered.add(id); break; }
+      if (head.test(name)) marked.add(id);
+    }
+  }
+  return g.parts.filter(p => {
+    if (!p.flatBoxTop || p.max[1]*sy < .45 || covered.has(p.nodeId ?? '')) return false;
     const a = width(p)*sx, b = depth(p)*sz;
-    if (!p.flatBoxTop || p.max[1]*sy < .45 || Math.min(a,b) < .25 ||
-        Math.max(a,b) > 2.1 * Math.min(a,b) || Math.max(w/a,d/b) > 1.48) continue;
+    if (Math.min(a,b) < .25 || Math.max(a,b) > 2.1 * Math.min(a,b)) return false;
+    return marked.size ? marked.has(p.nodeId ?? '') :
+      Math.abs(p.max[1] - g.localBounds!.max[1]) * sy < .02 && height(p) * sy >= .24;
+  });
+}
+
+function* headSites(crowns: Aabb[], w: number, d: number, [sx,,sz]: Vec3, draw: () => number) {
+  for (const p of shuffle(crowns, draw)) {
+    if (Math.max(w/(width(p)*sx),d/(depth(p)*sz)) > 1.48) continue;
     yield { x: (p.min[0]+p.max[0])/2, y: p.max[1], z: (p.min[2]+p.max[2])/2 };
   }
 }
@@ -154,10 +174,6 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
   const [w, h, d] = child;
-  if (at === 'head') {
-    yield* headSites(g, child, world, draw);
-    return;
-  }
   if (at === 'under') {
     // Place a side bay under a real overhang, preserving a walkable centre line.
     const halfX = (width(bounds) * sx) / 2,
@@ -303,7 +319,20 @@ function solver(map: EditableMap, seed: number) {
     const previous = old && worlds.get(old.id);
     if (old && !previous) return;
     const scale = previous?.scale[0] ?? natural;
-    const sizes = !old && info.decor ? [scale, scale * 0.8, scale * 0.62] : [scale];
+    const crowns = info.at === 'head' ? headPatches(g, model, world.scale) : undefined;
+    let sizes = !old && info.decor ? [scale, scale * 0.8, scale * 0.62] : [scale];
+    if (crowns && !old && crowns.length) {
+      // Small stock accessories are sized for a particular figure, often
+      // much smaller than the host. Scale the accessory uniformly, only on
+      // a real crown. A brim may extend a little beyond the supporting face.
+      const span = Math.max(width(b),depth(b));
+      const fit = Math.max(...crowns.map(p => Math.min(
+        1.4 * width(p) * sx / width(b), 1.4 * depth(p) * sz / depth(b),
+        Math.min(1.18,Math.max(.8,1.08*Math.max(width(p)*sx,depth(p)*sz))) / span,
+        .78 / height(b), 4 * scale
+      )));
+      if (fit > scale && Number.isFinite(fit)) sizes.unshift(fit);
+    }
     const lowDeck =
       info.at === 'top' && !!(model.tags?.includes('carry-top') || model.libraryMetadata?.tags?.includes('carry-top'));
     // Try the original heading first. A quarter turn can fit a long item on
@@ -324,7 +353,8 @@ function solver(map: EditableMap, seed: number) {
         if (Math.max(w, d, h) > (info.at === 'under' ? 1.95 : 1.5) || w * d > 2.2 || Math.min(w, h, d) < 0.02) continue;
         const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
           dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
-        const candidates = sites(g, info.at, [w, h, d], world, draw, lowDeck, placed[0]);
+        const candidates = crowns ? headSites(crowns, w, d, world.scale, draw)
+          : sites(g, info.at, [w, h, d], world, draw, lowDeck, placed[0]);
         const spread =
           placed.length &&
           (info.at === 'inside' ||

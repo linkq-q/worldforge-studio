@@ -165,6 +165,32 @@ it('fits hats to bare heads inside a group, skips taller signs and old headgear,
   const bad=hall('block',4);
   expect(fillSurfaces(bad,[plan(bad,'head')],1,40)).toHaveLength(0);
 });
+it('resolves the named parent of thin crown meshes and fits small stock accessories to the actor', () => {
+  const actor = asset('performer', [
+    [-.7, 0, 0, .64, 1.69, .62], [-.7, 1.69, 0, .62, .07, .57],
+    [.7, 0, 0, .66, 1.8, .64], [.7, 1.8, 0, .64, .08, .59],
+    [0, 2.1, -.63, .5, .4, .32]
+  ], ['carry-head']);
+  const nodes = (actor.modelJson as {nodes:{id:string;parent?:string}[]}).nodes;
+  nodes[1].parent='layer_1';
+  nodes[3].parent='head_2';
+  nodes.push({id:'layer_1', parent:'head_1'}, {id:'head_1'}, {id:'head_2'});
+  const m = hall('performer', 8);
+  m.assets = [...assets,actor,asset('cap',[[0,0,0,.29,.14,.29]])];
+  const kids = fillSurfaces(m,[plan(m,'head',['cap'])],12,8);
+  expect(kids.length).toBeGreaterThan(2);
+  for (const o of kids) {
+    // The unequal head widths shift the visual centre by 5 mm.
+    expect(o.transform.position[0]).toBeCloseTo(o.transform.position[0] < 0 ? -.705 : .695, 4);
+    expect(o.transform.position[1]).toBeCloseTo(o.transform.position[0] < 0 ? 1.76 : 1.88);
+    expect(o.transform.scale[0] * .29).toBeGreaterThan(.73);
+    expect(o.transform.scale[0] * .29).toBeLessThan(.87);
+  }
+  expect(new Set(kids.map(o => o.transform.position[0])).size).toBe(2);
+  const noHead = hall('block',4);
+  expect(fillSurfaces(noHead,[plan(noHead,'head')],5,8)).toEqual([]);
+});
+
 it('can repeat a chosen prop in small sets on a real worktop, preserving a free side and some bare tables',()=>{
   const m=hall('work',8);
   const items=fillSurfaces(m,[plan(m,'top',['a','b'])],12,80);
@@ -304,7 +330,7 @@ it('gives standing performers a little room to turn while real seats and untagge
   const chorus=run(performers,42);
   expect(chorus.hats.length).toBeGreaterThan(1);
   expect(chorus.hats.length).toBeLessThan(chorus.angles.length);
-  expect(new Set(chorus.angles).size).toBeGreaterThan(3);
+  expect(new Set(chorus.angles.map(a=>Math.round(a*100))).size).toBeGreaterThan(3);
   expect(run(performers,42).angles).toEqual(chorus.angles);
   expect(run(performers,84).angles).not.toEqual(chorus.angles);
   const seats=run(['role-seat','carry-seat'],42);
