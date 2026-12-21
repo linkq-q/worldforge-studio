@@ -15,7 +15,7 @@ function coverShape(model: unknown) {
   const nodes = (model as { nodes?: { id?: string; tags?: { tag?: string; value?: string }[] }[] })?.nodes;
   const glass = new Set(Array.isArray(nodes) ? nodes.filter(n => Array.isArray(n.tags)
     && n.tags.some(t => t?.tag === 'base' && t.value === 'glass')).map(n => n.id) : []);
-  return { bounds: localBounds, panels: parts.filter(p => !glass.has(p.nodeId)) };
+  return { bounds: localBounds, parts, panels: parts.filter(p => !glass.has(p.nodeId)) };
 }
 
 // Adjacent panels can share a silhouette. At every break in their vertical
@@ -71,31 +71,55 @@ function* faces(bounds: Aabb, panels: Aabb[], transform: WorldTransform) {
   }
 }
 
-function* coverCandidates(map: EditableMap, boxes: MapObjectAabb[], eligible: Set<string>) {
+// Reject positions where thin shelves, legs or ledges omitted by the
+// movement approximation would cut into the standing capsule. Keep the
+// opening under canopies: the overall bounds only prune distant checks.
+function standingScene(map: EditableMap, boxes: MapObjectAabb[], eligible: Set<string>) {
   const transforms = getObjectWorldTransforms(map);
-  const assets = new Map(map.assets?.map(a => [a.id, a]));
-  const objects = new Map(map.objects.map(o => [o.id, o]));
+  const assets = new Map(map.assets?.map(a => [a.id,a]));
+  const objects = new Map(map.objects.map(o => [o.id,o]));
   const shapes = new Map<string, ReturnType<typeof coverShape>>();
   const checked = new Set<string>();
+  const candidates: {objectId:string; sides:ReturnType<typeof faces>}[] = [];
+  const contacts: ((x:number,y:number,z:number)=>boolean)[] = [];
   for (const box of boxes) {
     const { objectId } = box;
-    if (!eligible.has(objectId) || checked.has(objectId)) continue;
+    if (checked.has(objectId)) continue;
     const t = transforms.get(objectId);
-    const asset = assets.get(objects.get(objectId)?.assetId ?? '');
-    if (asset && t) {
-      let shape = shapes.get(asset.id);
-      if (!shape) {
-        shape = coverShape(asset.modelJson);
-        shapes.set(asset.id, shape);
-      }
-      if (shape.bounds) {
-        checked.add(objectId);
-        yield { objectId, sides:faces(shape.bounds,shape.panels,t) };
-        continue;
-      }
+    const object = objects.get(objectId);
+    const asset = !object?.foundation && object?.assetId && assets.get(object.assetId);
+    if (!asset || !t) {
+      if (eligible.has(objectId)) candidates.push({objectId,sides:faces(box,[box],identity)});
+      continue;
     }
-    yield { objectId, sides:faces(box,[box],identity) };
+    let shape = shapes.get(asset.id);
+    if (!shape) {
+      shape = coverShape(asset.modelJson);
+      shapes.set(asset.id,shape);
+    }
+    const {bounds,panels,parts} = shape;
+    if (!bounds) {
+      if (eligible.has(objectId)) candidates.push({objectId,sides:faces(box,[box],identity)});
+      continue;
+    }
+    checked.add(objectId);
+    if (eligible.has(objectId)) candidates.push({objectId, sides:faces(bounds,panels,t)});
+    const {position:[px,py,pz],rotation:[pitch,yaw,roll],scale:[sx,sy,sz]}=t;
+    if (pitch || roll || Math.min(sx,sy,sz)<=0) continue;
+    const c=Math.cos(yaw), s=Math.sin(yaw), height=MANDUCK_STANDING.height;
+    const reach = Math.hypot(bounds.max[0]*sx,bounds.max[2]*sz)+r;
+    contacts.push((x,y,z)=>{
+      if (Math.abs(x-px)>reach || Math.abs(z-pz)>reach || y>=py+bounds.max[1]*sy || y+height<=py) return false;
+      const u = (x-px)*c-(z-pz)*s, v = (x-px)*s+(z-pz)*c;
+      const intersects = ({min,max}:Aabb) => {
+        const dx=Math.max(0,min[0]*sx-u,u-max[0]*sx), dz=Math.max(0,min[2]*sz-v,v-max[2]*sz);
+        const dy=Math.max(0,py+min[1]*sy-(y+height-r),y+r-(py+max[1]*sy));
+        return dx*dx+dy*dy+dz*dz < r*r-1e-6;
+      };
+      return intersects(bounds) && parts.some(intersects);
+    });
   }
+  return {candidates, free:(x:number,y:number,z:number)=>!contacts.some(test=>test(x,y,z))};
 }
 
 // A conservative proxy for standing space beside cover. Test clear approach and
@@ -112,6 +136,7 @@ export function measureCoverReserve(
   const players = targetPlayers(target),
     hiders = players - 1;
   const { probe } = buildManduckProbe(map, withWalkGeometry(map, boxes), wet);
+  const {candidates,free} = standingScene(map,boxes,eligible);
   const selected: Vec3[] = [],
     used = new Set<string>(),
     zones = new Set<string>();
@@ -123,18 +148,21 @@ export function measureCoverReserve(
       [nz, -nx],
       [-nz, nx]
     ]) {
-      if ([0.45, 0.95].every((d) => probe(x + u * d, z + v * d).layers.some((layer) => Math.abs(layer.y - y) < 0.25)))
+      if ([0.45, 0.95].every(d => {
+        const a=x+u*d, b=z+v*d;
+        return probe(a,b).layers.some(l => Math.abs(l.y-y) < .25 && free(a,l.y,b));
+      }))
         return true;
     }
     return false;
   };
-  for (const {objectId,sides} of coverCandidates(map,boxes,eligible)) {
+  for (const {objectId,sides} of candidates) {
     if (used.has(objectId)) continue;
     candidate: for (const {x,z,nx,nz,backed} of sides) {
       for (const layer of probe(x,z).layers) {
         if (layer.stair || layer.flight || !backed(layer.y)) continue;
         const p: Vec3 = [x,layer.y,z], zone = zoneAt(p);
-        if (!zone || !outsideSpawn(p) || selected.some(q => Math.hypot(x-q[0],p[1]-q[1],z-q[2]) < 2)
+        if (!zone || !outsideSpawn(p) || !free(x,layer.y,z) || selected.some(q => Math.hypot(x-q[0],p[1]-q[1],z-q[2]) < 2)
           || !approach(p,nx,nz)) continue;
         used.add(objectId);
         selected.push(p);

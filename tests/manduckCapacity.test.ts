@@ -77,3 +77,25 @@ it('does not count open, slotted or glazed shelves just because the movement hul
 it('finds free side space when the middle of a broad face is occupied', () => {
   expect(reserveFor('wood',0,true,true)).toBe(1);
 });
+
+it('does not stand inside a neighbour omitted from its coarse collision profile', () => {
+  const scene=createEmptyMap('trim','entry',[30,7,24],'voxel','indoor',[30,7,24]);
+  const modelJson={nodes:[{id:'trim',mesh:{type:'box',params:{width:3,height:1.6,depth:.25}}}]};
+  const colliderPlan=buildModelColliderPlan(modelJson);
+  scene.assets=[{id:'panel',name:'薄面板',prompt:'',mode:'voxel',createdAt:1,updatedAt:1,modelJson,colliderPlan}];
+  const left=createMapObject('外沿','panel'), right=createMapObject('外沿','panel');
+  left.transform.position=[0,0,-1.41];
+  right.transform.position=[0,0,1.41];
+  scene.objects=[left,right];
+  scene.spawnPoints=[[0,0,8]];
+  const boxes:MapObjectAabb[]=[{objectId:'opaque',min:[-1,0,-.35],max:[1,1.5,.35]},
+    ...[left,right].map((piece,i):MapObjectAabb=>({
+      objectId:piece.id,min:[-1.5,0,i?1.51:-1.54],max:[1.5,1.6,i?1.54:-1.51]
+    }))];
+  const measure=()=>measureCoverReserve(scene,boxes,new Set(['opaque']),()=>false,()=>'z').spaces;
+  expect(measure()).toBe(0);
+  right.transform.position[2]=4;
+  boxes[2].min[2]=4.1;
+  boxes[2].max[2]=4.13;
+  expect(measure()).toBe(1);
+});
