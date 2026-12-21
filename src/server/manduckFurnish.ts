@@ -946,7 +946,10 @@ function solveZone(
     };
     const lead = pool.find(c=>c.signature);
     const series = lead?.series && !around;
-    if (directed && series && !large.includes(lead) && limit >= 4) {
+    // A service counter faces a customer area, not a stage. Keep the working
+    // space and its paired back wall together when a whole run has a target.
+    const service = checks?.cadence && directed && pattern==='stall' ? directed : undefined;
+    if (directed && series && !service && !large.includes(lead) && limit >= 4) {
       const yaw = alongX ? (directed.sign > 0 ? Math.PI : 0) : -directed.sign * Math.PI / 2;
       const assigned = sides.filter(s => s.role === 'seat' && s.hosts?.includes(lead.assetId));
       const chair = assigned.find(s => (!s.fixed || yaw === 0) && s.assetId !== lead.assetId &&
@@ -1035,6 +1038,10 @@ function solveZone(
       for (let v=V-rowDepth/2-.34; v>.3 && !(series && coarse); v-=coarse ? rowDepth+1.8 : .7) {
         if (!lines.some(t=>Math.abs(t-v)<.22)) lines.push(v,-v);
       }
+      if (service && coarse && Math.abs(service.toward)>=V) {
+        const front=V-rowDepth/2-1.45;
+        if (front>0) lines.unshift(-service.sign*front);
+      }
       const step = coarse ? pitch : Math.max(.55,U/30);
       const columns = Math.max(1, Math.min(60, Math.floor((2*U+.1)/step)));
       const sites = Array.from({length:columns}, (_,i)=>(i-(columns-1)/2)*step)
@@ -1097,6 +1104,10 @@ function solveZone(
             if (repeatsDetail(item,host.x,host.z) || repeatedPanel(item,host) || !clear(host.x,host.z,host.dx,host.dz,h)) continue;
             const level = (b:FloorBox) => !district && !directed || !!room || Math.abs(floor(b.x,b.z)-floor(host.x,host.z))<=.25;
             const usable = (b:FloorBox) => level(b) && clear(b.x,b.z,b.dx,b.dz,1.8,'approach');
+            // The working slot behind a counter must not consume the
+            // approach in front. Keep a player-width strip at the handoff.
+            const entry=service ? at(u,v-sign*(d/2+.62),Math.min(w,1.6),1.2) : undefined;
+            if (entry && !usable(entry)) continue;
             let shelf: {item:Furnishing; box:FloorBox} | undefined;
             let work: FloorBox | undefined;
             if (corridor && backs.length < maxBackings) {
@@ -1125,8 +1136,9 @@ function solveZone(
             }
             if (!work) continue;
             const outside = (a:FloorBox,b:FloorBox) => Math.abs(a.x-b.x)>=a.dx+b.dx || Math.abs(a.z-b.z)>=a.dz+b.dz;
+            const approaches=shelf && entry ? [work,entry] : [work];
             const slotsAt = (angle:number) => sideSlots(host,item.assetId,angle,2,yaw)
-              .filter(s=>outside(s.box,work!) && (!shelf || outside(s.box,shelf.box)) &&
+              .filter(s=>approaches.every(a=>outside(s.box,a)) && (!shelf || outside(s.box,shelf.box)) &&
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
             let slots = slotsAt(seatGroup && d>w ? yaw+Math.PI/2 : yaw);
             if (!slots.length && (!island || plannedRoom || directed)) slots = slotsAt(yaw+Math.PI/2);
@@ -1134,16 +1146,15 @@ function solveZone(
             const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
             if (paired && !slots.some(c=>c.item.role==='seat')) continue;
             const bodies = shelf ? [host,shelf.box] : [host];
-            const approach=work;
             const commit=()=>{
-              if (!admit([...bodies,...slots.map(s=>s.box)],[approach])) {
-                if (paired || seatGroup || !slots.length || !admit(bodies,[approach])) return false;
+              if (!admit([...bodies,...slots.map(s=>s.box)],approaches)) {
+                if (paired || seatGroup || !slots.length || !admit(bodies,approaches)) return false;
                 slots.length=0;
               }
               add(item,host,yaw);
               if (shelf) add(shelf.item,shelf.box,yaw);
-              workspaces.push(approach);
-              reserveWork?.({...approach});
+              workspaces.push(...approaches);
+              for (const a of approaches) reserveWork?.({...a});
               for (const slot of slots) add(slot.item,slot.box,slot.angle);
               return true;
             };
@@ -1168,7 +1179,9 @@ function solveZone(
                 - .65*Math.hypot(host.x-around.x,host.z-around.z) : 0;
               const rhythm = series && item===lead && !large.includes(item)
                 ? 4 + (aligned ? 4 : 0) + usageOf(item)*1.25 : 0;
-              const score=mass + grouping + surround + rhythm +
+              const serving=service && Math.abs(service.toward)>=V
+                ? -Math.abs(v+service.sign*(V-d/2-1.45))*1.65 + (shelf ? 3 : 0) : 0;
+              const score=mass + grouping + surround + rhythm + serving +
                 frontage(host,h) + gap*.43 - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
               proposals.push({score,commit});
               if (proposals.length>=80) break search;

@@ -994,7 +994,7 @@ async function generateMapCodeInner(
     (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
     '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
     (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙用门窗、招牌或壁画交代各自的功能，灯具作陪衬。' : '');
-  const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom) : [];
+  const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom,prompt) : [];
   const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
     new Set(availableAssets.filter(a=>!isBuildingModule(a)).map(a=>a.id)).size,assetRange.max);
@@ -1110,7 +1110,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? galleryGuide(indoorRoom,designPlan) : '',
       compileManduckSpace(designPlan,indoorRoom?'indoor':'outdoor').brief,
       structureKitBrief(reusableAssets,map.name+' '+prompt),
-      indoorRoom ? '室内围绕本区已落地的地标或服务台组团，用 pattern:"island", around:主体返回值。只需朝向就用 face，同一目标的不同方阵放进一次 compose。' : '',
+      indoorRoom ? '四周需要围合且同区已有独立主体才用 island 和 around:已放地标返回值。柜台面向客区用 stall 和 face:相邻区ID。同一目标的不同方阵放进一次 compose。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
@@ -4204,6 +4204,10 @@ function executeMapCodePlanInternal(
       }
       if (!upperDecks) furnished.push(...occupied.slice(reserved));
       stationCounts.set(zone.id,(stationCounts.get(zone.id)??0)+sites.filter(s=>!s.companion&&!s.backing).length);
+      if (isManduckDraft && input.pattern==='stall' && face) {
+        recordGenerationTrace('map.service-front',{zone:zone.id,requested:input.count,
+          count:sites.filter(s=>!s.companion&&!s.backing).length,backings:sites.filter(s=>s.backing).length});
+      }
       if (isManduckDraft && input.arc === true) {
         const row=sites.filter(s=>!s.companion && !s.backing);
         const directions=new Set(row.map(s=>s.rotationY.toFixed(3))).size;
@@ -6843,7 +6847,7 @@ Roads may be regular, branching, curved or mixed. Connect traversable routes, bu
 Declare terrain and water before sampling candidate sites. Use api.environmentSample to compare plausible locations and elevations before committing roads and buildings; sample again after a local terrain change that affects that decision. Plan in 3D: place structures on suitable terrain, use foundations or local grading where needed, and ${airborne ? 'leave room to launch, fly and land on the next activity surface' : 'connect height differences with walkable ramps, steps or bridges'}. For requested levels, build walkable platforms, skywalks and cave roofs as decks, not assets. Keep 2.2 m under decks; give upper levels a second route.
 
 ## Landform and levels
-Shape the named landform before placing: canyon walls, cliffs, valleys, coasts, dunes and hills come from api.terrain or api.modifyTerrain, never surface paint or assets. preset:'plain' writes zero height before local grading. Choose a coherent cross-section for the theme. Shape connected playable districts, not just perimeter bumps or a single pit in an otherwise empty plane. Respect deliberately level sites. Use api.environmentSample to read the resulting heights. When the request names levels, make each climb legible: ${airborne ? 'a takeoff, an opening and a visible landing' : 'a route that climbs, a deck edge with a ramp, a switchback'}. Keep a canyon or valley's play area in its floor band, walls framing it as backdrop, the channel along the map's long side so both walls stay in frame.
+Shape the named landform before placing: ${airborne && isTerraceTerrain(map) ? 'use api.relief as directed in the spatial brief. Leave level ground untouched.' : "canyon walls, cliffs, valleys, coasts, dunes and hills come from api.terrain or api.modifyTerrain, never surface paint or assets. preset:'plain' writes zero height before local grading."} Choose a coherent cross-section for the theme. Shape connected playable districts, not just perimeter bumps or a single pit in an otherwise empty plane. Respect deliberately level sites. Use api.environmentSample to read the resulting heights. When the request names levels, make each climb legible: ${airborne ? 'a takeoff, an opening and a visible landing' : 'a route that climbs, a deck edge with a ramp, a switchback'}. Keep a canyon or valley's play area in its floor band, walls framing it as backdrop, the channel along the map's long side so both walls stay in frame.
 Before decorating, implement the route choice in the brief: a fast exposed line, a screened detour, where they reconnect and how a pursuer can cut across. A high route should reveal a destination but have a blind side and an escape. ${airborne ? 'Let the changing section show a chase choice, with open headroom on both sides.' : "Reserve each connector's full run plus clear landings before placing structures or props. Check intermediate terrain heights along and across ramps: keep the ground below the walking surface, including at terrace lips."} Color and frame entrances so a player can read the next move from eye level.
 ${airborne ? 'Give each activity its own readable edge, sightline and scale. Trace a sequence, a shared working boundary or independent destinations as the brief suggests. Keep negative space useful.' : 'Compose one focal landmark at the end of the main approach, with foreground detail and a framed middle ground. A large empty center needs an edge (water, planting, a deck) and a focal point; avoid a bare lawn or graded yard between props. Repeat props as deliberate rows, stalls or groves, not even sprinkles.'}
 Route surfaces must contrast with the ground they cross; brick-paver for built plazas.
@@ -6854,7 +6858,7 @@ Use shared helpers for repeated relations. Use api.sampleProbabilityField for ve
 Ordinary repeated homes, apartment blocks and small shops should be complete reusable building assets, including their fixed doors, windows, balconies and roofs. Signs and other exterior attachments may be placed separately.
 For large focal architecture with repeated bays, plan massing, voids, entrances and floor heights first. Use local frames for repeated tiers. A unique roof or sculpture can be one asset.
 Users/activities→public/service→entry/void/roof; no lists/extras.
-Specify joining faces, span, front and clear openings. Use spanAxis:'x' for side-by-side bays, 'z' for longitudinal parts. Subdivide at canonical spans:
+${airborne ? 'Specify open fronts and joining faces. Vary outlines, keep access clear and span bays with api.placeBetween using the measured module dimensions.' : `Specify joining faces, span, front and clear openings. Use spanAxis:'x' for side-by-side bays, 'z' for longitudinal parts. Subdivide at canonical spans:
 function placeTier(points, elevation, spec) {
   for (let i = 0; i < points.length; i++) {
     const kind = spec.kindAt ? spec.kindAt(i) : 'ordinary';
@@ -6864,7 +6868,7 @@ function placeTier(points, elevation, spec) {
     api.placeBetween({assetId, start:points[i], end:points[(i+1)%points.length], dimensions:spec.dimensions, spanAxis:'x', terrain:false, elevation, frontTarget:spec.frontTarget});
   }
 }
-Use absolute Y (terrain:false), baseHeight + storyIndex * storyHeight. Vary outlines. Keep voids and access free of slabs. Reuse modules with fixed details.
+Use absolute Y (terrain:false), baseHeight + storyIndex * storyHeight. Vary outlines. Keep voids and access free of slabs. Reuse modules with fixed details.`}
 
 ## Settlement formation
 Let contours, shoreline and access shape connected neighborhoods. Changing a grid position by a small random offset does not change topology; sample safe ground and provide plausible crossings. Keep alleys and street widths proportionate to buildings. Do not flatten the whole site to fit a grid.
@@ -6876,8 +6880,8 @@ Where grass belongs, first cover broad suitable ground with habitat-aware layers
 ${airborne ? '' : URBAN_LAYOUT_CONTRACT}
 
 The sandbox exposes exactly these WorldForge API keys and any additional modules documented below:
-- Data: api.seed, api.bounds.
-- Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.
+- Data: ${airborne?'api.seed':'api.seed, api.bounds'}.
+${airborne && isTerraceTerrain(map) ? '- Land: api.relief on empty ground when the brief calls for it. Never reset it after placing features.' : `- Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.`}
 - Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?,widths?}) (3+ points for lakes/oceans, 2+ for rivers; for rivers use widths with one width per point in metres or width for a uniform channel; ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
 - Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter,direction,dimensions}) crosses the actual water boundary; center lies inside it and direction crosses opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
 - Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?,maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
@@ -7030,7 +7034,7 @@ ${assetCatalog ? 'Reusable asset catalog:\n' + assetCatalog : ''}`;
 }
 
 // Indoor vertical vocabulary reuses the shared deck/stair primitives; only tall rooms get a second storey.
-function indoorFootprintContract(room: MapRoom, requestMode: MapCodeRequestMode): string {
+function indoorFootprintContract(room: MapRoom, requestMode: MapCodeRequestMode, initialRoom = false): string {
   const spans = Object.fromEntries((['north', 'south', 'east', 'west'] as const).map((wall) => [wall, roomWallSpan(room, wall).map((value) => Math.round(value * 100) / 100)]));
   if (room.cuts?.length) {
     return `Footprint is an irregular polygon with corner cuts ${JSON.stringify(room.cuts)} (x,z metres cut from that corner). Openings and wallFrame offsets only exist on the straight remainder of each bounding wall: ${JSON.stringify(spans)}. Floor points inside a cut corner are pulled back inside by roomPoint.
@@ -7039,7 +7043,7 @@ function indoorFootprintContract(room: MapRoom, requestMode: MapCodeRequestMode)
   if (requestMode === 'refine' || Math.min(room.size[0], room.size[2]) < 7) return '';
   return `
 ## Irregular footprint (whitebox step 0)
-The bounding box is user-owned, but before any api.place/api.foundation/api.opening you may call api.roomShape([{corner:'nw'|'ne'|'se'|'sw',kind:'chamfer'|'notch',x,z}]) once to cut corners off it. north is -Z, east is +X. chamfer = one diagonal wall (+1 side); notch = rectangular bite (+2 sides); at most 12 sides in total (all four corners may be cut), each cut 1.2m to 40% of its side. Use 2-4 cuts that do level-design work and mix kinds: a notch turns the hall into an L that hides one zone from the entrance and creates a reveal around the corner; a chamfer angles a wall toward the focal object or frames the stair. Do not cut the corner the entry door's sightline needs. After cutting, api.room.cuts reflects the result; doors, windows and wallFrame only use the straight remainder of each bounding wall, and floor points must come from api.roomPoint.
+The bounding box is user-owned, but before any api.place/api.foundation/api.opening you may call api.roomShape([{corner:'nw'|'ne'|'se'|'sw',kind:'chamfer'|'notch',x,z}]) once to cut corners off it. north is -Z, east is +X. chamfer = one diagonal wall (+1 side); notch = rectangular bite (+2 sides); at most 12 sides in total (all four corners may be cut), each cut 1.2m to 40% of its side. Use 2-4 cuts that do level-design work and mix kinds: a notch turns the hall into an L that hides one zone from the entrance and creates a reveal around the corner; a chamfer angles a wall toward the focal object or frames the stair. Do not cut the corner the entry door's sightline needs. After cutting, ${initialRoom ? '' : 'api.room.cuts reflects the result; '}doors, windows and wallFrame only use the straight remainder of each bounding wall, and floor points must come from api.roomPoint.
 `;
 }
 
@@ -7097,12 +7101,12 @@ Use api. on every WorldForge call and emit at least one placement or requested r
 This is one standalone parameterized room. Its size is user-owned and must not be changed by Code.
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
-${indoorFootprintContract(room, requestMode)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
+${indoorFootprintContract(room, requestMode, initialRoom)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
 ${airborne && requestMode === 'generate' ? 'Pick a room kit with api.roomFinishes({look:"ID"}). The tool fits runners into actual seating aisles and rugs under complete lounges. Optional wall and floor keys take any kit ID independently. Keep the four walls consistent. If the user explicitly specified finishes or lighting, use {surfaces,rugs:[]} instead, with {recipe,materialId} for north, south, east, west, floor and ceiling.' : 'When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Use tile.stone or tile.ceramic for stone floors. A solid prop swatch is unsuitable for an entire floor or wall. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling.'} Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
 ## Indoor coordinate API
-api.room is the current room data.
+${initialRoom ? '' : 'api.room is the current room data.'}
 api.roomPoint(localX,localZ,height?) returns [x,y,z] inside the room. localX/localZ are offsets from room center and height is above the floor.
 api.wallFrame(wall,offset?,bottom?,inset?) returns {point,inward,outward,tangent}. wall is north|south|east|west. Put wall-mounted assets at frame.point with facing:{direction:frame.inward}.
 api.ceilingPoint(localX,localZ,objectHeight?,drop?) returns [x,y,z] with the object below the ceiling. Pass its declared height.

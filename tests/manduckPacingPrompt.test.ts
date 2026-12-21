@@ -49,6 +49,8 @@ it('allocates density once, ties growth to terrain, and bounds an authored sport
   expect(script).toContain('pattern:"street"');
   expect(script).not.toMatch(/Compose one focal landmark|api\.urbanLayout|urban morphology contract/);
   expect(script).toContain('api.placeBetween');
+  expect(script).not.toMatch(/function placeTier|api\.bounds\b|api\.furnish\(/);
+  expect(script).toContain('api.seed');
   expect(script).toContain('api.gates(');
   expect(script).toContain('{kind:"run",id:"west",ski:"cruise",points:');
   expect(script).not.toContain('width 是净宽');
@@ -90,6 +92,11 @@ it('looks at the furnished floor, not a second mandatory quota for the upper sto
   expect(script).not.toContain('医院专用');
   expect(script).not.toMatch(/马桶|厕所/);
   expect(script).toContain('api.compose(');
+  expect(script).not.toMatch(/api\.compose\(\[\{zone:[^\n]+pattern:"island"|api\.room\b|api\.furnish\(/);
+  expect(script).toContain('交接面');
+  expect(script).toContain('pattern:"stall"');
+  expect(script).toContain('front:51');
+  expect(script).toContain('show:56');
   expect(planner).toContain('多排多列');
   expect(script).toContain('series:true');
   expect(script).toContain('arc:true');

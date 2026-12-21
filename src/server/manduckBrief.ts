@@ -43,6 +43,10 @@ export function briefForLayout(plan: ManduckPlan, size: Vec3) {
   }
   if (uncovered.some(n=>n>=12)) notes.push('西北、东北、西南、东南四象限未规划面积比例% '+uncovered.join('/')+
     '。在地形阶段为未分区边缘交代自然过渡或主题边界，别把设施全赶到外沿。水和故意留白不填。');
+  const budgets = plan.zones.filter(z=>!plan.clear?.includes(z.id) && z.target[1]>0)
+    .map(z=>z.id+':'+Math.max(0,Math.floor(z.width*z.depth*z.cover-z.target[2]*25)));
+  if (budgets.length) notes.push('各区按覆盖率扣除大件最低占地后，余下家具投影估算（㎡） '+budgets.join(' ')+
+    '。按宽×深算上配套及超出25㎡的部分，超出预算就选紧凑款或少摆整组。留出通道');
   for (const z of plan.zones) {
     if (Math.abs(z.x)+z.width/2>size[0]/2 || Math.abs(z.z)+z.depth/2>size[2]/2)
       notes.push(z.id+' 部分越界，设施限于界内');
@@ -84,7 +88,7 @@ export function activityPlan(indoor: boolean) {
 
 export function activityTools(theme: string, indoor: boolean) {
   const common='先用一两种主色和大轮廓认区，再用配套物交代用途。按整套实际尺寸算，count 是主体数上限。活动留出变身空位，过渡留白。重复主体就选一款，内容可变，不为数量再发第二批填空或循环铺货。';
-  if (indoor) return common+' 围合用 island，工位按套对齐，保留每种活动的接近面。接待与展陈可由系统依据实际落点加地毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
+  if (indoor) return common+' 工位按套对齐，保留每种活动的接近面。接待与展陈可由系统依据实际落点加地毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
   return [
     common,
     'api.compose 沿面成组。先画街面，再让沿街设施引用同一个 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',
@@ -98,10 +102,10 @@ export function activityTools(theme: string, indoor: boolean) {
 export const moduleGuide = [
   '保留主题、地标、楼层、路线端点和必经区、clear留白。一个 plan(api) 分两段。先搭建筑、大中型载体和成套家具，最后声明小物放在哪类载体上。不要手排散件。',
   '先做地形、必要地标和可落脚的高低活动面，区域中心与路线端点预留给玩家，不能摆地标。放组团之前每条路线调用 api.connect({id})。按策划区中心自动串联起点、必经区、终点，返回ID，默认宽1.6米。可加 width 或室外 surface。需精确对齐桥面、转角、观察点时改用 api.route({id,points:[[x,z],...],width:1.6,surface:"none"})，通过所有必经区，快慢线共享实际起终点，cut从watch起。不要重复画线。门口、落点和视点前后留净空。',
-  '一次编排多个活动区（有夹层时先按区标高铺板） api.compose([{zone:"区ID",pattern:"island",items:[主体资产ID,...],companions:[座椅或矮箱ID,...],count:主体数},...])，单组等价 api.furnish({...})。给 zone 和 items 或 sets。返回已放主体与配套物ID数组，可能为空。一批内交齐每个活动的备选。只在区内挑位置和朝向，可省次件，缺口不硬填。不要用一堆手写坐标覆盖已成组的地方。',
+  '一次编排多个活动区（有夹层时先按区标高铺板） api.compose([{zone:"区ID",pattern,items:[主体资产ID,...],companions:[座椅或矮箱ID,...],count:主体数},...])。给 zone 和 items 或 sets。返回已放主体与配套物ID数组，可能为空。一批内交齐每个活动的备选。只在区内挑位置和朝向，可省次件，缺口不硬填。不要用一堆手写坐标覆盖已成组的地方。',
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
-  '只有观众组才用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:20}。短台围观、互见时加 arc:true 排扇形，面宽而长则直排。目标在座区外。选同款短排模块（宽3.2×深1.4米，前方+Z），多排多列，过半空座留给变身，工具留通道。两边各有目标就分组指定 face。',
-  'pattern 可选 island 围合、wall 贴墙、stall 摊组、aisle 行列、yard 群落。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
+  '观众组用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:20}。短台围观、互见时加 arc:true 排扇形，面宽而长则直排。目标在座区外。选同款短排模块（宽3.2×深1.4米，前方+Z），多排多列，过半空座留给变身，工具留通道。两边各有目标就分组指定 face。',
+  'pattern 按关系选。摊组或交接面用 pattern:"stall",face:相邻服务区ID，backs 在工作面后。aisle 排工位，wall 贴墙，yard 成簇，island 独立组。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。组侧可用能挡视线的实心柜背、短屏风或器械形成转角空位。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
   '先挑库存。stocked 自带陈列，合题就把它作为工作区的 host 或 backs，陈列面朝活动区并留能接近的通道，勿前后紧贴挡住后排。重复同款，工具换内饰并加少量小物。新陈列柜写明多格分散的成组常用品，手边留一块空位；仅题面要求时才把大部分格子留空。',
   '家具定稿后声明小物 api.nest([{host:[桌ID,柜台ID],at:"top",items:[托盘ID,工具包ID,杯ID]},{host:连座ID,at:"seat",items:[随身物甲ID,随身物乙ID,随身物丙ID]}])。host 是款式ID或放置返回值，可用 zone 限区。同区全选用 {zone:"作业区ID",at:"under",items:[货筐ID,工具箱ID]}。成片同款主体共享同一候选池，给3–5款用途相容、轮廓不同的配件，兼顾大小。只给一款会稀疏点缀；无需逐件指定位置或重复ID。sets 的 goods:[商品ID,...] 可代替台面 nest。工具会成簇陈列，也会空出一端和部分同款。',
   '新载体 tags 加 carry-top 台面、carry-seat 座面、carry-inside 内槽或 carry-under 棚下，给对应 at 留真实水平面。可穿行建筑即使是地标也加 carry-under，给内部活动留出真实净空。用 compose 安排内部工位，under 配陈列，留中间过人。小装饰可 decor:true。车顶不放杂物。',

@@ -57,6 +57,26 @@ const seat: Furnishing = {
   hosts: ['host']
 };
 const checks = { explicitCount: true, limitRepeats: true, cadence: true };
+it('keeps the service side and backing of a repeated counter facing a neighbouring district',()=>{
+  const hall=createEmptyMap('中转厅','test',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  const row={...stall,series:true,signature:true};
+  for(const sign of [1,-1]){
+    const placed:FloorBox[]=[];
+    const work:FloorBox[]=[];
+    const sites=furnishZone(hall,{...zone,width:28,depth:16,target:[16,5,0]},[row,back],placed,
+      'stall',5,0,undefined,6,b=>work.push(b),undefined,{...checks,face:[0,13*sign]});
+    expect(work).toHaveLength(10);
+    const hosts=sites.filter(o=>o.assetId==='host'),shelves=sites.filter(o=>o.assetId==='wall');
+    expect(hosts).toHaveLength(5);
+    expect(shelves).toHaveLength(hosts.length);
+    for(const h of hosts){
+      expect(Math.cos(h.rotationY)*sign).toBeCloseTo(1);
+      expect(sign*h.position[1]).toBeGreaterThan(4.4);
+      expect(shelves.some(s=>Math.abs(s.position[0]-h.position[0])<.01 && (h.position[1]-s.position[1])*sign>2.65)).toBe(true);
+    }
+  }
+});
+
 it('faces a named street with a complete shop, skips an infeasible set and never falls back to random spots', () => {
   const reports: string[] = [],
     work: FloorBox[] = [];

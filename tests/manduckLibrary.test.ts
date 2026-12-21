@@ -21,6 +21,15 @@ describe('read-only scene library', () => {
     expect(selectSceneAssets(assets,true,'音乐教室')).not.toContain(pair);
   });
 
+  it('uses the existing four examples to surface a relevant building before planning',()=>{
+    for(const label of ['三桅扇贝凉棚','锯齿采光厂房','穿堂木仓','砖烟囱锅炉房']){
+      const row=libraryIndex(assets,false,'沿街有一座'+label).find(t=>t[0]==='architecture')!;
+      expect(row.slice(2)).toHaveLength(4);
+      expect(row.slice(2).some(t=>String(t).includes(label))).toBe(true);
+      expect(libraryIndex([...assets].reverse(),false,label)).toEqual(libraryIndex(assets,false,label));
+    }
+  });
+
   it('separates venue-specific facades from useful outside spans and matches by part name',()=>{
     const inside=selectSceneAssets(assets,true,'两处售票亭，使用菱格高窗');
     expect(inside.some(a=>a.name.includes('侧入售票亭'))).toBe(true);

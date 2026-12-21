@@ -30,7 +30,7 @@ function title(asset: MapAsset) {
 // The planning request sees the index. Only the layout request receives concrete
 // handles and dimensions. Keep the shortlist independent of library enumeration
 // order to make discovery, approval and final execution agree.
-export function libraryIndex(assets: readonly MapAsset[], indoor=false) {
+export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='') {
   const names = new Map<string, Set<string>>();
   const displays = new Map<string, string>();
   for (const a of assets) {
@@ -53,6 +53,16 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false) {
       const examples = Array.from({ length: count }, (_, j) => all[Math.floor((j * all.length) / count)]);
       const sample = displays.get(k);
       if (sample && !examples.includes(sample)) examples[0] = sample;
+      // Spend one of the existing slots on the strongest match. The whole
+      // catalogue is still available to the second pass, even for a new theme.
+      if (intent && all.length>count) {
+        let best=0, label='';
+        for (const candidate of all) {
+          const score=affinity(candidate,intent);
+          if (score>best) {best=score;label=candidate}
+        }
+        if (label && !examples.includes(label)) examples[count-1]=label;
+      }
       return [k, all.length, ...examples];
     });
 }
