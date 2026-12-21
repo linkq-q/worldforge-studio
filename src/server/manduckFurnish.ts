@@ -282,9 +282,20 @@ function solveZone(
   // A waiting island can be a run of benches even with no stage or table.
   // Only a named group may promote seats. Loose chairs remain companions.
   const facingSeats = rowsOnly || orderedRoom && (pattern === 'aisle' || around) || directed && pattern !== 'wall';
+  // A paired seat can itself be the activity (e.g. a bench and a side
+  // table). Only promote substantial seats explicitly offered as leads;
+  // small chairs and any furniture supplied as companions stay secondary.
+  const seatGroup = checks?.cadence && checks.explicitCount && pattern === 'island' &&
+    !facingSeats && !fronts.length && zone.target[0] >= 2 && !valid.some(c=>c.series);
+  const independentSeat = (lead: Furnishing) => {
+    const [w,h,d] = lead.dimensions;
+    return seatGroup && Math.max(w,d) >= 1.6 && Math.min(w,d) >= .55 && h >= .55 &&
+      sides.some(side => side.role !== 'seat' && side.role !== 'detail' &&
+        (side.remaining ?? 1) > 0 && compatible(side,lead.assetId));
+  };
   fronts.push(...valid.filter(c => !c.backing && !c.companion && !c.portalOnly && c.role === 'seat' && (
     facingSeats && (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom) ||
-    checks?.cadence && c.series && c.signature && pattern === 'island'
+    independentSeat(c) || checks?.cadence && c.series && c.signature && pattern === 'island'
   )));
   let items = fronts.filter(({ dimensions:[w,,d] }) => footprintClass(w,d) === 'medium');
   // An explicitly budgeted large station must not be silently filtered out
@@ -353,7 +364,8 @@ function solveZone(
   if (rowsOnly) items=fronts.filter(i=>i.planting);
   if (grove) items=fronts.filter(c=>c.dimensions[0]*c.dimensions[2]<25 && c.dimensions[1]>=.45);
   const compactRow = shallowRow && items.length > 0;
-  const ordinary = measuredRun ? requested : compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
+  const ordinary = measuredRun ? requested : seatGroup ? Math.floor(zone.target[0]/2) :
+    compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
   // A series can mix narrow and wide units. Each row spends only its own
   // footprint class, with the requested count and free area capping the total.
   const rowStock = rowsOnly ? { small: zone.target[0], medium: Math.max(0,mediumCap - existing), large: largeLimit } : undefined;
@@ -600,7 +612,7 @@ function solveZone(
   // Use the full rotated footprint for both the gap and every existing clearance check.
   const fraction = (n: number) => n - Math.floor(n);
   const wantsSide = (host:string) => candidates.some(c=>c.companion && compatible(c,host) && c.assetId!==host);
-  const sideCount = pattern === 'island' ? 2 : 1;
+  const sideCount = pattern === 'island' && !seatGroup ? 2 : 1;
   const finish = () => {
     if (short) {
       const count=output.filter(s=>stations.some(c=>c.assetId===s.assetId)).length;
@@ -632,7 +644,7 @@ function solveZone(
       if (slots.length >= count) break;
       const inward = horizontal ? -sign*Math.PI/2 : sign > 0 ? Math.PI : 0;
       for (const item of [...sides].sort((a,b)=>specific(a,b) || scoreSide(a)-scoreSide(b))) {
-        if (!compatible(item,hostId) || item.assetId === hostId) continue;
+        if (!compatible(item,hostId) || item.assetId === hostId || seatGroup && (item.role==='seat' || item.role==='detail')) continue;
         if (picked(item) >= (item.remaining ?? Infinity)) continue;
         // Loose, finely detailed accessories need breathing space; leave
         // explicit kits and purposeful rows of chairs alone.
@@ -1066,22 +1078,24 @@ function solveZone(
               const front = at(u,v-sign*(d/2+.62),directed ? w : Math.min(1.6,w),1.2);
               const ends = [1,-1].map(end=>at(u+end*(w/2+.62),v,1.2,Math.min(d,1.6)));
               const chairs = plannedRoom && sides.some(c=>c.role==='seat' && compatible(c,item.assetId));
-              work = (directed || around ? [front] : island || chairs ? [...ends,front] : [front,...ends]).find(usable);
+              const endFirst = (island || chairs) && !(seatGroup && d>w);
+              work = (directed || around ? [front] : endFirst ? [...ends,front] : [front,...ends]).find(usable);
             }
             if (!work) continue;
             const outside = (a:FloorBox,b:FloorBox) => Math.abs(a.x-b.x)>=a.dx+b.dx || Math.abs(a.z-b.z)>=a.dz+b.dz;
             const slotsAt = (angle:number) => sideSlots(host,item.assetId,angle,2,yaw)
               .filter(s=>outside(s.box,work!) && (!shelf || outside(s.box,shelf.box)) &&
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
-            let slots = slotsAt(yaw);
+            let slots = slotsAt(seatGroup && d>w ? yaw+Math.PI/2 : yaw);
             if (!slots.length && (!island || plannedRoom || directed)) slots = slotsAt(yaw+Math.PI/2);
+            if (seatGroup && !slots.length) continue;
             const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
             if (paired && !slots.some(c=>c.item.role==='seat')) continue;
             const bodies = shelf ? [host,shelf.box] : [host];
             const approach=work;
             const commit=()=>{
               if (!admit([...bodies,...slots.map(s=>s.box)],[approach])) {
-                if (paired || !slots.length || !admit(bodies,[approach])) return false;
+                if (paired || seatGroup || !slots.length || !admit(bodies,[approach])) return false;
                 slots.length=0;
               }
               add(item,host,yaw);
@@ -1193,10 +1207,11 @@ function solveZone(
       if (directed && ((along ? z-zone.z : x-zone.x)-directed.toward)*sign < d/2+1.2) return;
       if (repeatsDetail(item,x,z) || !clear(x,z,dx,dz,h)) return;
       const host = {x,z,dx,dz};
-      const slots = wall ? [] : sideSlots(host,item.assetId,yaw,sideCount);
-      if (!wall && wantsSide(item.assetId) && slots.length < (trial<96 ? 2 : 1) && trial<224) return;
+      const slots = wall ? [] : sideSlots(host,item.assetId,seatGroup && d>w ? yaw+Math.PI/2 : yaw,sideCount,seatGroup?yaw:undefined);
+      if (seatGroup && !slots.length) return;
+      if (!wall && wantsSide(item.assetId) && slots.length < (trial<96 ? sideCount : 1) && trial<224) return;
       // Islands get a 1.2 m side approach. A wall cabinet needs a clear strip in front.
-      const across = wall ? !along : along;
+      const across = wall || seatGroup && d>w ? !along : along;
       const offset = (across ? dx : dz) + .6;
       const signs = wall ? [-sign] : [1,-1];
       const work = signs.map(s => ({
@@ -1206,7 +1221,7 @@ function solveZone(
         Math.abs(floor(b.x,b.z)-floor(x,z)) <= .25);
       if (!work) return;
       if (!admit([host,...slots.map(s=>s.box)],[work])) {
-        if (!slots.length || !admit([host],[work])) return;
+        if (seatGroup || !slots.length || !admit([host],[work])) return;
         slots.length=0;
       }
       add(item, host, yaw);

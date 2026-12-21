@@ -108,3 +108,29 @@ it.each(['aisle', 'stall'] as const)('keeps rotated footprints out of the whole 
     expect(x - dx > 0 || z - dz > 0).toBe(true);
   }
 });
+
+it('treats a stocked bench and its side table as a station, without promoting loose stools or ordinary companions', () => {
+  const map=setting();
+  const lounger:Furnishing={ assetId:'lounger', role:'seat', dimensions:[.9,.82,2.15] };
+  const stool:Furnishing={ assetId:'stool', role:'seat', dimensions:[.7,.72,.6] };
+  const side:Furnishing={ assetId:'cooler', role:'prop', companion:true, dimensions:[1.1,.85,.84] };
+  const sit=(pick:Furnishing[], cadence=true, small=12) => furnishZone(map,{...zone,target:[small,8,0]},
+    pick,[],'island',5,0,undefined,0,undefined,undefined,{explicitCount:true,cadence,limitRepeats:true});
+  const stations=sit([lounger,side]);
+  const main=stations.filter(t=>!t.companion);
+  expect(main.length).toBeGreaterThan(0);
+  expect(main.length).toBeLessThanOrEqual(5);
+  expect(main.every(t=>t.assetId==='lounger')).toBe(true);
+  expect(stations.filter(t=>t.companion&&t.assetId==='cooler')).toHaveLength(main.length);
+  expect(sit([lounger,side],true,2)).toHaveLength(2);
+  expect(sit([lounger,{...side,remaining:1}])).toHaveLength(2);
+  // A rectangular partner can fit when turned. This square one is wider
+  // than either side of the host, while still in the small-item category.
+  expect(sit([{...lounger,dimensions:[.9,.8,1.8]},{...side,dimensions:[1.95,.8,1.95]}])).toHaveLength(0);
+  expect(sit([lounger])).toHaveLength(0);
+  expect(sit([lounger,side],false)).toHaveLength(0);
+  expect(sit([lounger,side],true,0)).toHaveLength(0);
+  expect(sit([lounger,{...side,hosts:['elsewhere']}])).toHaveLength(0);
+  expect(sit([stool,side])).toHaveLength(0);
+  expect(sit([items[0],lounger,side]).every(t=>t.assetId!=='lounger')).toBe(true);
+});
