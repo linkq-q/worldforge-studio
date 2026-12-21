@@ -68,15 +68,16 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
   const inside=([x,y,z]:number[])=>Math.abs(x-cx)<w/2-.3 && Math.abs(z-cz)<d/2-.3 && y>=floor-.1 && y<floor+h;
   const visible=map.objects.filter(o=>o.visible && !o.foundation && !o.light && inside(o.transform.position));
   const works=visible.filter(o=>/台|桌|柜|桌案|吧|摊|工作|书架|展架|bench|table|desk|counter/i.test(o.name));
-  const pendants=profile ? visible.filter(o=>o.light!==null && o.transform.position[1]-floor>=Math.max(2.5,h*.35)
-    && /吊灯|顶灯|环灯|悬灯|工灯|pendant|chandelier|ceiling.?light/i.test(o.name)) : [];
+  const emitters=new Set(map.assets?.filter(a=>a.light?.kind==='point').map(a=>a.id));
+  const pendants=profile ? visible.filter(o=>o.light!==null && o.transform.position[1]-floor>=Math.max(2.5,h*.46)
+    && (emitters.has(o.assetId??'') || /吊灯|顶灯|环灯|悬灯|工灯|pendant|chandelier|ceiling.?light/i.test(o.name))) : [];
   const focus=profile ? visible.filter(o=>profile.focus.test(o.name) && !/灯|lamp|light/i.test(o.name)) : [];
   // Geometry and role tags work for unfamiliar names too.
   const stock=new Set((map.assets??[]).filter(a=>a.tags?.some(t=>/^carry-(inside|top|seat|under)$/.test(t))).map(a=>a.id));
   // A sparse focus list used to strand all lamps at one end of a large room.
   // Keep its first pick, then distribute the rest over other activity areas.
   const areas=profile ? [...new Set([...focus,...works,...visible.filter(o=>stock.has(o.assetId??''))])]
-    .filter(o=>!o.parentId && !o.roomOpeningId && o.light!==null) : works;
+    .filter(o=>!o.parentId && !o.roomOpeningId && o.light!==null && !emitters.has(o.assetId??'')) : works;
   if (!areas.length && profile) areas.push(...visible.filter(o=>!o.parentId && !o.roomOpeningId && o.light!==null));
   const slots=Math.min(sparePoints,Math.max(1,Math.ceil(w*d/210)),5);
   const subjects=areas.slice();
@@ -144,7 +145,7 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
       const origin=new THREE.Vector3(x,y-.18,z);
       pools.push(origin);
       const target=new THREE.Vector3(x,floor+.85,z);
-      let best=Math.min(4,(y-floor)*.55)**2;
+      let best=Math.min(6,(y-floor)*.63)**2;
       for (const {transform:{position:[u,v,w]}} of area) {
         const gap=(u-x)**2+(w-z)**2;
         if(gap<best && v<origin.y-2.35) {
@@ -153,8 +154,9 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
         }
       }
       const distance=origin.distanceTo(target);
-      const beam=new THREE.SpotLight(profile.point,Math.min(255,3.7*distance**2),Math.max(9,distance*1.85),
-        Math.atan2(3.5,distance),.81,2);
+      const reach=THREE.MathUtils.clamp(distance*.66,2.6,7);
+      const beam=new THREE.SpotLight(profile.point,Math.min(870,6.2*distance**2),Math.max(9,distance*1.85),
+        Math.atan2(reach,distance),.84,2);
       beam.position.copy(origin);
       beam.target.position.copy(target);
       rig.add(beam,beam.target);

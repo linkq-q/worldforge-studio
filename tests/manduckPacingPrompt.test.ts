@@ -85,6 +85,8 @@ it('looks at the furnished floor, not a second mandatory quota for the upper sto
   expect(script).toContain('where:"beside"');
   expect(script).toContain('bay=深湾蓝釉');
   expect(script).toContain('api.wallFrame(');
+  expect(script).toContain('自然采光');
+  expect(script).toContain('夹层下');
   expect(script).not.toContain('医院专用');
   expect(script).not.toMatch(/马桶|厕所/);
   expect(script).toContain('api.compose(');

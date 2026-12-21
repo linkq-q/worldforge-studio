@@ -52,6 +52,37 @@ it('keeps two separated work surfaces lit when decorative lanterns would consume
   expect(low.map(l => l.position.x).sort((a, b) => a - b)).toEqual([-6, 6]);
 });
 
+it('fits inherited pendant falloff to the height of the room and leaves personal lights alone',()=>{
+  const map=hall();
+  const ring=map.assets![0].light!;
+  ring.offset=[0,.8,0];
+  const p=view(map).points().find(l=>l.position.y>8)!;
+  expect(p.position.y).toBeLessThan(11);
+  expect(p.distance).toBeGreaterThan(p.position.y+2);
+  expect(p.intensity).toBeGreaterThan(10);
+  const user=map.objects[0];
+  user.light=createMapObjectLight('point');
+  user.light.offset=[0,.8,0];
+  user.light.range=5;
+  const custom=view(map).points().find(l=>l.position.x===-10)!;
+  expect(custom.position.y).toBeCloseTo(11.8);
+  expect(custom.distance).toBe(5);
+  map.renderSchemeId='custom';
+  const untouched=view(map).points().find(l=>l.position.x!==-10 && l.position.y>8)!;
+  expect(untouched.position.y).toBeCloseTo(11.8);
+  expect(untouched.distance).toBe(11);
+});
+
+it('washes the surface from inside the room even if the light was built into the wall',()=>{
+  const map=hall();
+  map.objects.splice(1);
+  map.objects[0].transform.position=[1,4,-11.7];
+  const {points}=view(map);
+  expect(points()).toHaveLength(1);
+  expect(points()[0].position.z).toBeGreaterThan(-10.95);
+  expect(points()[0].position.z).toBeLessThan(-9.5);
+});
+
 it('retains authored points before inherited fixtures even when the authored role is fill', () => {
   const map = hall();
   map.lighting.pointLightBudget = 6;

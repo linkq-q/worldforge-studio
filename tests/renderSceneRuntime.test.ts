@@ -64,6 +64,23 @@ describe('applyRenderScheme', () => {
     expect(targets.hemisphereLight.intensity).toBeCloseTo(1.088);
   });
 
+  it.each(['warm-workshop','gallery','clean-daylight'] as const)('keeps a clear key over ambient in deep halls with the %s finish', preset=>{
+    const {targets}=createTargets();
+    const map=createEmptyMap('A','deep',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+    targets.map=map;
+    map.lighting.indoorPreset=preset;
+    applyRenderScheme(targets,null);
+    expect(targets.adapter.applyColorGrade).toHaveBeenLastCalledWith(expect.objectContaining({shadowLift:expect.any(Number)}));
+    const fill=targets.hemisphereLight.intensity;
+    expect(fill).toBeGreaterThan(.22);
+    expect(targets.sunLight.intensity/fill).toBeGreaterThan(3.5);
+    map.room!.openings.push({id:'window1',kind:'window',wall:'east',offset:1,bottom:2,width:4,height:2});
+    map.lighting.indoorDaylight=true;
+    applyRenderScheme(targets,null);
+    expect(targets.sunLight.intensity/targets.hemisphereLight.intensity).toBeGreaterThan(5);
+    expect(targets.hemisphereLight.intensity).toBeGreaterThan(.23);
+  });
+
   it('restores the original tone pass when leaving farm daylight',()=>{
     const material = new THREE.ShaderMaterial({
       fragmentShader:'color *= uTint; gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);'

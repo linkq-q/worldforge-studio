@@ -107,6 +107,12 @@ it('keeps the game timber sampler shared, neutral before load and released with 
     m.onBeforeCompile(shader as Parameters<typeof m.onBeforeCompile>[0],{} as THREE.WebGLRenderer);
     expect(shader.fragmentShader).toContain('wfTimberReady');
     expect(shader.fragmentShader).toContain('wfFibres');
+    // Colour is low contrast. The board seam must light correctly even while
+    // waiting for the grain image or when an offline texture is unavailable.
+    expect(shader.fragmentShader).toContain('wfJoint');
+    expect(shader.fragmentShader).toContain('wfBoardNormal');
+    expect(shader.fragmentShader).toMatch(/normal\s*=\s*normalize\([^;]*wfBoardNormal/);
+    expect(shader.fragmentShader).toContain('fwidth(wfBoard');
     expect(shader.fragmentShader).toContain('diffuseColor.rgb *=');
     expect(shader.uniforms.wfTimberReady.value).toBe(false);
     return shader.uniforms.wfTimberMap.value as THREE.Texture;
@@ -117,8 +123,7 @@ it('keeps the game timber sampler shared, neutral before load and released with 
   texture.addEventListener('dispose',()=>calls++);
   a.dispose();expect(calls).toBe(0);
   b.dispose();
-  // Other tests may have live users. This pair cannot release twice.
-  expect(calls).toBeLessThanOrEqual(1);
+  expect(calls).toBe(1);
 });
 
 it('leaves edited or explicit channels alone while unlabelled generated boxes catch side light',async()=>{

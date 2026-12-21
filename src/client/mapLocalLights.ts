@@ -92,6 +92,9 @@ export function buildMapLocalLights(
   const spare = Math.max(0, budget - pointCandidates.length);
   const preset = map.lighting.indoorPreset;
   const shared = map.sceneMode === 'indoor' && map.room && preset && preset !== 'workshop';
+  // Only the automatic preset may reinterpret the throw of a library lamp.
+  // Read its current world transform, so dragging a fitting keeps working.
+  const automaticRoom=shared && !map.renderSchemeId ? map.room : undefined;
   const authored = pointCandidates.filter(c => c.authored).length;
   // Keep an ordinary slot for solo inspection even with a tiny custom budget.
   const reserve = shared ? Math.min(2, budget - Math.max(1, authored)) : 0;
@@ -165,12 +168,34 @@ export function buildMapLocalLights(
           const direction = candidate.target
             ? new THREE.Vector3(...candidate.target).sub(world).normalize()
             : new THREE.Vector3(...candidate.direction).applyQuaternion(rotation).normalize();
-          return { candidate, world, direction, distance: world.distanceToSquared(camera.position) };
+          let range=candidate.range, power=1;
+          if (automaticRoom && candidate.kind==='point' && !candidate.authored && !soloObjectId) {
+            const [x,y,z]=automaticRoom.position, [w,h,d]=automaticRoom.size;
+            const base=candidate.group.matrixWorld.elements[13];
+            const height=base-y;
+            // A decorative pendant's emitter is often modelled inside the shade.
+            // Its library range can end several metres above a work surface.
+            if (height>=Math.max(4,h*.59)) {
+              if (world.y>base) world.y=base-.16;
+              power=THREE.MathUtils.clamp((height/4.8)**1.2,1,3.55);
+              range=Math.max(range,height*1.42);
+            } else if (height>=1.65 && w>6 && d>6) {
+              const u=w/2-Math.abs(world.x-x), v=d/2-Math.abs(world.z-z);
+              if (Math.min(u,v)<1 && Math.min(u,v)>-.45) {
+                // Move a recessed source into the room, outside the wall mesh.
+                if (u<v) world.x=x+Math.sign(world.x-x)*(w/2-1.32);
+                else world.z=z+Math.sign(world.z-z)*(d/2-1.32);
+                power=2.5;
+                range=Math.max(range,6);
+              }
+            }
+          }
+          return { candidate, world, direction, range, power, distance: world.distanceToSquared(camera.position) };
         });
       const visibleCandidates = worldCandidates
         // The emitter may be outside the picture while its light still reaches
         // visible surfaces. Cull the influence volume, not the bulb position.
-        .filter((entry) => frustum.intersectsSphere(influence.set(entry.world, entry.candidate.range)))
+        .filter((entry) => frustum.intersectsSphere(influence.set(entry.world, entry.range)))
         .sort((left, right) => right.candidate.priority - left.candidate.priority || left.distance - right.distance);
       // Explicit scene budgets preserve authored light pools independently of the camera.
       // Overflow is stable by priority/id, not a camera-driven replacement.
@@ -206,7 +231,8 @@ export function buildMapLocalLights(
         light.intensity = map.sceneMode === 'outdoor'
           ? entry.candidate.intensity * (entry.candidate.authored ? 1.35 : 1)
           : indoorLocalIntensity(entry.candidate.intensity, timeOfDay, entry.candidate.role, entry.candidate.authored === true);
-        light.distance = entry.candidate.range;
+        light.intensity*=entry.power;
+        light.distance = entry.range;
       });
       spotLights.forEach((light, index) => {
         const entry = selectedSpots[index];
@@ -305,7 +331,7 @@ function buildInteriorIndirectProbe(
     const sh=probe.sh.coefficients;
     sh[0].set(bounce.r, bounce.g, bounce.b).multiplyScalar(2 * Math.sqrt(Math.PI));
     if (shaped) {
-      sh[0].multiplyScalar(map.lighting.indoorDaylight ? .67 : .74);
+      sh[0].multiplyScalar(map.lighting.indoorDaylight ? .45 : .48);
       sh[1].copy(sh[0]).multiplyScalar(side.y);
       sh[2].copy(sh[0]).multiplyScalar(side.z);
       sh[3].copy(sh[0]).multiplyScalar(side.x);

@@ -605,19 +605,26 @@ export function applyRenderScheme(targets: RenderSchemeTargets, scheme: RenderSc
       // readable while the existing light probe supplies the room's colour.
       const clean = key === 'clean-daylight', warm = key === 'warm-workshop';
       sunLight.color.set(clean ? 0xfff5df : warm ? 0xffdfaf : 0xffeccd);
-      sunLight.intensity = clean ? 1.37 : warm ? 1.72 : 1.54;
+      const emitters=new Set(targets.map?.assets?.filter(a=>a.light).map(a=>a.id));
+      const fitted=targets.map?.objects.some(o=>o.visible && !o.parentId && o.light!==null &&
+        (o.light?.enabled ?? (!!o.assetId && emitters.has(o.assetId))));
+      sunLight.intensity = fitted ? clean ? 1.68 : 1.49 : clean ? 2.26 : warm ? 2.82 : 2.56;
       hemisphereLight.color.set(clean ? 0xd8edff : 0xc7e2ff);
       hemisphereLight.groundColor.set(warm ? 0x724b42 : 0x534451);
-      hemisphereLight.intensity = clean ? 1.28 : warm ? 1.02 : 1.1;
+      hemisphereLight.intensity = fitted ? .6 : clean ? .83 : warm ? .66 : .72;
     }
     if (daylight) {
       const warm = daylight === 'warm-workshop', clean = daylight === 'clean-daylight';
       sunLight.color.set(clean ? 0xfff4de : warm ? 0xffdfa9 : 0xffecd1);
-      sunLight.intensity = clean ? 2.2 : warm ? 2.93 : 2.68;
-      hemisphereLight.intensity *= clean ? .88 : .92;
+      sunLight.intensity = clean ? 3.65 : warm ? 4.58 : 4.2;
+      hemisphereLight.intensity = clean ? .89 : .76;
+      hemisphereLight.color.set(clean ? 0xddecff : 0xcfe2ff);
+      hemisphereLight.groundColor.set(warm ? 0x805441 : 0x594355);
     }
     configureRendererOutput(renderer, applySceneLightingContext(targets, 'noon', 1));
-    adapter.applyColorGrade({ recipe: 'neutral' });
+    // ACES crushes very dark lacquer and the inside of a cabinet. Only bend
+    // the toe of the response, leaving whites and specular highlights alone.
+    adapter.applyColorGrade(key || daylight ? { recipe: 'neutral', shadowLift:.018 } : { recipe: 'neutral' });
     adapter.applyPostQuality(roomPostQuality(!!(key || daylight), targets.getAdaptiveQuality?.() ?? 1));
     adapter.applyUnderwater({
       mode: targets.map?.world || targets.map?.waterBodies.length ? 'clear' : 'off',

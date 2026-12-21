@@ -17,18 +17,36 @@ const finishes = {
   timber: {
     roughness: .71, metalness: .01, radius: .036, roll: .62,
     shade: `
-      vec2 wfBrush = wfSize.x > wfSize.y ? wfPoint.yx : wfPoint;
-      // Original neutral workshop grain. Retain the artist's base colour.
+      // Joint width, grain and the normal are in physical metres. Wide panels
+      // are assembled from full boards. Narrow slats retain just their bevel.
+      bool wfAlongU=wfSize.x > wfSize.y;
+      vec2 wfBrush=wfAlongU ? wfPoint.yx : wfPoint;
+      vec3 wfAcrossBoard=wfAlongU ? wfV/wfSize.y : wfU/wfSize.x;
+      float wfBoards=max(1.,floor(wfNarrow/.43+.45));
+      float wfPitch=wfNarrow/wfBoards;
+      float wfBoard=wfBrush.x/wfPitch;
+      float wfPixel=max(.0001,fwidth(wfBoard)*wfPitch);
+      float wfAcross=fract(wfBoard);
+      float wfJoint=min(wfAcross,1.-wfAcross)*wfPitch;
+      // Do not double the outside edges, or draw subpixel stripes at distance.
+      float wfVisible=step(2.,wfBoards)*step(.5,wfBoard)*step(wfBoard,wfBoards-.5)
+        *(1.-smoothstep(.024,.092,wfPixel));
+      float wfBead=(1.-smoothstep(.001,.012+wfPixel*.72,wfJoint))*wfVisible;
+      float wfLip=(1.-smoothstep(.002,.023+wfPixel*.45,wfJoint))*wfVisible;
+      vec3 wfBoardNormal=wfAcrossBoard*(sign(wfAcross-.5)*wfLip*.57);
+      // The old broad variation was especially dirty on cream paint.
+      // Break up the grain along the joins without displacing the seams.
       vec2 wfGrainUv=wfBrush.yx/wfTimberMeters;
-      float wfFibres=wfTimberReady ? clamp(sqrt(texture2D(wfTimberMap,wfGrainUv).r)*2.23-1.,-.48,.45) : 0.;
-      float wfCut=clamp(wfNarrow/.22,.22,1.);
-      diffuseColor.rgb *= 1.+wfFibres*wfCut*.76+.045*wfEdge;
-      // Surface gradient of the sampled detail, in view-space metres.
+      vec2 wfDgX=dFdx(wfGrainUv),wfDgY=dFdy(wfGrainUv);
+      wfGrainUv.x+=fract(floor(wfBoard)*.38197);
+      float wfFibres=wfTimberReady ? clamp(sqrt(textureGrad(wfTimberMap,wfGrainUv,wfDgX,wfDgY).r)*2.23-1.,-.38,.38) : 0.;
+      float wfCut=clamp(wfNarrow/.24,.16,1.);
+      diffuseColor.rgb *= 1.+wfFibres*wfCut*.145+.04*wfEdge-.25*wfBead;
       vec3 wfT=cross(wfPy,normal), wfB=cross(normal,wfPx);
       float wfA=dot(wfPx,wfT);
       vec3 wfSlope=(wfT*dFdx(wfFibres)+wfB*dFdy(wfFibres))*sign(wfA)/max(abs(wfA),.000001);
-      normal=normalize(normal-clamp(wfSlope*.009,vec3(-.19),vec3(.19))*wfCut);
-      roughnessFactor=clamp(roughnessFactor-.13*wfEdge+wfFibres*.22,.5,.88);`
+      normal=normalize(normal+wfBoardNormal-clamp(wfSlope*.005,vec3(-.11),vec3(.11))*wfCut);
+      roughnessFactor=clamp(roughnessFactor-.13*wfEdge+.12*wfBead+wfFibres*.16,.5,.88);`
   },
   enamel: {
     roughness: .4, metalness: .29, radius: .037, roll: .57,
