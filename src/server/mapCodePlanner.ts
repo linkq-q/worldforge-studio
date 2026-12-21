@@ -1004,7 +1004,7 @@ async function generateMapCodeInner(
   const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。低桌、空座和开放格可混入道具，另用有实心遮挡的柜背、货堆或摊背断视，约 1 米宽高，侧后留人能站和绕行的空位。'+
     (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
     '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
-    (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙用门窗、招牌或壁画交代各自的功能，灯具作陪衬。' : '');
+    (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙与相邻区呼应。先让玩家看到活动和摆设，招牌只在有实际指引作用的地方出现，避免每个入口都正对大字标题。' : '');
   const intentText = prompt+' '+(options.focusPrompt ?? '');
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom,intentText) : [];
   const designAssets=shelf.length ? planningInventory(availableAssets,!!indoorRoom,intentText) : availableAssets;
@@ -1020,14 +1020,14 @@ async function generateMapCodeInner(
     const size = map.room?.size && map.sceneMode === 'indoor' ? map.room.size : map.box.size;
     const design = await llmChat([
       { role: 'system', content: [
-        '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，不用 Markdown。最多 1500 字符。',
+        '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，数值写计算结果，不写算式和 Markdown。最多 1500 字符。',
         planShape,
         party,
         shelf.length ? '库存目录stockIndex每行是用途键、款数和名称举例。占地另抽少量实测样本，未列出不代表缺货。可在策划 JSON 顶层加 stock 数组，选最多5个相关用途键，优先承载家具和配套小件。别为用库存改变主题，独特主角可新建。' : '',
         indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : '',
         flightBrief,
         manduckTerrainBrief(map,prompt,'plan'),
-        'variety 是库存与实装参考，不设种类下限。可大面积重复同一有用设施，各活动有自己的招牌。不要为凑款数突破预算。',
+        'variety 是库存与实装参考，不设种类下限。可大面积重复有用设施，靠各区的典型动作和设施轮廓认区。不要为凑款数突破预算。',
         designCards(indoorRoom ? 'indoor':'outdoor','plan',size[1]>=6),
         activityPlan(!!indoorRoom)
       ].filter(Boolean).join('\n') },

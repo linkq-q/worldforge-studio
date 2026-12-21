@@ -16,14 +16,16 @@ export function designCards(mode: 'indoor'|'outdoor', stage: 'plan'|'layout', ve
 // relationship at a time keeps the model's attention on the actual activity.
 export function indoorStudy(room:MapRoom,seed:number,prompt:string) {
   if (room.openings.length || room.cuts?.length || room.size[0]*room.size[2]<900 ||
-      /(?:[TLU回凹工口一矩]|十字)[字 ]?[形型]|中庭|对称|长廊|单层|一层|二层|二楼|布局|轮廓|入口在|入[口场]朝|floor plan|symmetr|[ltu]-shap|single[- ]stor/i.test(prompt)) return '';
+      /(?:[TLU回凹工口一矩]|十字)[字 ]?[形型]|中庭|对称|长廊|单层|一层|布局|轮廓|入口|入场|进门|直视|朝向|[东南西北正]门|出生|开场|entrance|spawn|floor plan|symmetr|[ltu]-shap|single[- ]stor/i.test(prompt)) return '';
   const ideas=[
     '从长墙一侧偏心入场。入口看见两处活动的正侧面，沿各自的深度展开，在共用区重遇。',
     '两块尺度不同的主场沿对角线错开。在其中一侧折入，有遮挡的内侧转角能串起两块场地。',
-    '前后相连的两厅，先考虑单层。近端宽、后场深，以偏门连接。来客在第一厅侧向绕回，另一端有独立活动。',
+    '前后相连的两厅。近端宽、后场深，以偏门连接。来客在第一厅侧向绕回，另一端有独立活动。',
     '顺着长边展开，靠一侧留连续的工作面，对面伸进几段深浅不一的侧厅，能沿侧厅进出和横穿。'
   ];
-  return '本次构图灵感，服从用户意图和场景用途，冲突时舍弃。'+ideas[((seed ^ (seed >>> 7) ^ (seed >>> 17)) >>> 0) % ideas.length];
+  const key=(seed ^ (seed >>> 7) ^ (seed >>> 17)) >>> 0;
+  const side=['东北','西南','东南','西北'][(key>>>2)%4];
+  return '本次构图灵感，服从用户意图和场景用途，冲突时舍弃。先从'+side+'侧设想入场，首眼借近处设施框出另一处活动。'+ideas[key%ideas.length];
 }
 
 export const planShape = [

@@ -45,6 +45,7 @@ it.each(['indoor', 'outdoor'] as const)(
       expect(prompt).toContain('多个活动中心');
       expect(prompt).not.toMatch(/主墙只做一个视觉中心|一个围观焦点|正前方能看清主角|入口看见一个有辨识度的主轮廓/);
     }
+    expect(concept).not.toContain('各活动有自己的招牌');
     expect(layout).toContain('主角连同背景');
     expect(concept).toContain('扇形');
     // A legacy prose brief has no zone IDs to aim at.

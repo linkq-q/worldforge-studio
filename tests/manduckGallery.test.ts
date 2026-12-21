@@ -89,6 +89,15 @@ it('offers one compact spatial study for a large blank hall, and leaves explicit
   const hints=[0,1,2,3].map(seed=>indoorStudy(room,seed,'港口检修站'));
   expect(new Set(hints).size).toBe(4);
   expect(hints.every(s=>s.length>0&&s.length<140)).toBe(true);
+  const twoFloors=indoorStudy(room,2,'两层楼的立体工作室');
+  expect(twoFloors).toContain('首眼');
+  expect(twoFloors).not.toContain('单层');
+  for(const title of ['西南角进门的书店','从正门直视圆台','入口在舞台左侧','东门朝向吧台']) {
+    expect(indoorStudy(room,6,title)).toBe('');
+  }
+  const corners=new Set(Array.from({length:24},(_,i)=>indoorStudy(room,i,'来信报馆').match(/[东南西北]{2}侧/)?.[0]));
+  expect(corners.has(undefined)).toBe(false);
+  expect(corners.size).toBe(4);
   expect(indoorStudy(room,3,'港口检修站')).toBe(hints[3]);
   for (const direct of ['坚持矩形，北侧一条长廊','做成 T 形多层展厅','中庭左右对称','一层平面，没有二楼']) {
     expect(indoorStudy(room,3,direct)).toBe('');
