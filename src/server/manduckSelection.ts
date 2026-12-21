@@ -44,7 +44,8 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => {
       const all = [...v].sort();
-      const examples = Array.from({ length: Math.min(4, all.length) }, (_, j) => all[Math.floor((j * all.length) / 4)]);
+      const count = Math.min(4, all.length);
+      const examples = Array.from({ length: count }, (_, j) => all[Math.floor((j * all.length) / count)]);
       const sample = displays.get(k);
       if (sample && !examples.includes(sample)) examples[0] = sample;
       return [k, all.length, ...examples];

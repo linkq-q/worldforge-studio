@@ -12,6 +12,23 @@ import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('lists a small building family once per example and retrieves a playable part by its use',()=>{
+    const indoor=libraryIndex(assets,true).find(row=>row[0]==='architecture')!;
+    expect(indoor.slice(2)).toContain('朱漆短舞台');
+    expect(indoor.slice(2)).toContain('工坊高窗');
+    for (const row of libraryIndex(assets)) expect(new Set(row.slice(2)).size).toBe(row.length-2);
+    const pick=(label:string,inside:boolean)=>selectSceneAssets(assets,inside,label).filter(a=>a.name.includes(label));
+    for (const label of ['双脊温室','双开间装筐棚','平顶洗衣棚','四翼风车塔','裁判发奖亭','采光高窗墙','装卸门廊']) {
+      expect(pick(label,true)).toHaveLength(0);
+      const module=pick(label,false)[0];
+      expect(module?.tags).toContain('exterior');
+      expect(module.colliderPlan.boxes.length).toBeGreaterThan(0);
+    }
+    expect(pick('工坊高窗',true)[0].tags).toContain('place-wall');
+    expect(pick('工坊高窗',false)).toHaveLength(0);
+    expect(pick('朱漆短舞台',true)[0].tags).toContain('carry-top');
+  });
+
   it('offers an open building by its function even when a family shares a district prefix',()=>{
     const pool=selectSceneAssets(assets,false,'木构宽棚和双栏拼板步桥');
     expect(pool.find(a=>a.name.endsWith('四面通行木构宽棚'))?.tags).toContain('carry-under');
