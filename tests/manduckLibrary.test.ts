@@ -30,6 +30,16 @@ describe('read-only scene library', () => {
     }
   });
 
+  it('returns modular passages and activity buildings with their collision, and keeps the inset in the room',()=>{
+    for (const label of ['月洞花墙','三开间天窗车间','红谷仓','白墙灰瓦三间铺']) {
+      const parts=selectSceneAssets(assets,false,label);
+      const part=parts.find(p=>p.name.includes(label));
+      expect(part?.tags).toContain('exterior');
+      expect(part!.colliderPlan.boxes.length).toBeGreaterThan(1);
+      expect(selectSceneAssets(assets,true,label).some(p=>p.id===part!.id)).toBe(false);
+    }
+    expect(selectSceneAssets(assets,true,'商铺横移高窗').some(p=>p.name==='商铺横移高窗')).toBe(true);
+  });
   it('separates venue-specific facades from useful outside spans and matches by part name',()=>{
     const inside=selectSceneAssets(assets,true,'两处售票亭，使用菱格高窗');
     expect(inside.some(a=>a.name.includes('侧入售票亭'))).toBe(true);
