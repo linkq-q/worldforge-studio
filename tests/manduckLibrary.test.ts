@@ -82,7 +82,7 @@ describe('read-only scene library', () => {
   });
 
   it('returns modular passages and activity buildings with their collision, and keeps the inset in the room',()=>{
-    for (const label of ['月洞花墙','三开间天窗车间','红谷仓','白墙灰瓦三间铺']) {
+    for (const label of ['月洞花墙','三开间天窗车间','红谷仓','白墙灰瓦三间铺','左收滑门双跨冰库','单表盘穿堂分拣站','双窗借还书亭']) {
       const parts=selectSceneAssets(assets,false,label);
       const part=parts.find(p=>p.name.includes(label));
       expect(part?.tags).toContain('exterior');
