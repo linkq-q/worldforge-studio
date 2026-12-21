@@ -16,11 +16,11 @@ function exterior(a:MapAsset) {
 }
 
 function insideBuilding(a:MapAsset) {
-  return a.tags?.includes('interior') && a.tags.includes('use-architecture');
+  return !exterior(a) && a.tags?.includes('interior') && a.tags.includes('use-architecture');
 }
 
 function title(asset: MapAsset) {
-  if (exterior(asset) || asset.tags?.includes('building')) return asset.name.split('·').at(-1)!.trim();
+  if (exterior(asset) || insideBuilding(asset) || asset.tags?.includes('building')) return asset.name.split('·').at(-1)!.trim();
   return asset.name
     .split(/[\/｜]/)
     .at(-1)!
@@ -35,6 +35,7 @@ function title(asset: MapAsset) {
 export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='') {
   const names = new Map<string, Set<string>>();
   const displays = new Map<string, string>();
+  const roomUses = new Map<string, string>();
   for (const a of assets) {
     if (!sceneEntry(a) || assetKit(a) || (!indoor && insideBuilding(a)) ||
         (exterior(a) ? indoor : assetSpatialRole(a)==='structure')) continue;
@@ -42,6 +43,12 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='
     const values = names.get(key) ?? new Set<string>();
     const label = title(a);
     values.add(label);
+    // Four windows must not hide every stage, counter and partition from the brief.
+    if (indoor && key==='architecture') {
+      const use = [assetSpatialRole(a),a.tags?.find(t=>t.startsWith('place-')),a.tags?.includes('carry-top')].join('/');
+      const prior=roomUses.get(use);
+      if (!prior || label.length<prior.length || (label.length===prior.length && label<prior)) roomUses.set(use,label);
+    }
     // One useful example in the existing four, even for a very large family.
     if (a.tags?.includes('stocked') && (!displays.has(key) || label < displays.get(key)!))
       displays.set(key, label);
@@ -53,6 +60,9 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='
       const all = [...v].sort();
       const count = Math.min(4, all.length);
       const examples = Array.from({ length: count }, (_, j) => all[Math.floor((j * all.length) / count)]);
+      if (k==='architecture' && roomUses.size) {
+        examples.splice(0,count,...[...new Set([...roomUses.values()].sort().concat(examples,all))].slice(0,count));
+      }
       const sample = displays.get(k);
       if (sample && !examples.includes(sample)) examples[0] = sample;
       // Spend one of the existing slots on the strongest match. The whole

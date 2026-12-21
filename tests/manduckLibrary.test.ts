@@ -31,6 +31,19 @@ describe('read-only scene library', () => {
     }
   });
 
+  it('keeps combinable roof and workshop bays available outdoors and decorative screens in the room',()=>{
+    for(const [name,indoor] of [
+      ['黄铜三联高窗',true],['靛青双幅布屏',true],['双翼布帘通道',false],['砖脚拼板实墙',false],
+      ['服务窗通行开间',false],['左收滑门装卸墙',false],['双坡天窗顶段',false]
+    ] as const) {
+      const pick=(inside:boolean)=>selectSceneAssets(assets,inside,name).find(a=>a.name.endsWith(name));
+      const part=pick(indoor);
+      expect(part?.tags,name).toContain('use-architecture');
+      expect(part!.colliderPlan.boxes.length).toBeGreaterThan(0);
+      expect(pick(!indoor)).toBeUndefined();
+    }
+  });
+
   it('uses the existing four examples to surface a relevant building before planning',()=>{
     for(const label of ['三桅扇贝凉棚','锯齿采光厂房','穿堂木仓','砖烟囱锅炉房']){
       const row=libraryIndex(assets,false,'沿街有一座'+label).find(t=>t[0]==='architecture')!;
@@ -65,7 +78,11 @@ describe('read-only scene library', () => {
 
   it('lists a small building family once per example and retrieves a playable part by its use',()=>{
     const indoor=libraryIndex(assets,true).find(row=>row[0]==='architecture')!;
+    expect(indoor.slice(2)).toHaveLength(4);
+    expect(indoor.slice(2)).toContain('靛青双幅布屏');
     expect(indoor.slice(2)).toContain('朱漆短舞台');
+    expect(libraryIndex([...assets].reverse(),true)).toEqual(libraryIndex(assets,true));
+    expect(libraryIndex(assets,true,'读书厅黄铜三联高窗').find(t=>t[0]==='architecture')?.slice(2)).toContain('黄铜三联高窗');
     expect(indoor.slice(2)).toContain('工坊高窗');
     for (const row of libraryIndex(assets)) expect(new Set(row.slice(2)).size).toBe(row.length-2);
     const pick=(label:string,inside:boolean)=>selectSceneAssets(assets,inside,label).filter(a=>a.name.includes(label));
