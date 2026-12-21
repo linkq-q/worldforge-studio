@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
 import { createManduckNavigation } from '../src/shared/manduckNavigation';
-import { manduckGroundBase, manduckRelief, manduckTerrainBrief } from '../src/server/manduckTerrain';
+import { manduckGroundBase, manduckRelief, manduckTerrainBrief, useDraftDaylight } from '../src/server/manduckTerrain';
 import { createEmptyMap, sampleTerrainHeight } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { MAX_VISUAL_ZONES, visualZoneWeight } from '../src/shared/visualDirection';
@@ -314,4 +314,12 @@ it('keeps joined hardstand on a multi-level site distinct from dirt even without
   expect(east.materialId).toBe(west.materialId);
   expect(east.region).toEqual(b.region);
   expect(east.tags).toContain('paving');
+});
+
+it('keeps the outdoor default for everyday objects and times before sunset',()=>{
+  const m=plain();
+  for (const name of ['雨靴店','纸伞和雨衣','雨伞快递','收摊要赶在傍晚前','雨刷装配厂','放学后还没到黄昏'])
+    expect(useDraftDaylight({...m,name},name),name).toBe(true);
+  for (const name of ['雨夜码头','雨靴店，细雨','下雨前的明暗','黄昏后','雨后农庄','雨具店里雾蒙蒙','深夜还在营业'])
+    expect(useDraftDaylight({...m,name},name),name).toBe(false);
 });

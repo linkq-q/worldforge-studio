@@ -558,3 +558,23 @@ it('only admits a complete supported arc with its work strips, regardless of sta
   expect(fanBlock(zone,[29,1,1],16,target,clear,()=>true)).toBeUndefined();
   expect(fanBlock(zone,[2,1,1],3,target,clear,()=>true)).toBeUndefined();
 });
+
+// A real side bank had a corridor both across the hall and along its centre.
+// A fixed bisector only gave the opposite bank an arc.
+it('turns a whole fan around its focus when the crossing aisles cut one wing',()=>{
+  const zone:ManduckZone={id:'wing',name:'侧厅',x:20,z:-.16,y:0,width:20,depth:16,target:[23,5,0],cover:.17};
+  const target:[number,number]=[0,-11.49];
+  const lines:[number,number][][]=[
+    [[-20,-.16],[20,-.16]],[[20,11],[20,-.16]],[[21,-11.16],[20,-.16]]
+  ];
+  const legal=({x,z,dx,dz}:FloorBox,_height:number,work:boolean)=>
+    Math.abs(x-zone.x)+dx<=9.9 && Math.abs(z-zone.z)+dz<=7.97 &&
+    (work || lines.every(([a,b])=>!crossesFloorBox(x,z,dx+.8,dz+.8,a,b)));
+  const bank=fanBlock(zone,[3.2,1.13,1.4],12,target,legal,()=>true);
+  expect(bank?.seats.length).toBeGreaterThanOrEqual(6);
+  expect(bank!.rows).toBeGreaterThanOrEqual(2);
+  for (const seat of bank!.seats) {
+    expect(legal(seat,1.13,false)).toBe(true);
+    expect(seat.yaw).toBeCloseTo(Math.atan2(target[0]-seat.x,target[1]-seat.z));
+  }
+});

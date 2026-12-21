@@ -1436,7 +1436,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         options.signal?.throwIfAborted();
         const message = error instanceof Error ? error.message : String(error);
         if (!message.startsWith('map_asset_generation_failed:')) throw error;
-        if (manduck && /(?:Unexpected (?:number|identifier|token|end of input)|SyntaxError)/i.test(message))
+        if (manduck && /(?:Unexpected (?:number|identifier|token|end of input)|SyntaxError|Missing initializer in (?:const|let) declaration)/i.test(message))
           causes.set(task.name,'建模脚本语法错误');
         report({ status: 'failed', detail: message });
         return null;

@@ -194,50 +194,73 @@ export function fanBlock(
   const [fx,fz]=focus;
   const distance=Math.hypot(fx-zone.x,fz-zone.z);
   if (distance<.05 || limit<4 || !Number.isFinite(distance)) return;
-  const ux=(fx-zone.x)/distance, uz=(fz-zone.z)/distance;
-  const alongZ=Math.abs(uz)>=Math.abs(ux);
-  const half=(alongZ ? zone.depth : zone.width)/2;
-  const breadth=alongZ ? zone.width : zone.depth;
-  const sign=Math.sign(alongZ ? uz : ux);
-  const columns=Math.min(5,Math.floor(limit/4),Math.floor(breadth/(2*w)));
+  // A radial aisle through the zone centre may run into a cross-aisle.
+  // Turn the complete bank around its existing focal point, never individual
+  // seats. Try the centred orientation first to keep unobstructed banks stable.
+  const bearing=Math.atan2(fx-zone.x,fz-zone.z);
+  const spread=Math.min(.24,Math.atan2(Math.min(zone.width,zone.depth)*.36,distance));
   type Arc = {seats:(FloorBox & {yaw:number})[];work:FloorBox[];rows:number;columns:number};
   const proposals:Arc[]=[];
   const overlap=(a:FloorBox,b:FloorBox,pad=0)=>Math.abs(a.x-b.x)<a.dx+b.dx+pad && Math.abs(a.z-b.z)<a.dz+b.dz+pad;
-  const step=Math.max(.32,2*half/100);
-  for (let n=columns;n>0;n--) for (const aisle of [2,3.2,4.6]) {
-    const seats:Arc['seats']=[], work:FloorBox[]=[];
-    const cap=Math.min(9,Math.floor(limit/(2*n)));
-    let rows=0;
-    for (let r=Math.max(2,distance-half);r<=distance+half && rows<cap;r+=step) {
-      const start=seats.length;
-      for (let i=0;i<2*n;i++) {
-        const u=(i%2===0?1:-1)*((w+aisle)/2+Math.floor(i/2)*(w+Math.min(1.25,.24+d*.57)));
-        if (Math.abs(u)>.78*r) break;
-        const v=Math.sqrt(r*r-u*u);
-        const x=fx-ux*v+uz*u, z=fz-uz*v-ux*u;
-        const yaw=Math.atan2(fx-x,fz-z), a=Math.abs(Math.cos(yaw)), b=Math.abs(Math.sin(yaw));
-        const dx=(a*w+b*d)/2, dz=(a*d+b*w)/2;
-        const body={x,z,dx,dz,yaw};
-        // Reserve a human-width work strip beyond the conservative rotated
-        // bounds. Adjacent fronts may share open floor, never a solid body.
-        const front=alongZ ? {x,z:z+sign*(dz+.64),dx:Math.min(.8,dx),dz:.6}
-          : {x:x+sign*(dx+.64),z,dx:.6,dz:Math.min(.8,dz)};
-        if (!legal(body,h,false) || !legal(front,1.8,true) ||
-            seats.some(t=>overlap(t,body,.16)||overlap(t,front)) ||
-            work.some(t=>overlap(t,body))) break;
-        seats.push(body);
-        work.push(front);
+  for (const turn of [0,.25,-.25,.5,-.5,.75,-.75,1,-1]) {
+    const angle=bearing+turn*spread;
+    const ux=Math.sin(angle), uz=Math.cos(angle);
+    const alongZ=Math.abs(uz)>=Math.abs(ux);
+    const half=(alongZ ? zone.depth : zone.width)/2;
+    const breadth=alongZ ? zone.width : zone.depth;
+    const sign=Math.sign(alongZ ? uz : ux);
+    const columns=Math.min(5,Math.floor(limit/4),Math.floor(breadth/(2*w)));
+    const step=Math.max(.32,2*half/100);
+    for (let n=columns;n>0;n--) for (const aisle of [2,3.2,4.6]) {
+      const seats:Arc['seats']=[], work:FloorBox[]=[];
+      const cap=Math.min(9,Math.floor(limit/(2*n)));
+      let rows=0;
+      for (let r=Math.max(2,distance-half);r<=distance+half && rows<cap;r+=step) {
+        const start=seats.length;
+        for (let i=0;i<2*n;i++) {
+          const u=(i%2===0?1:-1)*((w+aisle)/2+Math.floor(i/2)*(w+Math.min(1.25,.24+d*.57)));
+          if (Math.abs(u)>.78*r) break;
+          const v=Math.sqrt(r*r-u*u);
+          const x=fx-ux*v+uz*u, z=fz-uz*v-ux*u;
+          const yaw=Math.atan2(fx-x,fz-z), a=Math.abs(Math.cos(yaw)), b=Math.abs(Math.sin(yaw));
+          const dx=(a*w+b*d)/2, dz=(a*d+b*w)/2;
+          const body={x,z,dx,dz,yaw};
+          // Reserve a human-width work strip beyond the conservative rotated
+          // bounds. Adjacent fronts may share open floor, never a solid body.
+          const front=alongZ ? {x,z:z+sign*(dz+.64),dx:Math.min(.8,dx),dz:.6}
+            : {x:x+sign*(dx+.64),z,dx:.6,dz:Math.min(.8,dz)};
+          if (!legal(body,h,false) || !legal(front,1.8,true) ||
+              seats.some(t=>overlap(t,body,.16)||overlap(t,front)) ||
+              work.some(t=>overlap(t,body))) break;
+          seats.push(body);
+          work.push(front);
+        }
+        if (seats.length-start!==2*n) {
+          seats.length=work.length=start;
+          continue;
+        }
+        rows++;
+        r+=d+1.2-step;
       }
-      if (seats.length-start!==2*n) {
-        seats.length=work.length=start;
-        continue;
-      }
-      rows++;
-      r+=d+1.2-step;
+      if (rows) proposals.push({seats,work,rows,columns:2*n});
     }
-    if (rows>=2) proposals.push({seats,work,rows,columns:2*n});
+    if (!turn && proposals.some(p=>p.rows>=2 && p.seats.length>=limit*.7)) break;
   }
-  for (const layout of proposals.sort((a,b)=>b.seats.length-a.seats.length)) {
+  // An intervening aisle can split the radial rows. A whole additional row
+  // may fit on its far side. Preserve the seat pitch, approach and focal point.
+  const banks=proposals.filter(p=>p.rows>=2);
+  const radius=(p:FloorBox)=>Math.hypot(p.x-fx,p.z-fz);
+  const singles=proposals.filter(p=>p.rows===1);
+  const extended=banks.flatMap(bank=>{
+    if (bank.seats.length+bank.columns>limit) return [];
+    const extra=singles.find(row=>row.columns===bank.columns &&
+      !bank.seats.some(p=>Math.abs(radius(p)-radius(row.seats[0]))<d+1.2 ||
+        row.seats.some(q=>overlap(p,q,.16)) || row.work.some(q=>overlap(p,q))) &&
+      !bank.work.some(p=>row.seats.some(q=>overlap(p,q))));
+    return extra ? [{seats:[...bank.seats,...extra.seats],work:[...bank.work,...extra.work],
+      rows:bank.rows+1,columns:bank.columns}] : [];
+  });
+  for (const layout of [...banks,...extended].sort((a,b)=>b.seats.length-a.seats.length)) {
     if (admit(layout.seats,layout.work)) return layout;
   }
 }

@@ -233,7 +233,10 @@ export function useDraftDaylight(map: EditableMap, request: string) {
   if (map.sceneMode!=='outdoor' || map.world || map.confirmedAt!=null || map.renderSchemeId ||
       map.objects.length || map.paintStrokes.length || map.visualSemantics.zones.length ||
       map.lighting.sunPosition.some((v,i)=>v!==DEFAULT_SUN_POSITION[i])) return false;
-  return !/夜|晚霞|傍晚|黄昏|夕阳|落日|日落|日出|晨曦|黎明|凌晨|暮色|月光|星空|昏暗|阴天|阴沉|雾|雨|风雪|暴雪|阴云|乌云|天空盒|天空颜色|调色|光照|照明|布光|渲染|天空贴图|原色|原光|(?:不要|无|禁止)(?:使用|添加)?(?:晴空|蓝天|阳光)|\b(?:night\w*|midnight|moonlit|after dark|dawn|dusk|sunset|sunrise|twilight|evening|fog\w*|overcast|rain(?:y|fall|storm)?|mist\w*|storm\w*|blizzard|skybox|hdri|lighting)\b/i.test(map.name+' '+request);
+  // Do not mistake the name of a product or a deadline for a lighting request.
+  const direction=(map.name+' '+request)
+    .replace(/雨[衣伞靴鞋具披刷棚]|(?:还没到|不到|未到)(?:黄昏|傍晚|日落)|(?:黄昏|傍晚|日落)(?:之)?前/g,'');
+  return !/夜|晚霞|傍晚|黄昏|夕阳|落日|日落|日出|晨曦|黎明|凌晨|暮色|月光|星空|昏暗|阴天|阴沉|雾|雨|风雪|暴雪|阴云|乌云|天空盒|天空颜色|调色|光照|照明|布光|渲染|天空贴图|原色|原光|(?:不要|无|禁止)(?:使用|添加)?(?:晴空|蓝天|阳光)|\b(?:night\w*|midnight|moonlit|after dark|dawn|dusk|sunset|sunrise|twilight|evening|fog\w*|overcast|rain(?:y|fall|storm)?|mist\w*|storm\w*|blizzard|skybox|hdri|lighting)\b/i.test(direction);
 }
 
 // Only append to the completed first-generation operation list. Prepending a
