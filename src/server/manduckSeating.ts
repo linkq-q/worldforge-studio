@@ -206,10 +206,12 @@ export function fanBlock(
   // room. Try a shallower ellipse in that case, opening both wings in pairs.
   // Curvature changes the centres only. Each seat still faces the real focus.
   const profiles = [
-    {bend:1, turns:[0,.25,-.25,.5,-.5,.75,-.75,1,-1]},
-    {bend:.3, turns:[0,.5,-.5]}
+    {bend:1, minPairs:1, turns:[0,.25,-.25,.5,-.5,.75,-.75,1,-1]},
+    {bend:.3, minPairs:1, turns:[0,.5,-.5]},
+    // A narrow first pair may consume the only radius where a full row fits.
+    {bend:.3, minPairs:2, turns:[0]}
   ];
-  search: for (const {bend,turns} of profiles) for (const turn of turns) {
+  search: for (const {bend,turns,minPairs} of profiles) for (const turn of turns) {
     const tapered=bend<1;
     const angle=bearing+turn*spread;
     const ux=Math.sin(angle), uz=Math.cos(angle);
@@ -219,7 +221,7 @@ export function fanBlock(
     const sign=Math.sign(alongZ ? uz : ux);
     const columns=Math.min(5,Math.floor(tapered ? (limit-2)/2 : limit/4),Math.floor(breadth/(2*w)));
     const step=Math.max(.32,2*half/100);
-    for (let n=columns;n>0;n--) for (const aisle of [2,3.2,4.6]) {
+    for (let n=columns;n>=minPairs;n--) for (const aisle of [2,3.2,4.6]) {
       const seats:Arc['seats']=[], work:FloorBox[]=[];
       const cap=tapered ? 9 : Math.min(9,Math.floor(limit/(2*n)));
       let rows=0,widest=0;
@@ -244,7 +246,7 @@ export function fanBlock(
           work.push(front);
         }
         const pairs=Math.floor((seats.length-start)/2);
-        const accepted=tapered || pairs===n ? pairs*2 : 0;
+        const accepted=(tapered && pairs>=minPairs) || pairs===n ? pairs*2 : 0;
         seats.length=work.length=start+accepted;
         if (!accepted) continue;
         widest=Math.max(widest,accepted);

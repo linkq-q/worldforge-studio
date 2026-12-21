@@ -949,6 +949,45 @@ function solveZone(
     // A service counter faces a customer area, not a stage. Keep the working
     // space and its paired back wall together when a whole run has a target.
     const service = checks?.cadence && directed && pattern==='stall' ? directed : undefined;
+    const legal=(b:FloorBox,height:number,work:boolean)=>clear(b.x,b.z,b.dx,b.dz,height,work?'approach':'singleRow');
+    // A mixed bank has no signature module. Reserve a single safe envelope
+    // and assign the actual, unscaled seats before committing any work strips.
+    if (plannedRoom && checks?.cadence && checks.explicitCount && checks.arc && target &&
+        pattern==='aisle' && !lead && !sides.length && !shelves.length && pool.length>1 &&
+        pool.every(s=>s.role==='seat' && !s.fixed && !s.hosts && !s.series && !large.includes(s))) {
+      const size=(i:number)=>Math.max(...pool.map(s=>s.dimensions[i]));
+      const capacity=Math.min(64, requested, zone.target[0]+Math.max(0,mediumCap-existing));
+      const picked:Furnishing[]=[];
+      const bank=fanBlock(zone,[size(0),size(1),size(2)],capacity,target,legal,(bodies,work)=>{
+        const left={small:zone.target[0], medium:Math.max(0,mediumCap-existing), large:0};
+        const stock=(s:Furnishing)=>footprintClass(s.dimensions[0],s.dimensions[2]);
+        const count=new Map<string,number>();
+        const used=(s:Furnishing)=>count.get(s.assetId)??0;
+        picked.length=0;
+        for(const {x,z} of bodies) {
+          const options=pool.filter(s=>{
+            if(!left[stock(s)] || used(s)>=(s.remaining??Infinity) || avoidRepeat(s,x,z)) return false;
+            const detailed=!s.repeatable && s.spacing!==0 && (s.detail??0)>=.25;
+            const gap=Math.max(s.spacing??0,detailed ? 5.4 : 0);
+            return !picked.some((p,i)=>p.assetId===s.assetId && Math.hypot(bodies[i].x-x,bodies[i].z-z)<gap);
+          });
+          if(!options.length) return false;
+          const choice=options.sort((a,b)=>used(a)-used(b) || preference(a)-preference(b))[0];
+          picked.push(choice);
+          count.set(choice.assetId,used(choice)+1);
+          left[stock(choice)]--;
+        }
+        return admit(bodies,work);
+      });
+      if(bank) {
+        bank.seats.forEach((b,i)=>add(picked[i],b,b.yaw));
+        for(const w of bank.work) {workspaces.push(w); reserveWork?.(w);}
+        placePortals();
+        notes.push('混合弧排 '+bank.rows+' 排、'+bank.seats.length+' 组，按各款实际占地计数');
+        return finish();
+      }
+      notes.push('混合弧排无法保留整排工作位，改试朝向目标的短排');
+    }
     if (directed && series && !service && !large.includes(lead) && limit >= 4) {
       const yaw = alongX ? (directed.sign > 0 ? Math.PI : 0) : -directed.sign * Math.PI / 2;
       const assigned = sides.filter(s => s.role === 'seat' && s.hosts?.includes(lead.assetId));
@@ -962,7 +1001,6 @@ function solveZone(
       const fixed = lead.fixed || chair?.fixed;
       const dimensions:Vec3=[Math.max(w,cw),Math.max(h,ch),d+extra];
       const count=Math.min(limit,lead.remaining??limit,chair?.remaining??limit);
-      const legal=(b:FloorBox,height:number,work:boolean)=>clear(b.x,b.z,b.dx,b.dz,height,work?'approach':'singleRow');
       const missing=assigned.length && !chair;
       const fan=checks?.arc && target && !fixed && !missing
         ? fanBlock(zone,dimensions,count,target,legal,admit) : undefined;

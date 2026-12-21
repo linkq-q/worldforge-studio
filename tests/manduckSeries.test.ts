@@ -559,6 +559,42 @@ it('only admits a complete supported arc with its work strips, regardless of sta
   expect(fanBlock(zone,[2,1,1],3,target,clear,()=>true)).toBeUndefined();
 });
 
+it('keeps small and medium seating modules in one curved bank across a protected crossing', () => {
+  const size: [number, number, number] = [60,13.5,28.32];
+  const map = createEmptyMap('合奏厅','spec',size,'voxel','indoor',size);
+  const levelDesign=JSON.stringify({
+    idea:'多声部面对主台',zones:[
+      ['band','排练区',[0,.16,36,14],0,[54,4,0],18],
+      ['stage','主台',[0,12.53,30,3],0,[0,1,0],20]
+    ], clear:[], watch:[0,0,12.53],routes:[['rush','fast','band','stage'],['cut','hide','stage','band']]
+  });
+  const modules = [
+    unit('first','甲乐席',2.28,1.71,1.631,['role-seat']),
+    unit('second','乙乐席',2.5,1.8,1.595,['role-seat']),
+    unit('third','丙乐席',3.08,2.48,2.049,['role-seat']),
+    unit('fourth','丁乐席',2.689,2.32,1.744,['role-seat'])
+  ];
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.route({id:"rush",points:[[-24,0],[0,.16],[24,0]],width:2.05,surface:"none"});
+    api.route({id:"cut",points:[[0,8.5],[0,.16],[24,0]],width:1.8,surface:"none"});
+    api.compose([{zone:"band",pattern:"aisle",face:"stage",arc:true,items:["first","second","third","fourth"],count:10}]);
+  }`, map,modules,{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',
+    manduckIntent:'排练',levelDesign,spatialPolicy:'diagnose'});
+  const seats = applyMapOperations({...map,assets:modules},operations).objects;
+  expect(new Set(seats.map(o=>o.assetId))).toEqual(new Set(modules.map(m=>m.id)));
+  expect(seats.length).toBeGreaterThanOrEqual(8);
+  expect(seats.length).toBeLessThanOrEqual(10);
+  for(const seat of seats){
+    const [x,,z]=seat.transform.position, yaw=seat.transform.rotation[1];
+    expect(Math.sin(yaw)).toBeCloseTo(-x/Math.hypot(x,12.53-z),3);
+    expect(Math.cos(yaw)).toBeCloseTo((12.53-z)/Math.hypot(x,12.53-z),3);
+    const dx=Math.abs(Math.sin(yaw))*1.025+Math.abs(Math.cos(yaw))*1.54;
+    const dz=Math.abs(Math.cos(yaw))*1.025+Math.abs(Math.sin(yaw))*1.54;
+    expect(Math.abs(z-.16)-dz).toBeGreaterThan(.84);
+    if(z>0) expect(Math.abs(x)-dx).toBeGreaterThan(.88);
+  }
+});
+
 it('opens a broad bank around crossing aisles without narrowing a route or losing the focal point',()=>{
   const zone:ManduckZone={id:'bank',name:'听众区',x:0,z:.84,y:0,width:32,depth:14,target:[32,20,0],cover:.25};
   const focus:[number,number]=[0,-7.65];
