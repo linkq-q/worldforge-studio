@@ -39,7 +39,10 @@ const finishes = {
       vec2 wfGrainUv=wfBrush.yx/wfTimberMeters;
       vec2 wfDgX=dFdx(wfGrainUv),wfDgY=dFdy(wfGrainUv);
       wfGrainUv.x+=fract(floor(wfBoard)*.38197);
-      float wfFibres=wfTimberReady ? clamp(sqrt(textureGrad(wfTimberMap,wfGrainUv,wfDgX,wfDgY).r)*2.23-1.,-.38,.38) : 0.;
+      bool wfTinted=wfTimberTint.r>0.;
+      float wfLevel=wfTinted ? max(.015,wfTimberTint.r) : .201;
+      float wfFibres=wfTimberReady ? clamp(sqrt(textureGrad(wfTimberMap,wfGrainUv,wfDgX,wfDgY).r/wfLevel)-1.,-.38,.38) : 0.;
+      if (wfTinted) diffuseColor.rgb=mix(diffuseColor.rgb,wfTimberTint,.8);
       float wfCut=clamp(wfNarrow/.24,.16,1.);
       diffuseColor.rgb *= 1.+wfFibres*wfCut*.145+.04*wfEdge-.25*wfBead;
       vec3 wfT=cross(wfPy,normal), wfB=cross(normal,wfPx);
@@ -68,11 +71,13 @@ const finishes = {
   }
 };
 
-export function applyVoxelFinish(material: THREE.Material, name: unknown) {
+export function applyVoxelFinish(material: THREE.Material, name: unknown, materialId?: unknown) {
   if (!(material instanceof THREE.MeshStandardMaterial) ||
       (name !== 'paint' && name !== 'timber' && name !== 'enamel' && name !== 'linen')) return;
   const look = finishes[name];
-  const tile=name==='timber' ? acquireAuthoredTile(material,grain.id) : undefined;
+  const swatch=name==='timber' ? getMandalaMaterial(materialId) : undefined;
+  const timber=swatch ?? grain;
+  const tile=name==='timber' ? acquireAuthoredTile(material,timber.id) : undefined;
   material.metalness = look.metalness;
   material.roughness = look.roughness;
   addMaterialShaderPatch(material, 'wf-voxel-finish', shader => {
@@ -82,9 +87,10 @@ export function applyVoxelFinish(material: THREE.Material, name: unknown) {
     if (tile) {
       shader.uniforms.wfTimberMap={value:tile.texture};
       shader.uniforms.wfTimberReady=tile.ready;
-      shader.uniforms.wfTimberMeters={value:new THREE.Vector2(...grain.tileMeters)};
+      shader.uniforms.wfTimberMeters={value:new THREE.Vector2(...timber.tileMeters)};
+      shader.uniforms.wfTimberTint={value:swatch?.method==='平铺转译' ? new THREE.Color(swatch.colors[0]) : new THREE.Color(0,0,0)};
     }
-    const uniforms=tile ? '\nuniform sampler2D wfTimberMap; uniform bool wfTimberReady; uniform vec2 wfTimberMeters;' : '';
+    const uniforms=tile ? '\nuniform sampler2D wfTimberMap; uniform bool wfTimberReady; uniform vec2 wfTimberMeters; uniform vec3 wfTimberTint;' : '';
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', vary+uniforms)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       vec2 wfDx=dFdx(wfFaceUv),wfDy=dFdy(wfFaceUv);

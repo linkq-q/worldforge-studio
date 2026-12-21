@@ -164,8 +164,8 @@ export async function buildMapPrimitiveBatches(
     onBatchMaterialReady: (material, source, baseRecipe, mesh) => {
       applyCoplanarDepthLayer(material, source);
       applyBaseRecipe(material, baseRecipe, mesh, effectRuntime, surfaceBindings);
-      applyAuthoredMaterial(material, baseRecipe?.materialId);
-      applyVoxelFinish(material, baseRecipe?.voxelFinish);
+      if (baseRecipe?.voxelFinish!=='timber') applyAuthoredMaterial(material, baseRecipe?.materialId);
+      applyVoxelFinish(material, baseRecipe?.voxelFinish, baseRecipe?.materialId);
       if (baseRecipe?.windowTrim) material.userData.daylightTrim=true;
       const finish=getMandalaMaterial(baseRecipe?.paintedMetal);
       if (finish && material instanceof THREE.MeshStandardMaterial && !material.envMap) {
@@ -460,6 +460,18 @@ async function prepareTemplate(
       part.materialTagBaseRecipe = part.paintedMetal
         ? { ...recipe, paintedMetal: finish.id, key: `${recipe.key ?? 'default'}:paint=${finish.id}` }
         : { ...recipe, materialId: finish.id, key: `${recipe.key ?? 'default'}:finish=${finish.id}` };
+    }
+    // The generator writes both a base tag and the resolved catalogue ID.
+    // Keep that swatch but light its boards in the same way as plain timber.
+    // An ID alone can be a manual assignment and must keep its own shader.
+    if (generatedProp && !litWindow && finish?.category==='木纹' && finish.method!=='原模型基色' &&
+        !/-(?:bark|cork)$/.test(finish.id) && part.mesh?.type==='box' && !part.materialTagRequiresRuntimeStandalone &&
+        Object.keys(nodes[index].mesh?.material ?? {}).every(k => finishKeys.has(k))) {
+      const tags=nodes[index].tags as {tag?:string;value?:string}[] | undefined;
+      if (Array.isArray(tags) && tags.some(t=>t.tag==='base' && t.value==='wood') &&
+        tags.some(t=>t.tag==='catalog-material' && t.value===finish.id)) {
+        useVoxelFinish(part,[{tag:'base',value:'wood'}]);
+      }
     }
     if (generatedProp && !mat?.materialId && part.mesh &&
         Object.keys(nodes[index].mesh?.material ?? {}).every(k => finishKeys.has(k))) {

@@ -126,6 +126,56 @@ it('keeps the game timber sampler shared, neutral before load and released with 
   expect(calls).toBe(1);
 });
 
+it('adds directional wood relief to automatic catalogue boards while preserving their swatch and edited neighbours',async()=>{
+  const scene=new THREE.Scene(), modelsRoot=new THREE.Group();
+  scene.add(modelsRoot);
+  const id='mandala-alchemy-wood-oak';
+  const tags=[{tag:'base',value:'wood'},{tag:'catalog-material',value:id}];
+  const nodes=[{materialId:id},{materialId:id,roughness:.42},{materialId:id}].map((material,i)=>({
+    id:'n'+i,mesh:{type:'box',color:0x998876,material},tags:i===2?[]:tags
+  }));
+  const asset:MapAsset={id:'boards',name:'fixture',prompt:'',mode:'voxel',createdAt:1,updatedAt:1,modelJson:{nodes},
+    colliderPlan:{version:1,boxes:[],sourceMeshCount:3,candidateCount:3,fallbackUsed:false}};
+  for (const generatedInterior of [true,false]) {
+    const batch=await buildMapPrimitiveBatches([{objectId:'fixture',objectGroup:new THREE.Group(),asset,assetTags:[],generatedInterior}],
+      {scene,modelsRoot,materialTagPolicy:{disabled:[]}});
+    try {
+      const materials=batch.getBatchMeshes().flatMap(mesh=>(mesh as THREE.Mesh).material);
+      const wood=materials.filter(m=>m.userData.worldforgeBaseMaterialTagRecipe?.voxelFinish==='timber');
+      expect(wood.length).toBe(generatedInterior?1:0);
+      if (!generatedInterior) continue;
+      expect(wood[0].userData.worldforgeBaseMaterialTagRecipe.materialId).toBe(id);
+      const shader={...THREE.ShaderLib.standard,uniforms:{} as Record<string,{value:unknown}>};
+      wood[0].onBeforeCompile(shader as Parameters<typeof wood[0]['onBeforeCompile']>[0],{} as THREE.WebGLRenderer);
+      expect(shader.fragmentShader).toContain('wfBoardNormal');
+      expect(shader.fragmentShader).not.toContain('sampler2D wfFinishTile');
+      expect(shader.uniforms.wfTimberTint.value).toEqual(new THREE.Color('#8A5A2F'));
+      expect(materials.some(m=>m.userData.worldforgeBaseMaterialTagRecipe?.materialId===id &&
+        !m.userData.worldforgeBaseMaterialTagRecipe?.voxelFinish)).toBe(true);
+    } finally {batch.dispose()}
+  }
+});
+
+it('keeps the voxel colour when an automatic board uses a raw greyscale grain source',async()=>{
+  const scene=new THREE.Scene(),modelsRoot=new THREE.Group(),objectGroup=new THREE.Group();
+  scene.add(modelsRoot);
+  modelsRoot.add(objectGroup);
+  const id='mandala-alchemy-gallery-timber';
+  const asset:MapAsset={id:'raw',name:'raw',prompt:'',mode:'voxel',createdAt:1,updatedAt:1,
+    modelJson:{nodes:[{id:'top',mesh:{type:'box',color:0xa5713c,material:{materialId:id}},
+      tags:[{tag:'base',value:'wood'},{tag:'catalog-material',value:id}]}]},
+    colliderPlan:{version:1,boxes:[],sourceMeshCount:1,candidateCount:1,fallbackUsed:false}};
+  const batch=await buildMapPrimitiveBatches([{objectId:'stage',objectGroup,asset,assetTags:[],generatedInterior:true}],
+    {scene,modelsRoot,materialTagPolicy:{disabled:[]}});
+  try {
+    const [material]=batch.getBatchMeshes().flatMap(mesh=>(mesh as THREE.Mesh).material);
+    expect(material.userData.worldforgeBaseMaterialTagRecipe.voxelFinish).toBe('timber');
+    const shader={...THREE.ShaderLib.standard,uniforms:{} as Record<string,{value:unknown}>};
+    material.onBeforeCompile(shader as Parameters<typeof material.onBeforeCompile>[0],{} as THREE.WebGLRenderer);
+    expect(shader.uniforms.wfTimberTint.value).toEqual(new THREE.Color(0,0,0));
+  } finally {batch.dispose()}
+});
+
 it('leaves edited or explicit channels alone while unlabelled generated boxes catch side light',async()=>{
   const scene=new THREE.Scene(), modelsRoot=new THREE.Group();
   scene.add(modelsRoot);
