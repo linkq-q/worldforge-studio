@@ -1043,7 +1043,7 @@ export class MapStore {
   }
 
   /** Imports a portable map as a new project and remaps embedded assets. */
-  async importMap(input: EditableMap, renderSchemeId: string | null = null): Promise<EditableMap> {
+  async importMap(input: EditableMap, renderSchemeId?: string | null): Promise<EditableMap> {
     await this.ensureReady();
     const source = normalizeMap(input);
     const now = Date.now();
@@ -1080,7 +1080,10 @@ export class MapStore {
         version: 1,
         createdAt: now,
         updatedAt: now,
-        renderSchemeId,
+        // Map-only transfers can refer to bundled presets, never to another project's private schemes.
+        renderSchemeId: renderSchemeId === undefined
+          ? BUILTIN_RENDER_SCHEMES.find(scheme => scheme.id === source.renderSchemeId)?.id ?? null
+          : renderSchemeId,
         objects,
         ...(source.perimeter ? { perimeter: { ...source.perimeter, assetId: assetIds.get(source.perimeter.assetId)! } } : {}),
         ...(source.world ? {world: {...source.world, assets: source.world.assets.map(binding => ({...binding, assetId: assetIds.get(binding.assetId)!}))}} : {}),

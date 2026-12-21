@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEmptyMap, createMapObject } from '../src/shared/map';
-import { createRenderScheme } from '../src/shared/renderScheme';
+import { createRenderScheme, MANDUCK_FARM } from '../src/shared/renderScheme';
 import {
   decodeWorldForgeTransfer,
   encodeMapTransfer,
@@ -95,6 +95,18 @@ describe('portable WorldForge scene packages', () => {
     expect(renamed).toMatch(/^sky-import-\d+\.exr$/);
     expect([...await readFile(path.join(store.rootDir, 'hdri', renamed))]).toEqual([3, 4]);
     expect(await store.importHdri('dusk.hdr', new Uint8Array([5, 6]))).toBe('dusk.hdr');
+  });
+
+  it('round-trips builtin daylight with a portable map, leaving local-only settings unbound', async () => {
+    const store = await createStore();
+    const source = createEmptyMap('田庄', 'map-portable-light');
+    source.renderSchemeId = MANDUCK_FARM.id;
+    const transfer = decodeWorldForgeTransfer(encodeMapTransfer(source));
+    if (transfer.kind !== 'map') throw new Error('expected_map');
+    expect((await store.importMap(transfer.map)).renderSchemeId).toBe(MANDUCK_FARM.id);
+    expect((await store.importMap(transfer.map, null)).renderSchemeId).toBeNull();
+    expect((await store.importMap(transfer.map, 'render-imported')).renderSchemeId).toBe('render-imported');
+    expect((await store.importMap({...transfer.map,renderSchemeId:'render-private'})).renderSchemeId).toBeNull();
   });
 
   it('allocates a new ID when an imported map ID already exists', async () => {
