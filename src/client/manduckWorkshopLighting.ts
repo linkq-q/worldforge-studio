@@ -74,10 +74,12 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
     && (emitters.has(o.assetId??'') || /吊灯|顶灯|环灯|悬灯|工灯|pendant|chandelier|ceiling.?light/i.test(o.name))) : [];
   const focus=profile ? visible.filter(o=>profile.focus.test(o.name) && !/灯|lamp|light/i.test(o.name)) : [];
   // Geometry and role tags work for unfamiliar names too.
+  const anchors=new Set((map.assets??[]).filter(a=>a.tags?.includes('role-anchor')).map(a=>a.id));
+  const decorated=new Set(visible.map(o=>o.parentId).filter(Boolean));
   const stock=new Set((map.assets??[]).filter(a=>a.tags?.some(t=>/^carry-(inside|top|seat|under)$/.test(t))).map(a=>a.id));
   // A sparse focus list used to strand all lamps at one end of a large room.
   // Keep its first pick, then distribute the rest over other activity areas.
-  const areas=profile ? [...new Set([...focus,...works,...visible.filter(o=>stock.has(o.assetId??''))])]
+  const areas=profile ? [...new Set([...focus,...works,...visible.filter(o=>stock.has(o.assetId??'') || anchors.has(o.assetId??''))])]
     .filter(o=>!o.parentId && !o.roomOpeningId && o.light!==null && !emitters.has(o.assetId??'')) : works;
   if (!areas.length && profile) areas.push(...visible.filter(o=>!o.parentId && !o.roomOpeningId && o.light!==null));
   const slots=Math.min(sparePoints,Math.max(1,Math.ceil(w*d/210)),5);
@@ -106,7 +108,13 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
       const p=new THREE.Vector3(x,y,z);
       const score=i ? Math.min(...chosen.map(q=>q.distanceToSquared(p))) :
         -((x-cx)**2+(z-cz)**2+(y-floor)**2) + (focused.has(subjects[j]?.id) ? w*w+d*d : 0);
-      const bonus=i===0 && Number.isFinite(covered.get(subjects[j]?.id)) ? 2*(w*w+d*d) : 0;
+      // Prefer an occupied work surface in cover, then an unlit landmark.
+      // Keep a minimum separation, including when a whole bank shares a tag.
+      const subject=subjects[j];
+      const sheltered=i===0 && Number.isFinite(covered.get(subject?.id));
+      const lead=profile && anchors.has(subject?.assetId??'') && (!i || score>=30);
+      const bonus=(w*w+d*d)*((sheltered ? 8 : 0) + (sheltered && decorated.has(subject.id) ? 4 : 0)
+        + (lead ? 2 : 0));
       if (score+bonus>best) {best=score+bonus;index=j}
     });
     if(i && best<30) break;
@@ -155,8 +163,9 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
       // Bound the incident energy on low ceilings and bright work surfaces.
       const top=b ? Math.min(b.max[1],light.position.y) : y;
       const dist=Math.hypot(light.position.x-x,light.position.y-top,light.position.z-z);
-      light.intensity=Math.min(light.intensity,Math.max(6,(light.name==='shelteredWorkLight'?6:3.2)*dist*dist));
+      light.intensity=Math.min(light.intensity,Math.max(6,(light.name==='shelteredWorkLight' ? 7.8 : 3.2)*dist*dist));
     }
+    if (profile && anchors.has(subject?.assetId??'') && !light.name) light.name='activityLight';
     rig.add(light);
   }
   // The asset may be purely visual. Put remaining beams UNDER its shade
@@ -164,27 +173,40 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
   if (profile && pendants.length && spareSpots>0) {
     const pools:THREE.Vector3[]=[];
     const area=areas.filter(o=>o.transform.position[1]<floor+h*.6 && !/灯|lamp|light/i.test(o.name));
+    const free=area.filter(o=>!Number.isFinite(covered.get(o.id)));
+    // Pair actual fittings with useful subjects. A central pendant over an
+    // empty aisle is rarely the best key. A slanted beam lights the front.
+    const aims:THREE.Vector3[]=[];
     for(let i=0;i<spareSpots && pendants.length;i++) {
-      const score=({transform:{position:[x,,z]}}:typeof pendants[number])=>
-        pools.length ? Math.min(...pools.map(p=>(p.x-x)**2+(p.z-z)**2)) : -((cx-x)**2+(cz-z)**2);
-      pendants.sort((a,b)=>score(b)-score(a));
-      if(i && score(pendants[0])<36) break;
-      const [x,y,z]=pendants.shift()!.transform.position;
-      const origin=new THREE.Vector3(x,y-.18,z);
-      pools.push(origin);
-      const target=new THREE.Vector3(x,floor+.85,z);
-      let best=Math.min(6,(y-floor)*.63)**2;
-      for (const {transform:{position:[u,v,w]}} of area) {
-        const gap=(u-x)**2+(w-z)**2;
-        if(gap<best && v<origin.y-2.35) {
-          target.set(u,v+.85,w);
-          best=gap;
+      let best=-Infinity, index=-1;
+      const target=new THREE.Vector3();
+      for (let j=0;j<pendants.length;j++) {
+        const [x,y,z]=pendants[j].transform.position;
+        if (pools.some(p=>(p.x-x)**2+(p.z-z)**2<30)) continue;
+        const rise=y-floor;
+        if (index<0) {index=j;target.set(x,floor+.85,z)}
+        for (const subject of free) {
+          const [u,v,w]=subject.transform.position;
+          const dy=y-v, distance=Math.hypot(u-x,w-z);
+          if (dy<3 || distance>Math.min(12,dy*1.18) || aims.some(p=>(p.x-u)**2+(p.z-w)**2<42)) continue;
+          const height=byId.get(subject.id)?.max[1] ?? v+1;
+          const point=v+THREE.MathUtils.clamp((height-v)*.66,.78,dy*.56);
+          const weight=(anchors.has(subject.assetId??'') ? 8 : 0) + (decorated.has(subject.id) ? 3 : 0)
+            + (focused.has(subject.id) ? 1 : 0) - Math.abs(distance-rise*.54)/rise;
+          if (weight>best) {index=j;best=weight;target.set(u,point,w)}
         }
       }
+      if(index<0) break;
+      const [x,y,z]=pendants.splice(index,1)[0].transform.position;
+      const origin=new THREE.Vector3(x,y-.18,z);
+      pools.push(origin);
+      aims.push(target);
       const distance=origin.distanceTo(target);
-      const reach=THREE.MathUtils.clamp(distance*.66,2.6,7);
-      const beam=new THREE.SpotLight(profile.point,Math.min(870,6.2*distance**2),Math.max(9,distance*1.85),
-        Math.atan2(reach,distance),.84,2);
+      const reach=THREE.MathUtils.clamp(distance*.52,2.6,6.5);
+      const power=(best>5 ? 8.4 : best>0 ? 5.6 : 3.4)*(map.lighting.indoorDaylight ? .6 : 1);
+      const beam=new THREE.SpotLight(profile.point,Math.min(1650,power*distance**2),Math.max(9,distance*1.85),
+        Math.atan2(reach,distance),.82,2);
+      if (!i) beam.name='activityKey';
       beam.position.copy(origin);
       beam.target.position.copy(target);
       rig.add(beam,beam.target);

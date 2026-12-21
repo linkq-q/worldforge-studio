@@ -45,6 +45,36 @@ function view(map: EditableMap) {
   return {rig, camera, points};
 }
 
+it('uses a spare shadow slot on a fitted light over an activity, without overriding a real window',()=>{
+  const map=hall();
+  const item=createMapObject('exhibit','featured');
+  item.transform.position=[-9,0,-7];
+  map.objects.push(item);
+  map.assets!.push({...map.assets![0],id:'featured',light:undefined,tags:['role-anchor']});
+  const spots=(rig:ReturnType<typeof view>['rig'])=>{
+    const result:THREE.SpotLight[]=[];
+    rig.group.traverseVisible(n=>{if(n instanceof THREE.SpotLight && n.castShadow)result.push(n)});
+    return result;
+  };
+  const {rig,camera}=view(map);
+  expect(spots(rig)).toHaveLength(1);
+  const key=spots(rig)[0];
+  expect(key.target.position.x).toBeCloseTo(-9);
+  expect(key.target.position.z).toBeCloseTo(-7);
+  expect(key.position.y).toBeLessThan(11);
+  rig.setQuality(.1);
+  rig.update(camera);
+  expect(spots(rig)).toHaveLength(0);
+  rig.setQuality(1);
+  rig.setSoloObjectId(map.objects[0].id);
+  rig.update(camera);
+  expect(spots(rig)).toHaveLength(0);
+  map.room!.openings=[{kind:'window',wall:'west',offset:-3,width:5,height:3,bottom:3,id:'w'}];
+  const withWindow=spots(view(map).rig);
+  expect(withWindow).toHaveLength(1);
+  expect(withWindow[0].name).toBe('mapWindowLight');
+});
+
 it('keeps two separated work surfaces lit when decorative lanterns would consume the whole budget', () => {
   const {points} = view(hall());
   expect(points()).toHaveLength(6);

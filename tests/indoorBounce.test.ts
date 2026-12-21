@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {expect,it,vi} from 'vitest';
-import {createEmptyMap,createMapObject,type MapAsset} from '../src/shared/map';
+import {createEmptyMap,createMapObject,createMapObjectLight,type MapAsset} from '../src/shared/map';
 import {normalizeMapFoundation} from '../src/shared/mapFoundation';
 import {workshopLighting} from '../src/client/manduckWorkshopLighting';
 import {buildIndoorBounce} from '../src/client/indoorBounce';
@@ -27,6 +27,50 @@ function sample(tex:THREE.Data3DTexture,x:number,y:number,z:number) {
   const i=Math.round((x/60+.5)*(w-1))+w*(Math.round(y/13.5*(h-1))+h*Math.round((z/28.32+.5)*(d-1)));
   return [...(data as Uint8Array).slice(i*4,i*4+4)];
 }
+
+it('reduces the ambient wash far from a real opening, even without pendant lights',()=>{
+  const {map,root}=room();
+  map.lighting.indoorDaylight=true;
+  map.objects=[];
+  map.room!.openings=[{id:'window',kind:'window',wall:'west',bottom:2,width:5,height:4,offset:6}];
+  const rig=buildIndoorBounce(map,root)!;
+  expect(rig).toBeDefined();
+  expect(sample(rig.texture,-26,4,6)[3]).toBeGreaterThan(sample(rig.texture,26,4,6)[3]+60);
+  expect(sample(rig.texture,-26,4,6)[3]).toBeGreaterThan(sample(rig.texture,-26,4,-9)[3]+30);
+  rig.dispose();
+});
+
+it('does not attenuate a hand-lit room that still has inherited fixtures',()=>{
+  const {map,root}=room();
+  const custom=createMapObject('manual');
+  custom.light=createMapObjectLight('point');
+  map.objects.push(custom);
+  expect(buildIndoorBounce(map,root)).toBeUndefined();
+});
+
+it('lights the occupied bay and gives the other slot to a distant activity anchor',()=>{
+  const {map,lamp}=room();
+  lamp.transform.position=[0,11,0];
+  map.assets!.push({...map.assets![0],id:'unit',name:'unit',tags:['carry-top'],light:undefined},
+    {...map.assets![0],id:'lead',name:'lead',tags:['role-anchor'],light:undefined});
+  const deck=createMapObject('bridge');
+  deck.foundation=normalizeMapFoundation({shape:'rounded-rectangle',width:16,depth:6,top:'level',support:'deck',thickness:.4,posts:'none'})!;
+  deck.transform.position=[7,4,0];
+  const bare=createMapObject('a','unit'), busy=createMapObject('b','unit');
+  bare.transform.position=[2,0,0];
+  busy.transform.position=[11,0,0];
+  const item=createMapObject('c','unit');
+  item.parentId=busy.id;
+  const anchor=createMapObject('d','lead'), other=createMapObject('e','unit');
+  anchor.transform.position=[-5,0,-9];
+  other.transform.position=[-26,0,2];
+  map.objects.push(deck,bare,busy,item,other,anchor);
+  const lights=workshopLighting(map,2,0)!.children.filter(l=>l instanceof THREE.PointLight);
+  expect(lights).toHaveLength(2);
+  expect(lights[0].position.x).toBeGreaterThan(9);
+  expect(lights[0].name).toBe('shelteredWorkLight');
+  expect(lights[1].position.z).toBeLessThan(-4);
+});
 
 it('keeps light at each actual fixture, across instancing and camera changes',()=>{
   const {map,lamp,root,material}=room();

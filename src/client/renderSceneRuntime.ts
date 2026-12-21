@@ -624,7 +624,7 @@ export function applyRenderScheme(targets: RenderSchemeTargets, scheme: RenderSc
     configureRendererOutput(renderer, applySceneLightingContext(targets, 'noon', 1));
     // ACES crushes very dark lacquer and the inside of a cabinet. Only bend
     // the toe of the response, leaving whites and specular highlights alone.
-    adapter.applyColorGrade(key || daylight ? { recipe: 'neutral', shadowLift:.018 } : { recipe: 'neutral' });
+    adapter.applyColorGrade(key || daylight ? { recipe: 'neutral', shadowLift:.006 } : { recipe: 'neutral' });
     adapter.applyPostQuality(roomPostQuality(!!(key || daylight), targets.getAdaptiveQuality?.() ?? 1));
     adapter.applyUnderwater({
       mode: targets.map?.world || targets.map?.waterBodies.length ? 'clear' : 'off',

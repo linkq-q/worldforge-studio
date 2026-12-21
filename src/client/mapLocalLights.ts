@@ -116,6 +116,14 @@ export function buildMapLocalLights(
           occupied.push(fill.position);
           continue;
         }
+        if (fill.name==='activityLight') {
+          // Preserve a broad cross-light for the face of a tall landmark.
+          fill.intensity=4.4;
+          fill.decay=.48;
+          fill.distance=9;
+          occupied.push(fill.position);
+          continue;
+        }
         fill.intensity = 1.7;
         fill.distance = 6;
         fill.decay = 0.25;
@@ -145,6 +153,9 @@ export function buildMapLocalLights(
     return light;
   });
   if(workshop) group.add(workshop);
+  const activityKey=automaticRoom && !spotCandidates.length
+    ? workshop?.children.find((o):o is THREE.SpotLight=>o instanceof THREE.SpotLight && o.name==='activityKey')
+    : undefined;
   const windowLights = buildWindowLights(map);
   group.add(windowLights.group);
   const indirectProbe = buildInteriorIndirectProbe(map, candidates);
@@ -234,6 +245,8 @@ export function buildMapLocalLights(
         && !soloObjectId
         && windowLights.count > 0;
       windowLights.setKeyShadow(windowOwnsKeyShadow);
+      if (activityKey) configureIndoorKeyShadow(activityKey,!windowOwnsKeyShadow &&
+        !soloObjectId && !aggregateLighting && quality>=KEY_SHADOW_QUALITY_THRESHOLD);
       // Keep the parent active so camera movement never changes Three's compiled light count.
       group.visible = true;
       pointLights.forEach((light, index) => {

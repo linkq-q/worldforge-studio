@@ -16,6 +16,8 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
   groups?: ReadonlyMap<string, THREE.Group>) {
   const room = map.room, daylight = !!indoorDaylight(map);
   if (!room || !(daylight || indoorKey(map))) return;
+  // A mixed room may use a hand-aimed light on the dark side. Do not mask it.
+  if (map.objects.some(o => o.visible && o.light?.enabled)) return;
   const assets = new Map((map.assets ?? []).map(a => [a.id,a]));
   const objects = map.objects.filter(o => o.visible && !o.parentId && !o.behavior?.animation);
   const lamps = objects.flatMap(object => {
@@ -25,10 +27,21 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
   });
   // An exceptionally crowded ceiling should not turn into a large bake or
   // illuminate only the first half of a room.
-  if (!lamps.length || lamps.length > 64) return;
+  if ((!lamps.length && !daylight) || lamps.length > 64) return;
   const decks = objects.filter(o => o.foundation?.support==='deck' && o.foundation.top==='level');
   const sources = new Set([...decks,...lamps.map(l => l.object)].map(o => o.id));
   const [w,h,d] = room.size, [cx,fy,cz] = room.position;
+  // Approximate how much sky a point can see through the side walls. Only
+  // indirect light uses this. The real shadow map still cuts out the sun.
+  const openings = daylight ? room.openings.filter(o=>o.kind==='window').map(o=>{
+    const northSouth=o.wall==='north' || o.wall==='south';
+    return {
+      x:cx+(northSouth ? o.offset : o.wall==='east' ? w/2 : -w/2),
+      y:fy+o.bottom+o.height/2,
+      z:cz+(!northSouth ? o.offset : o.wall==='north' ? -d/2 : d/2),
+      area:o.width*o.height
+    };
+  }) : [];
   const origin = new THREE.Vector3(cx-w/2,fy,cz-d/2);
   const nx = clamp(Math.ceil(w/.72)+1,6,100), ny = clamp(Math.ceil(h/.72)+1,6,24),
     nz = clamp(Math.ceil(d/.72)+1,6,100);
@@ -70,6 +83,7 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
       for (const {x:px,z:pz,c,s,bottom,ring} of slabs) {
         if (bottom>deck && pointInPolygon(c*(x-px)-s*(z-pz),s*(x-px)+c*(z-pz),ring)) deck=bottom;
       }
+      const sky=openings.map(v=>({y:v.y,area:v.area,r2:sq(v.x-x)+sq(v.z-z)}));
       const nearby=lights.flatMap(({v,overhead,radius,power,color,aim})=>{
         const r2=sq(x-v.x)+sq(z-v.z);
         return aim || r2<radius*radius ? [{r2,x:x-v.x,z:z-v.z,y:v.y,overhead,radius,power,color,aim}]:[];
@@ -87,9 +101,12 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
             if (light.aim.y>=-.45) continue;
             offset=sq(light.x+dy*light.aim.x/light.aim.y)+sq(light.z+dy*light.aim.z/light.aim.y);
           }
+          // Soften overlapping fixture footprints. The live spotlights supply
+          // the tight beam, the baked part only fills the neighbouring faces.
           const cone=light.overhead && dy>0
-            ? sq(Math.max(0,1-offset/sq(Math.min(light.radius,2+dy*.39))))*light.power : 0;
-          const spill=strength*1.5+cone*.235;
+            ? sq(Math.max(0,1-offset/sq(Math.min(light.radius*1.27,2+dy*.62))))*light.power : 0;
+          const lampShade=light.overhead && dy<0 ? .52 : 1;
+          const spill=strength*1.5*lampShade+cone*(daylight ? .068 : .145)*Math.min(1,5/Math.max(1,dy));
           red+=spill*light.color.r;
           green+=spill*light.color.g;
           blue+=spill*light.color.b;
@@ -99,8 +116,16 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
         rgba[i]=Math.min(255,red*255);
         rgba[i+1]=Math.min(255,green*255);
         rgba[i+2]=Math.min(255,blue*255);
-        const base=daylight ? (below ? .63 : .95) : .34;
-        rgba[i+3]=255*Math.min(1,base+strongest*.73);
+        let access=below ? .23 : .35;
+        if (daylight) {
+          let area=0;
+          for (const p of sky) {
+            if (below && p.y>deck) continue;
+            area+=p.area/(p.area+p.r2+sq(p.y-y));
+          }
+          access=(below ? .18 : .26)+.55*Math.min(1,area*.95);
+        }
+        rgba[i+3]=255*Math.min(1,access+strongest*(daylight ? .1 : .48));
       }
     }
     texture.needsUpdate=true;
@@ -130,14 +155,14 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
         vec4 wfSpill=texture(wfRoomSpill,(wfRoomUv*(wfRoomGrid-1.0)+0.5)/wfRoomGrid);
         vec3 wfRoomN=inverseTransformDirection(geometryNormal,viewMatrix);
         float wfAccess=mix(1.0,wfSpill.a,wfRoomMix);
-        reflectedLight.directDiffuse*=wfAccess;
+        ${daylight ? '' : 'reflectedLight.directDiffuse*=mix(.36,1.,wfAccess);'}
         #if defined(RE_IndirectDiffuse)
-          float wfAmbient=mix(.4,1.,wfAccess);
+          float wfAmbient=mix(${daylight ? '.07' : '.36'},1.,wfAccess);
           irradiance=irradiance*wfAmbient+wfSpill.rgb*wfRoomMix*(5.6+1.6*wfRoomN.y);
           iblIrradiance*=wfAmbient;
         #endif
         #include <lights_fragment_end>`);
-    },{order:280,cacheKey:()=>PATCH});
+    },{order:280,cacheKey:()=>PATCH+(daylight ? '-day' : '-fixture')});
   }
   return {
     texture,
