@@ -98,3 +98,30 @@ it('never guesses on rotated pivots, coloured structural parts, broken bodies or
   for (const m of [rotated, painted, damaged])
     expect(() => guardManduckModel(m, dims)).toThrow('map_asset_generation_failed:');
 });
+
+it('preserves a thin corner panel when the modelling service quantizes one side to zero', () => {
+  const source = {
+    _meta: { semanticSnapshot: { old: true }, ai: true },
+    nodes: [
+      {id:'screen', _obb:{ stale:true }},
+      box('body', .35, .28, .15),
+      box('seed', 0, .001, .01),
+      box('dial', .03, .001, 0),
+      box('flat', .02, 0, .04),
+      box('tiny', .0007, .001, .01),
+      {...box('other', .05, .01, 0), mesh: {type:'wedge',params:{width:.05,height:.01,depth:0}}}
+    ]
+  };
+  const before = structuredClone(source);
+  const result = guardManduckModel(source, [.35, .28, .15]);
+  const final = result.modelJson as typeof source;
+  expect(result.thinBoxes).toEqual(['seed','dial','flat']);
+  expect(result.omitted).toEqual([]);
+  expect(final.nodes[2]).toMatchObject({mesh:{params:{width:.0025,height:.001,depth:.01}}});
+  expect(final.nodes[3]).toMatchObject({mesh:{params:{width:.03,height:.001,depth:.0025}}});
+  expect(final.nodes[4]).toMatchObject({mesh:{params:{width:.02,height:.0025,depth:.04}}});
+  expect(final.nodes.slice(-2)).toEqual(source.nodes.slice(-2));
+  expect(final.nodes[0]).not.toHaveProperty('_obb');
+  expect(final._meta).toEqual({ai:true,thinBoxes:['seed','dial','flat']});
+  expect(source).toEqual(before);
+});

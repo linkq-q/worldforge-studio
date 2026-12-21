@@ -7,7 +7,7 @@ import { getMandalaMaterial, materialCatalogBrief } from '../shared/mandalaMater
 import { generateModel, isConnectionFailure, mountModel, replayModel } from './modelApi';
 import { generateMapAssetWithRetry } from './mapAssetGenerationRetry';
 import { recordGenerationTrace } from './generationTrace';
-import { guardManduckModel } from './manduckModelEnvelope';
+import { guardManduckModel, RETAINED_PANEL_METRES } from './manduckModelEnvelope';
 import type { MapStore } from './mapStore';
 import type { MapAgentOptions } from './mapAi';
 
@@ -85,8 +85,11 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
     }
     if (request.plannedDimensions && !request.mountOnAssetId) {
       const checked = guardManduckModel(generatedModelJson, request.plannedDimensions);
+      generatedModelJson = checked.modelJson;
+      if (checked.thinBoxes.length) {
+        recordGenerationTrace('asset.thin-panels', { name: request.name, ids: checked.thinBoxes, metres: RETAINED_PANEL_METRES });
+      }
       if (checked.omitted.length) {
-        generatedModelJson = checked.modelJson;
         recordGenerationTrace('asset.invalid-boxes', { name: request.name, omitted: checked.omitted });
         report({ status: 'running', detail: '主体尺寸正常，已隔离异常装饰 ' + checked.omitted.join('、') });
       }

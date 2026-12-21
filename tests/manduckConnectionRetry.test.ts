@@ -95,3 +95,22 @@ it('keeps multicolour props in new manduck drafts when a swatch would flatten ev
   }
   expect(result.slice(2)).toEqual(nodes.slice(2));
 });
+
+it('keeps rounded edges smaller than a centimetre before saving a planned asset, with no second request', async () => {
+  const nodes = [
+    {id:'body',mesh:{type:'box',params:{width:.32,height:.27,depth:.16}}},
+    {id:'detail',mesh:{type:'box',params:{width:0,height:.002,depth:.01}}}
+  ];
+  const saved = vi.fn(async input=>input.modelJson);
+  const fetcher = vi.fn(async()=>stream(JSON.stringify({stage:'result',modelJson:{nodes}})));
+  vi.stubGlobal('fetch',fetcher);
+  const create = createMapAssetGenerator({saveAsset:saved} as unknown as MapStore,createEmptyMap('test'),[],'gpt',null,new AbortController().signal,true);
+  const request = {name:'摆件',prompt:'engraved edge',mode:'voxel' as const,tags:[]};
+  await create({...request,plannedDimensions:[.32,.27,.16]},()=>{});
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const visibleWidth = saved.mock.calls[0][0].modelJson.nodes[1].mesh.params.width || 1;
+  expect(visibleWidth).toBeGreaterThan(0);
+  expect(visibleWidth).toBeLessThan(.005);
+  await create(request,()=>{});
+  expect(saved.mock.calls[1][0].modelJson.nodes).toEqual(nodes);
+});

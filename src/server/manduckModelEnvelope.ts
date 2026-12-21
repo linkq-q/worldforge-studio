@@ -38,15 +38,39 @@ function foldPivots(nodes: Part[], axes: Map<string, number>) {
   return true;
 }
 
+export const RETAINED_PANEL_METRES = .0025;
+
+// The corner-based box builder rounds widths and depths to 1 cm. A positive
+// sub-5 mm panel can reach us as zero, which the mesh template reads as 1 m.
+// Keep valid measurements verbatim. Use the midpoint of the lost interval
+// only for an isolated zero axis on a new, planned box.
+function retainThinPanels(model: { nodes?: Part[]; _meta?: Record<string, unknown> }, thinBoxes: string[]) {
+  if (!model.nodes) return model;
+  const sides = ['width', 'height', 'depth'];
+  const nodes = model.nodes.map(node => {
+    const mesh = node.mesh, params = mesh?.params;
+    if (mesh?.type !== 'box' || !params) return node;
+    const axis = sides.find(key => params[key] === 0);
+    if (!axis || !sides.every(key => key === axis || (Number.isFinite(params[key]) && params[key] > 0))) return node;
+    thinBoxes.push(node.id);
+    return { ...node, mesh: { ...mesh, params: { ...params, [axis]: RETAINED_PANEL_METRES } } };
+  });
+  if (!thinBoxes.length) return model;
+  const { semanticSnapshot, ...meta } = model._meta ?? {};
+  return { ...model, nodes: nodes.map(({ _obb, ...node }) => node), _meta: { ...meta, thinBoxes } };
+}
+
 // A missing box argument can shift a packed RGB color into a length. Only
 // quarantine isolated leaves when the remaining model matches all three axes.
 export function guardManduckModel(modelJson: unknown, expected: readonly number[]) {
-  const original = { modelJson, omitted: [] as string[] };
+  const thinBoxes: string[] = [];
+  const original = { modelJson, omitted: [] as string[], thinBoxes };
   const model = modelJson as { nodes?: Part[]; _meta?: Record<string, unknown> } | null;
   if (!Array.isArray(model?.nodes) || expected.length !== 3 || !expected.every((v) => Number.isFinite(v) && v > 0))
     return original;
   const actual = sizes(model);
-  if (actual.every((v, i) => Number.isFinite(v) && v <= Math.max(1000, expected[i] * 100))) return original;
+  if (actual.every((v, i) => Number.isFinite(v) && v <= Math.max(1000, expected[i] * 100)))
+    return { ...original, modelJson: retainThinPanels(model, thinBoxes) };
 
   const parents = new Set(model.nodes.map((n) => n.parent));
   const meshes = model.nodes.filter((n) => n.mesh);
@@ -81,7 +105,7 @@ export function guardManduckModel(modelJson: unknown, expected: readonly number[
     const omitted = bad.map((n) => n.id);
     const cleaned = { ...model, nodes, _meta: { ...meta, omittedInvalidBoxes: omitted } };
     if (foldPivots(nodes, axes) && sizes(cleaned).every((v, i) => Math.abs(v / expected[i] - 1) <= 0.05))
-      return { modelJson: cleaned, omitted };
+      return { modelJson: retainThinPanels(cleaned, thinBoxes), omitted, thinBoxes };
   }
   throw new Error('map_asset_generation_failed:模型尺寸异常，无法确认主体完整，已隔离该资产');
 }
