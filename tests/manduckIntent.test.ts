@@ -74,10 +74,11 @@ it('keeps explicit negative furnishing lists in indoor prompts without excusing 
   for (const positive of ['非地毯，但另加墙纸。','不是墙纸而是地毯。','非地毯材质的地毯']) {
     expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
   }
-  for (const exclusion of ['柜台本体不带人物、不带背景墙、不带地毯。','立柜，无附件、不含墙纸。','四联绒椅，无地台、地毯和人。','魔术师，脚下没有底板、地毯、台座或其他场景。','展架。无底座、墙纸或地毯。']) {
+  for (const exclusion of ['柜台本体不带人物、不带背景墙、不带地毯。','立柜，无附件、不含墙纸。','四联绒椅，无地台、地毯和人。','魔术师，脚下没有底板、地毯、台座或其他场景。','展架。无底座、墙纸或地毯。',
+    '示范桌，中央和前侧保持开阔，不造背景墙、顶棚、文字或独立地毯。','茶台。不做配套墙纸及独立地毯。']) {
     expect(run(exclusion)[0].prompt).toContain(exclusion);
   }
-  for (const positive of ['柜台，不带背景墙、地毯加厚。','柜台不带人物、不带背景墙、另配地毯。','无边框的地毯','无底板、添加墙纸。','无地毯但有墙纸。','无底板、地毯和人，另加一块地毯。','无靠背座椅配地毯']) {
+  for (const positive of ['柜台，不带背景墙、地毯加厚。','柜台不带人物、不带背景墙、另配地毯。','无边框的地毯','无底板、添加墙纸。','无地毯但有墙纸。','无底板、地毯和人，另加一块地毯。','无靠背座椅配地毯','不造背景墙，但另配独立地毯。','不做顶棚、改铺地毯。','不造人物或独立地毯，仍需要墙纸。']) {
     expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
   }
   const kit='鼓组，底部不带地毯，鼓皮无品牌。';

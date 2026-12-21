@@ -256,11 +256,11 @@ function indoorPromptForCheck(prompt: string): string {
         return boundary + nouns.filter(s=>!/^(?:floor slab|carpet|rug|room shell|wallpaper)$/i.test(s)).join(', ');
       })
     .replace(/(^|[.,;!?\n])\s*no\s+(?:floor slab|carpet|rug|room shell|wallpaper)(?=\s*(?:[.,;!?\n]|$))/gi, '$1')
-    .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有|不铺设|不铺|不要铺设|不要铺|无)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
+    .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有|不铺设|不铺|不要铺设|不要铺|不造|不做|不制作|无)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
       (clause: string, boundary: string, list: string) => {
-        const nouns = list.split(/、|或|以及|和/).map(word => word.trim());
+        const nouns = list.split(/、|或|以及|及|和/).map(word => word.trim());
         if (!nouns.every(noun => /^[\u4e00-\u9fff]{1,12}$/.test(noun) && !/但|再|而|生成|铺|需要|放置|加入|添加|改为|带有/.test(noun))) return clause;
-        return boundary + nouns.filter(noun => !/^(?:房间外壳|地毯|墙纸|地板饰面|墙面饰面|天花饰面)$/.test(noun)).join('、');
+        return boundary + nouns.filter(noun => !/^(?:独立|配套)?(?:房间外壳|地毯|墙纸|地板饰面|墙面饰面|天花饰面)$/.test(noun)).join('、');
       });
 }
 
