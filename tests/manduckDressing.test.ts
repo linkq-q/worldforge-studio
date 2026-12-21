@@ -14,6 +14,8 @@ import {
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { fillSurfaces, shuffleDressing, isAutomaticDetail, type DressingPlan } from '../src/shared/mapDressing';
 import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
+import { seatingBlock } from '../src/server/manduckSeating';
+import { bindDressing } from '../src/server/manduckDressing';
 
 function asset(id: string, parts: number[][], tags: string[] = []): MapAsset {
   return {
@@ -336,6 +338,36 @@ it('gives standing performers a little room to turn while real seats and untagge
   const seats=run(['role-seat','carry-seat'],42);
   expect(new Set(seats.angles).size).toBe(1);
   expect(seats.hats).toHaveLength(0);
+});
+
+it('resolves a seat request on a real dual-surface seat but never on the adjacent cabinet', () => {
+  const chair=asset('chair',[[0,0,0,1.5,.6,.9],[0,.6,-.4,1.5,1,.1]],['role-seat','carry-top','carry-inside']);
+  const cabinet=asset('cabinet',[[0,0,0,1.5,.6,.9]],['role-host','carry-top','carry-inside']);
+  const group = [chair,cabinet,assets.find(x=>x.id==='a')!];
+  const hosts = group.slice(0,2).map(a=>({assetId:a.id,referenceId:'object-'+a.id,designGroupId:'hall'}));
+  const run=(at:'seat'|'inside')=>bindDressing(hosts.map(p=>({host:p.assetId,at,items:['a']})),hosts,
+    id=>group.find(a=>a.id===id),()=>{},true);
+  expect(run('seat').map(p=>p.hosts)).toEqual([['object-chair']]);
+  expect(run('inside')).toHaveLength(2);
+  const room=hall('chair');
+  room.objects[0].id='object-chair';
+  room.assets=group;
+  const [child]=fillSurfaces(room,run('seat'),1,6);
+  expect(child.transform.position[1]).toBeCloseTo(.6);
+});
+
+it('completes requested counts in full-width halls with a shorter centred end row, preserving the main aisle', () => {
+  const z = {id:'audience',name:'听众',x:0,z:0,y:0,width:16,depth:10.55,cover:.25,target:[24,14,0] as [number,number,number]};
+  const run=()=>seatingBlock(z,[1.32,1.35,1.18],28,{rowX:true,sign:1,toward:-12},()=>true,()=>true)!;
+  const group=run();
+  expect(group.seats).toHaveLength(28);
+  expect(group.work).toHaveLength(28);
+  for (const b of group.seats) {
+    expect(Math.abs(b.x) - b.dx).toBeGreaterThanOrEqual(.79);
+    expect(group.seats.some(t=>t.x===-b.x&&t.z===b.z)).toBe(true);
+    expect(Math.abs(b.z) + b.dz).toBeLessThan(z.depth/2);
+  }
+  expect(group).toEqual(run());
 });
 
 it('keeps automatic props movable after importing new asset ids, excluding manual edits', async () => {

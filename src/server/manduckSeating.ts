@@ -52,10 +52,13 @@ export function seatingBlock(
       const axis = (w + aisle) / 2;
       const lanes = Array.from({ length: 4 }, (_, i) => axis + i * (w + gap)).filter((u) => u <= span / 2);
       if (!lanes.length) continue;
-      const scan = Math.min(130, Math.ceil((far - near) / 0.25));
+      // Make the row pitch an exact multiple of the search step. Rounding
+      // each next row up independently can cost a whole rank in a tight hall.
+      const step = Math.max(stride / Math.ceil(stride / .25), (far - near) / 130);
+      const scan = Math.min(130, Math.ceil((far - near) / step));
       const slots = [];
       for (let j = 0; j <= scan; j++) {
-        const v = near + ((far - near) * j) / scan;
+        const v = Math.min(far, near + step * j);
         if (v - sign * toward < d / 2 + 1.22) continue;
         const pairs = [];
         for (const u of lanes) {
@@ -100,7 +103,9 @@ export function seatingBlock(
             slots.filter((s) => s.v <= rows[0].v - stride + 1e-6).at(-1),
             slots.find((s) => s.v >= rows.at(-1)!.v + stride - 1e-6)
           ]
-            .filter((s) => s && s.pairs.length < n)
+            // A short final row can be a quantity constraint as well
+            // as an architectural constraint. Keep it centred either way.
+            .filter((s) => s && (s.pairs.length < n || spare < n))
             .sort((a, b) => b!.pairs.length - a!.pairs.length);
           if (!ends.length) continue;
           const extended = columns.map((c) => ({ u: c.u, seats: c.seats.slice(), work: c.work.slice() }));

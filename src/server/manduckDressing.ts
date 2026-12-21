@@ -44,6 +44,10 @@ export function surfaceFor(model: Source, at?: Slot): Slot | undefined {
   if (tags.includes('wall-mounted') || tags.includes('no-carry') || vehicle(model.name)) return;
   const offered = slots.filter((k) => tags.includes('carry-' + k));
   if (at === 'head' && !offered.includes('head')) return;
+  // A single seat can also offer an inset and an upper ledge. Keep the
+  // planner's seated-height constraint and verify the physical pad below.
+  if (at === 'seat' && assetSpatialRole(model) === 'seat' &&
+      offered.includes('top') && offered.includes('inside')) return 'seat';
   if (at !== undefined) return slots.includes(at) && (!offered.length || offered.includes(at)) ? at : undefined;
   return offered[0] ?? (assetSpatialRole(model) === 'seat' ? 'seat' : 'top');
 }
