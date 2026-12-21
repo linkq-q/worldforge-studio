@@ -661,6 +661,12 @@ export function shuffleDressing(map: EditableMap, seed: number) {
     const order = shuffle(groups.get(key(info))?.hosts ?? info.hosts, draw)
       .map(id => ({id, cost:mix.cost(id,item.id,o.id) + (counts.get(id) ?? 0)}))
       .sort((a,b) => a.cost - b.cost);
+    // Equal exteriors may have different shelf contents. A sampled group can
+    // contain no compatible interior. Try a new spot on the original shelf
+    // last, still checking its reserved gap, neighbours and other children.
+    if (prev.assetId && assets.get(prev.assetId)?.tags?.includes('stocked') &&
+        info.hosts.includes(prev.id) && !order.some(entry => entry.id === prev.id))
+      order.push({id:prev.id, cost:Infinity});
     const leave = mix.canLeave(o);
     for (const {id} of order) {
       if (id !== prev.id && (!leave || (!counts.get(id) && (counts.get(prev.id) ?? 0) > 1 &&

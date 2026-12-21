@@ -144,3 +144,21 @@ it('offers a loose companion at a usable default scale and keeps specific ingred
     }
   }
 });
+
+it('redraws extras on their original display when the sampled neighbour has a different interior',async()=>{
+  const map=await shelves(741);
+  // The four frames match, but collision geometry and visible gaps differ.
+  // A reroll may exclude one of the currently dressed shelves.
+  const children=map.objects.filter(isAutomaticDetail);
+  const parents=new Set(children.map(c=>c.parentId));
+  expect(parents.size).toBeGreaterThan(1);
+  for (const seed of [1,65171,874012,2997746,9644184,123456789]) {
+    const moved=shuffleDressing(map,seed);
+    const byId=new Map(moved.map(o=>[o.id,o]));
+    for(const id of parents){
+      const group=children.filter(c=>c.parentId===id);
+      expect(group.some(c=>JSON.stringify(byId.get(c.id)?.transform)!==JSON.stringify(c.transform)),String(seed)).toBe(true);
+      expect(group.every(c=>byId.get(c.id)?.parentId===id)).toBe(true);
+    }
+  }
+},15000);
