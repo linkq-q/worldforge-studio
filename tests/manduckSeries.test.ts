@@ -559,6 +559,26 @@ it('only admits a complete supported arc with its work strips, regardless of sta
   expect(fanBlock(zone,[2,1,1],3,target,clear,()=>true)).toBeUndefined();
 });
 
+it('opens a broad bank around crossing aisles without narrowing a route or losing the focal point',()=>{
+  const zone:ManduckZone={id:'bank',name:'听众区',x:0,z:.84,y:0,width:32,depth:14,target:[32,20,0],cover:.25};
+  const focus:[number,number]=[0,-7.65];
+  const legal=({x,z,dx,dz}:FloorBox,_h:number,work:boolean)=>
+    Math.abs(x)+dx<=16 && Math.abs(z-.84)+dz<=7 &&
+    (work || (Math.abs(x)>=dx+.9 && !crossesFloorBox(x,z,dx+1.05,dz+1.05,[-23,0],[0,.8])
+      && !crossesFloorBox(x,z,dx+1.05,dz+1.05,[0,.8],[23,0])));
+  const bank=fanBlock(zone,[3.2,1.03,1.4],20,focus,legal,()=>true)!;
+  expect(bank.seats.length).toBeGreaterThanOrEqual(10);
+  expect(bank.seats.length).toBeLessThanOrEqual(20);
+  expect(bank.work.length).toBe(bank.seats.length);
+  expect(bank.seats.some(s=>Math.abs(s.x)>6)).toBe(true);
+  for(const s of bank.seats){
+    expect(legal(s,1.03,false)).toBe(true);
+    expect(s.yaw).toBeCloseTo(Math.atan2(focus[0]-s.x,focus[1]-s.z));
+    for(const t of [...bank.seats,...bank.work]) if(s!==t)
+      expect(Math.abs(s.x-t.x)>=s.dx+t.dx || Math.abs(s.z-t.z)>=s.dz+t.dz).toBe(true);
+  }
+});
+
 // A real side bank had a corridor both across the hall and along its centre.
 // A fixed bisector only gave the opposite bank an arc.
 it('turns a whole fan around its focus when the crossing aisles cut one wing',()=>{

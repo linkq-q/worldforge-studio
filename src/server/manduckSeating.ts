@@ -202,25 +202,33 @@ export function fanBlock(
   type Arc = {seats:(FloorBox & {yaw:number})[];work:FloorBox[];rows:number;columns:number};
   const proposals:Arc[]=[];
   const overlap=(a:FloorBox,b:FloorBox,pad=0)=>Math.abs(a.x-b.x)<a.dx+b.dx+pad && Math.abs(a.z-b.z)<a.dz+b.dz+pad;
-  for (const turn of [0,.25,-.25,.5,-.5,.75,-.75,1,-1]) {
+  // A cross aisle can cut off both ends of every circular row in a wide
+  // room. Try a shallower ellipse in that case, opening both wings in pairs.
+  // Curvature changes the centres only. Each seat still faces the real focus.
+  const profiles = [
+    {bend:1, turns:[0,.25,-.25,.5,-.5,.75,-.75,1,-1]},
+    {bend:.3, turns:[0,.5,-.5]}
+  ];
+  search: for (const {bend,turns} of profiles) for (const turn of turns) {
+    const tapered=bend<1;
     const angle=bearing+turn*spread;
     const ux=Math.sin(angle), uz=Math.cos(angle);
     const alongZ=Math.abs(uz)>=Math.abs(ux);
     const half=(alongZ ? zone.depth : zone.width)/2;
     const breadth=alongZ ? zone.width : zone.depth;
     const sign=Math.sign(alongZ ? uz : ux);
-    const columns=Math.min(5,Math.floor(limit/4),Math.floor(breadth/(2*w)));
+    const columns=Math.min(5,Math.floor(tapered ? (limit-2)/2 : limit/4),Math.floor(breadth/(2*w)));
     const step=Math.max(.32,2*half/100);
     for (let n=columns;n>0;n--) for (const aisle of [2,3.2,4.6]) {
       const seats:Arc['seats']=[], work:FloorBox[]=[];
-      const cap=Math.min(9,Math.floor(limit/(2*n)));
-      let rows=0;
-      for (let r=Math.max(2,distance-half);r<=distance+half && rows<cap;r+=step) {
+      const cap=tapered ? 9 : Math.min(9,Math.floor(limit/(2*n)));
+      let rows=0,widest=0;
+      for (let r=Math.max(2,distance-half);r<=distance+half && rows<cap && seats.length+2<=limit;r+=step) {
         const start=seats.length;
-        for (let i=0;i<2*n;i++) {
+        for (let i=0;i<2*n && seats.length<limit;i++) {
           const u=(i%2===0?1:-1)*((w+aisle)/2+Math.floor(i/2)*(w+Math.min(1.25,.24+d*.57)));
-          if (Math.abs(u)>.78*r) break;
-          const v=Math.sqrt(r*r-u*u);
+          if (Math.abs(u)>(tapered ? 1.24 : .78)*r) break;
+          const v=Math.sqrt(r*r-bend*u*u);
           const x=fx-ux*v+uz*u, z=fz-uz*v-ux*u;
           const yaw=Math.atan2(fx-x,fz-z), a=Math.abs(Math.cos(yaw)), b=Math.abs(Math.sin(yaw));
           const dx=(a*w+b*d)/2, dz=(a*d+b*w)/2;
@@ -235,16 +243,17 @@ export function fanBlock(
           seats.push(body);
           work.push(front);
         }
-        if (seats.length-start!==2*n) {
-          seats.length=work.length=start;
-          continue;
-        }
+        const pairs=Math.floor((seats.length-start)/2);
+        const accepted=tapered || pairs===n ? pairs*2 : 0;
+        seats.length=work.length=start+accepted;
+        if (!accepted) continue;
+        widest=Math.max(widest,accepted);
         rows++;
         r+=d+1.2-step;
       }
-      if (rows) proposals.push({seats,work,rows,columns:2*n});
+      if (rows && (!tapered || rows>=2)) proposals.push({seats,work,rows,columns:widest});
     }
-    if (!turn && proposals.some(p=>p.rows>=2 && p.seats.length>=limit*.7)) break;
+    if (!turn && proposals.some(p=>p.rows>=2 && p.seats.length>=limit*.7)) break search;
   }
   // An intervening aisle can split the radial rows. A whole additional row
   // may fit on its far side. Preserve the seat pitch, approach and focal point.
