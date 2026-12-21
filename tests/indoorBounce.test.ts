@@ -104,6 +104,49 @@ it('keeps light at each actual fixture, across instancing and camera changes',()
   expect(dispose).toHaveBeenCalledOnce();
 });
 
+it('keeps a local pool of light under a high pendant without lifting the entire floor',()=>{
+  const {map,root,lamp}=room();
+  lamp.transform.position=[0,11,0];
+  const rig=buildIndoorBounce(map,root)!;
+  const [warm]=sample(rig.texture,0,1,0);
+  expect(warm).toBeGreaterThanOrEqual(25);
+  expect(sample(rig.texture,6,1,0)[0]).toBeLessThan(warm*.2);
+  expect(sample(rig.texture,14,1,0)[0]).toBe(0);
+  rig.dispose();
+});
+
+it('keeps far-side diffuse access in a tall side-lit hall without treating a blank wall as a window',()=>{
+  const {map,root}=room();
+  map.lighting.indoorDaylight=true;
+  map.objects=[];
+  map.room!.openings=[{id:'side',kind:'window',wall:'north',bottom:6,width:2,height:2,offset:0}];
+  const rig=buildIndoorBounce(map,root)!;
+  const distant=sample(rig.texture,20,1,12)[3];
+  expect(distant).toBeGreaterThanOrEqual(85);
+  expect(distant).toBeLessThan(sample(rig.texture,0,6.5,-13)[3]-55);
+  rig.dispose();
+});
+
+it('does not repurpose a high wall sconce as a ceiling spotlight over a remote exhibit',()=>{
+  const {map,root,lamp}=room();
+  map.lighting.indoorPreset='gallery';
+  const fixture=map.assets![0];
+  fixture.tags=['wall-mounted'];
+  lamp.transform.position=[-11,9,-13.5];
+  const exhibit=createMapObject('X','object');
+  map.assets!.push({...fixture,id:'object',tags:['role-anchor'],light:undefined});
+  exhibit.transform.position=[-7,0,-8];
+  map.objects.push(exhibit);
+  const bounce=buildIndoorBounce(map,root)!;
+  expect(sample(bounce.texture,-11,1,-13.5)[0]).toBe(0);
+  expect(sample(bounce.texture,-11,9,-13.5)[0]).toBeGreaterThan(80);
+  const [beam]=workshopLighting(map,1,1)!.children.filter(v=>v instanceof THREE.SpotLight);
+  expect(beam.name).toBe('activityKey');
+  expect(beam.position.z).toBeGreaterThan(-10);
+  expect(beam.target.position.z).toBeCloseTo(-8);
+  bounce.dispose();
+});
+
 it('keeps a high pendant from flooding a workstation below a solid mezzanine',()=>{
   const {map,lamp,root}=room();
   lamp.transform.position=[0,10,0];

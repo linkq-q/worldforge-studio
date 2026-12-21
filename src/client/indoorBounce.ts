@@ -3,6 +3,7 @@ import { addMaterialShaderPatch, removeMaterialShaderPatch } from '@voxel-studio
 import { getObjectWorldTransforms, type EditableMap, type WorldTransform } from '../shared/map';
 import { foundationBoundary } from '../shared/mapFoundation';
 import { pointInPolygon } from '../shared/mapLayout';
+import { wallLampIds } from './manduckWorkshopLighting';
 import { indoorDaylight, indoorKey } from './manduckIndoorDaylight';
 
 const PATCH = 'wf-indoor-spill';
@@ -20,6 +21,7 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
   if (map.objects.some(o => o.visible && o.light?.enabled)) return;
   const assets = new Map((map.assets ?? []).map(a => [a.id,a]));
   const objects = map.objects.filter(o => o.visible && !o.parentId && !o.behavior?.animation);
+  const sconces = wallLampIds(map);
   const lamps = objects.flatMap(object => {
     const light = object.assetId && assets.get(object.assetId)?.light;
     if (object.light !== undefined || !light || light.intensity <= 0 || light.range <= 0) return [];
@@ -69,7 +71,7 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
       const {position:p,rotation:r,scale:s} = pose(object.id);
       const v = new THREE.Vector3(...light.offset).multiply(new THREE.Vector3(...s))
         .applyEuler(new THREE.Euler(...r)).add(new THREE.Vector3(...p));
-      const overhead = p[1]-fy >= Math.max(4,h*.59);
+      const overhead = !sconces.has(object.id) && p[1]-fy >= Math.max(4,h*.59);
       const aim = light.kind==='spot' && light.direction
         ? new THREE.Vector3(...light.direction).applyEuler(new THREE.Euler(...r)).normalize() : null;
       if (overhead) v.y=Math.min(v.y,p[1]-.16);
@@ -106,7 +108,10 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
           const cone=light.overhead && dy>0
             ? sq(Math.max(0,1-offset/sq(Math.min(light.radius*1.27,2+dy*.62))))*light.power : 0;
           const lampShade=light.overhead && dy<0 ? .52 : 1;
-          const spill=strength*1.5*lampShade+cone*(daylight ? .068 : .145)*Math.min(1,5/Math.max(1,dy));
+          // A high lamp loses its point contribution long before it reaches
+          // the tables. Restore the lit centre, not the grey wash between lamps.
+          const pool=cone*(daylight ? .145 : .32)*Math.min(1,5/Math.max(1,dy));
+          const spill=strength*1.5*lampShade+pool;
           red+=spill*light.color.r;
           green+=spill*light.color.g;
           blue+=spill*light.color.b;
@@ -123,9 +128,9 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
             if (below && p.y>deck) continue;
             area+=p.area/(p.area+p.r2+sq(p.y-y));
           }
-          access=(below ? .18 : .26)+.55*Math.min(1,area*.95);
+          access=(below ? .22 : .36)+.55*Math.min(1,area*.95);
         }
-        rgba[i+3]=255*Math.min(1,access+strongest*(daylight ? .1 : .48));
+        rgba[i+3]=255*Math.min(1,access+strongest*(daylight ? .22 : .60));
       }
     }
     texture.needsUpdate=true;
@@ -155,7 +160,7 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
         vec4 wfSpill=texture(wfRoomSpill,(wfRoomUv*(wfRoomGrid-1.0)+0.5)/wfRoomGrid);
         vec3 wfRoomN=inverseTransformDirection(geometryNormal,viewMatrix);
         float wfAccess=mix(1.0,wfSpill.a,wfRoomMix);
-        ${daylight ? '' : 'reflectedLight.directDiffuse*=mix(.36,1.,wfAccess);'}
+        ${daylight ? '' : 'reflectedLight.directDiffuse*=mix(.59,1.,wfAccess);'}
         #if defined(RE_IndirectDiffuse)
           float wfAmbient=mix(${daylight ? '.07' : '.36'},1.,wfAccess);
           irradiance=irradiance*wfAmbient+wfSpill.rgb*wfRoomMix*(5.6+1.6*wfRoomN.y);

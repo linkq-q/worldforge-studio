@@ -56,6 +56,13 @@ export const indoorLightProfiles: Record<ManduckIndoorPreset, LightProfile> = {
   }
 };
 
+/** Wall lamps keep their short throw even when hung high in a tall hall. */
+export function wallLampIds(map: EditableMap) {
+  const ids = new Set(map.assets?.filter(a => a.light && a.tags?.some(t =>
+    t === 'wall-mounted' || t === 'place-wall' || t === 'use-wall')).map(a => a.id));
+  return new Set(map.objects.filter(o => o.assetId && ids.has(o.assetId)).map(o => o.id));
+}
+
 /** Warm work surfaces + cooler window bounce, adapted from the game's
  * alchemyInteriorLighting. Use spare local light slots, never a second budget. */
 export function workshopLighting(map: EditableMap, sparePoints: number, spareSpots: number) {
@@ -70,7 +77,8 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
   const visible=map.objects.filter(o=>o.visible && !o.foundation && !o.light && inside(o.transform.position));
   const works=visible.filter(o=>/台|桌|柜|桌案|吧|摊|工作|书架|展架|bench|table|desk|counter/i.test(o.name));
   const emitters=new Set(map.assets?.filter(a=>a.light?.kind==='point').map(a=>a.id));
-  const pendants=profile ? visible.filter(o=>o.light!==null && o.transform.position[1]-floor>=Math.max(2.5,h*.46)
+  const sconces=wallLampIds(map);
+  const pendants=profile ? visible.filter(o=>o.light!==null && !sconces.has(o.id) && o.transform.position[1]-floor>=Math.max(2.5,h*.46)
     && (emitters.has(o.assetId??'') || /吊灯|顶灯|环灯|悬灯|工灯|pendant|chandelier|ceiling.?light/i.test(o.name))) : [];
   const focus=profile ? visible.filter(o=>profile.focus.test(o.name) && !/灯|lamp|light/i.test(o.name)) : [];
   // Geometry and role tags work for unfamiliar names too.
@@ -215,11 +223,18 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
     // Aim across rather than down through the exhibit. No independent light
     // budget: authored spotlights and points always retain their slots.
     if (!chosen.length) chosen.push(new THREE.Vector3(...(areas[0]?.transform.position ?? [cx,floor,cz])));
-    for (const target of chosen.slice(0,spareSpots)) {
+    const targets=chosen.filter(p=>!Number.isFinite(cover(p.toArray())));
+    for (const target of targets.slice(0,spareSpots)) {
       const beam=new THREE.SpotLight(profile.fill,72,14,Math.PI/5,.77,2);
       beam.position.set(target.x+(cx-target.x)*.2, Math.min(floor+h-.3,target.y+5.15), target.z+(cz-target.z)*.22);
       beam.target.position.copy(target);
       beam.target.position.y=Math.min(beam.position.y-.1,target.y+.92);
+      if (sconces.size && !map.renderSchemeId) {
+        // Grazing light on the exhibit rather than a long beam from the wall.
+        const dist=beam.position.distanceTo(beam.target.position);
+        beam.intensity=Math.min(330,dist*dist*(map.lighting.indoorDaylight ? 4 : 7));
+        if (target===targets[0]) beam.name='activityKey';
+      }
       rig.add(beam,beam.target);
     }
   } else if(spareSpots>0 && !room.openings.some(o=>o.kind==='window')){

@@ -1,4 +1,4 @@
-import { indoorLightProfiles, workshopLighting } from './manduckWorkshopLighting';
+import { indoorLightProfiles, workshopLighting, wallLampIds } from './manduckWorkshopLighting';
 import * as THREE from 'three';
 import type { EditableMap, MapAsset, MapLightRole, MapObject, MapObjectLight } from '../shared/map';
 import { MAX_MAP_POINT_LIGHT_BUDGET } from '../shared/map';
@@ -95,6 +95,7 @@ export function buildMapLocalLights(
   // Only the automatic preset may reinterpret the throw of a library lamp.
   // Read its current world transform, so dragging a fitting keeps working.
   const automaticRoom=shared && !map.renderSchemeId ? map.room : undefined;
+  const sconces = automaticRoom ? wallLampIds(map) : undefined;
   const authored = pointCandidates.filter(c => c.authored).length;
   // Keep an ordinary slot for solo inspection even with a tiny custom budget.
   const reserve = shared ? Math.min(2, budget - Math.max(1, authored)) : 0;
@@ -190,7 +191,7 @@ export function buildMapLocalLights(
             const height=base-y;
             // A decorative pendant's emitter is often modelled inside the shade.
             // Its library range can end several metres above a work surface.
-            if (height>=Math.max(4,h*.59)) {
+            if (height>=Math.max(4,h*.59) && !sconces?.has(candidate.objectId)) {
               if (world.y>base) world.y=base-.16;
               power=THREE.MathUtils.clamp((height/4.8)**1.2,1,3.55);
               range=Math.max(range,height*1.42);
