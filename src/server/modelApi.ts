@@ -26,6 +26,7 @@ export interface ModelApiOptions {
   providers?: readonly ModelProvider[];
   mode?: ModelGenerationMode;
   materialTags?: unknown | false;
+  preservePaint?: boolean;
   seeded?: boolean;
   seed?: number;
   fetchImpl?: typeof fetch;
@@ -213,7 +214,7 @@ export async function generateModel(description: string, options: ModelApiOption
         errors.push(`${provider}: ${parsed.error}`);
         continue;
       }
-      if (parsed.modelJson) return bindGeneratedMaterialIds(enforceReadableFoliageColors(parsed.modelJson));
+      if (parsed.modelJson) return bindGeneratedMaterialIds(enforceReadableFoliageColors(parsed.modelJson), options.preservePaint);
       errors.push(`${provider}: 未返回模型数据`);
     } catch (error) {
       recordGenerationTrace('model.error', { requestId, elapsedMs: Date.now() - started, error });
@@ -228,7 +229,7 @@ export async function generateModel(description: string, options: ModelApiOption
 export async function replayModel(
   modelJson: unknown,
   seed: number,
-  options: Pick<ModelApiOptions, 'apiBase' | 'fetchImpl' | 'signal'> = {}
+  options: Pick<ModelApiOptions, 'apiBase' | 'fetchImpl' | 'signal' | 'preservePaint'> = {}
 ): Promise<unknown> {
   options.signal?.throwIfAborted();
   const requestId = randomUUID();
@@ -243,7 +244,7 @@ export async function replayModel(
     const raw = await response.text();
     recordGenerationTrace('model.response', { requestId, status: response.status, elapsedMs: Date.now() - started, raw });
     const json = JSON.parse(raw) as { ok?: boolean; modelJson?: unknown; error?: string };
-    if (response.ok && json.ok && json.modelJson) return bindGeneratedMaterialIds(enforceReadableFoliageColors(json.modelJson));
+    if (response.ok && json.ok && json.modelJson) return bindGeneratedMaterialIds(enforceReadableFoliageColors(json.modelJson), options.preservePaint);
     throw new Error(json.error ?? `HTTP ${response.status}`);
   } catch (error) {
     recordGenerationTrace('model.error', { requestId, elapsedMs: Date.now() - started, error });

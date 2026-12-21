@@ -29,13 +29,14 @@ Ground surfaces read as place when their region follows the landform, a path or 
 Catalog: ${materialCatalogBrief}`;
 
 /** Resolve the model author's selection while node IDs, group ancestry and physical tags are still present. */
-export function bindGeneratedMaterialIds(model: unknown): unknown {
-  type Node = { id: string; parent?: string; tags?: Array<{tag?: string; value?: unknown}>; mesh?: {material?: Record<string, unknown>} };
+export function bindGeneratedMaterialIds(model: unknown, preservePaint = false): unknown {
+  type Node = { id: string; parent?: string; tags?: Array<{tag?: string; value?: unknown}>; mesh?: {color?: number; material?: Record<string, unknown>} };
   const nodes = (model as {nodes?: Node[]} | null)?.nodes;
   if (!Array.isArray(nodes)) return model;
   const byId = new Map(nodes.filter(node => node && typeof node.id === 'string').map(node => [node.id, node]));
   let changed = false;
-  const result = nodes.map(node => {
+  const swatches = new Map<string, { colors: Set<number>; indices: number[] }>();
+  const result = nodes.map((node, index) => {
     if (!node?.mesh) return node;
     let current: Node | undefined = node;
     let id: string | undefined;
@@ -50,9 +51,31 @@ export function bindGeneratedMaterialIds(model: unknown): unknown {
       current = current.parent ? byId.get(current.parent) : undefined;
     }
     const material = node.mesh.material;
-    if (!id || id === material?.materialId) return node;
+    if (!id) return node;
+    // Inspect the effective tag while we can still distinguish group inheritance
+    // from an explicit material on the child. A flat swatch replaces all paint.
+    if (preservePaint && typeof node.mesh.color === 'number' &&
+        Object.keys(material ?? {}).every(k => k === 'materialId')) {
+      const finish = getMandalaMaterial(id);
+      if (finish?.method === '原模型基色' && finish.category !== '玻璃' &&
+          finish.metalness === undefined && finish.roughness === undefined) {
+        const group = swatches.get(id) ?? { colors: new Set<number>(), indices: [] as number[] };
+        group.colors.add(node.mesh.color);
+        group.indices.push(index);
+        swatches.set(id, group);
+      }
+    }
+    if (id === material?.materialId) return node;
     changed = true;
     return { ...node, mesh: { ...node.mesh, material: { ...material, materialId: id } } };
   });
+  for (const { colors, indices } of swatches.values()) {
+    if (colors.size < 2) continue;
+    for (const i of indices) {
+      const n = result[i];
+      result[i] = { ...n, mesh: { ...n.mesh, material: {} } };
+    }
+    changed = true;
+  }
   return changed ? { ...model as object, nodes: result } : model;
 }

@@ -114,3 +114,40 @@ it('keeps rounded edges smaller than a centimetre before saving a planned asset,
   await create(request,()=>{});
   expect(saved.mock.calls[1][0].modelJson.nodes).toEqual(nodes);
 });
+
+it('preserves stripes inherited through a model group on the planned first model and its seeded variants', async () => {
+  const id = 'mandala-farm-fabric';
+  const box = (id:string, color:number) => ({id, parent:'panel', mesh:{type:'box', color, params:{width:1,height:.5,depth:1}}});
+  const nodes = [
+    {id:'roof', tags:[{tag:'catalog-material',value:id},{tag:'base',value:'fabric'}]},
+    {id:'panel', parent:'roof'},
+    box('base',0x164185), box('border',0xfaf3c4),
+    {...box('leg',0x113355),tags:[{tag:'base',value:'metal'}]},
+    {id:'own',parent:'roof',mesh:{type:'box',color:0x112233,material:{materialId:id}}},
+    {id:'paint',parent:'roof',mesh:{type:'box',color:0x224466,material:{color:0xddeeff}}}
+  ];
+  const before = structuredClone(nodes);
+  const saved = vi.fn(async input => input);
+  const fetcher = vi.fn(async (url:string) => url.endsWith('/replay')
+    ? Response.json({ok:true,modelJson:{nodes}})
+    : stream(JSON.stringify({stage:'result',modelJson:{nodes}})));
+  vi.stubGlobal('fetch',fetcher);
+  const generate = createMapAssetGenerator({saveAsset:saved} as unknown as MapStore,createEmptyMap('test'),[],'gpt',null,new AbortController().signal,true);
+  const req = {name:'条纹棚',prompt:'canvas',mode:'voxel' as const,tags:[]};
+  const planned = {...req,seedFamilyKey:'shade',variantCount:2,plannedDimensions:[1,.5,1] as [number,number,number]};
+  await generate(req,()=>{});
+  await generate({...planned,variantIndex:0},()=>{});
+  await generate({...planned,variantIndex:1},()=>{});
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(saved.mock.calls[0][0].modelJson.nodes[2].mesh.material.materialId).toBe(id);
+  for (const [item] of saved.mock.calls.slice(1)) {
+    const result = item.modelJson.nodes;
+    expect(result[2].mesh.material?.materialId).toBeUndefined();
+    expect(result[3].mesh.material?.materialId).toBeUndefined();
+    expect(result[0]).toEqual(nodes[0]);
+    expect(result[4].mesh.material?.materialId).toBeUndefined();
+    expect(result[5].mesh.material.materialId).toBe(id);
+    expect(result[6].mesh.material.color).toBe(0xddeeff);
+  }
+  expect(nodes).toEqual(before);
+});

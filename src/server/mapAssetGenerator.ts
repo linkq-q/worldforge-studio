@@ -3,7 +3,7 @@ import type { EditableMap, MapAsset } from '../shared/map';
 import type { ModelProvider, AgentProgressEvent } from '../shared/protocol';
 import type { ColorPalette } from '../shared/colorPalette';
 import { applyPaletteToModelJson, paletteGenerationBrief } from '../shared/colorPalette';
-import { getMandalaMaterial, materialCatalogBrief } from '../shared/mandalaMaterials';
+import { materialCatalogBrief } from '../shared/mandalaMaterials';
 import { generateModel, isConnectionFailure, mountModel, replayModel } from './modelApi';
 import { generateMapAssetWithRetry } from './mapAssetGenerationRetry';
 import { recordGenerationTrace } from './generationTrace';
@@ -40,6 +40,7 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
       })
     };
     const variantIndex = request.variantIndex ?? 0;
+    const preservePaint = !!request.plannedDimensions && !request.mountOnAssetId;
     const seededFamily = request.seedFamilyKey && (request.variantCount ?? 0) > 1;
     let generatedModelJson: unknown;
     if (request.mountOnAssetId) {
@@ -57,6 +58,7 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
         source = generateMapAssetWithRetry(request.name, () => generateModel(generationPrompt, {
           mode: request.mode,
           providers: [modelProvider], fetchImpl,
+          preservePaint,
           seeded: true,
           seed: mapAssetVariantSeed(planningMap.seed, request.seedFamilyKey!, 0),
           signal,
@@ -71,14 +73,14 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
             async () => replayModel(
               await source,
               mapAssetVariantSeed(planningMap.seed, request.seedFamilyKey!, variantIndex),
-              { signal, fetchImpl }
+              { signal, fetchImpl, preservePaint }
             ),
             retryOptions
           );
     } else {
       generatedModelJson = await generateMapAssetWithRetry(request.name, () => generateModel(generationPrompt, {
         mode: request.mode,
-        providers: [modelProvider], fetchImpl,
+        providers: [modelProvider], fetchImpl, preservePaint,
         signal,
         onStage: (stage) => report({ status: 'running', detail: stage.stage })
       }), retryOptions);
@@ -93,7 +95,6 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
         recordGenerationTrace('asset.invalid-boxes', { name: request.name, omitted: checked.omitted });
         report({ status: 'running', detail: '主体尺寸正常，已隔离异常装饰 ' + checked.omitted.join('、') });
       }
-      generatedModelJson = keepPaintedDetails(generatedModelJson);
     }
     const modelJson = colorPalette
       ? applyPaletteToModelJson(generatedModelJson, colorPalette)
@@ -107,38 +108,6 @@ export function createMapAssetGenerator(store: MapStore, planningMap: EditableMa
       mode: request.mode,
       provider: modelProvider
     });
-  };
-}
-
-// A plain swatch replaces every vertex colour at render time. Treat repeated
-// colours on generated panels as paint, leaving the physical tags and any
-// real texture, reflectance, glass or manually authored finish in place.
-function keepPaintedDetails(modelJson: unknown): unknown {
-  type Node = {
-    tags?: Array<{ tag?: string; value?: string }>;
-    mesh?: { color?: number; material?: Record<string, unknown> };
-  };
-  const nodes = (modelJson as { nodes?: Node[] } | null)?.nodes;
-  if (!Array.isArray(nodes)) return modelJson;
-  const groups = new Map<string, { colors: Set<number>; members: Node[] }>();
-  for (const node of nodes) {
-    const color = node?.mesh?.color;
-    const mat = node?.mesh?.material;
-    if (typeof color !== 'number' || !mat || Object.keys(mat).length !== 1 || !Array.isArray(node.tags)) continue;
-    const finish = getMandalaMaterial(mat.materialId);
-    if (!finish || finish.method !== '原模型基色' || finish.category === '玻璃' ||
-      finish.metalness !== undefined || finish.roughness !== undefined ||
-      !node.tags.some(t => t?.tag === 'catalog-material' && t.value === finish.id)) continue;
-    const group = groups.get(finish.id) ?? { colors: new Set<number>(), members: [] as Node[] };
-    group.colors.add(color);
-    group.members.push(node);
-    groups.set(finish.id, group);
-  }
-  const painted = new Set([...groups.values()].flatMap(g => g.colors.size > 1 ? g.members : []));
-  if (!painted.size) return modelJson;
-  return {
-    ...modelJson as object,
-    nodes: nodes.map(node => painted.has(node) ? { ...node, mesh: { ...node.mesh, material: {} } } : node)
   };
 }
 
