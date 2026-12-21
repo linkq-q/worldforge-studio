@@ -164,8 +164,12 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan, fromR
       const alignment=Math.cos(originalYaw+turn*sector-bend);
       if (alignment<.74) continue;
       const view=measure(turn);
-      if (view.walk<3 || view.depth<Math.max(7,original.depth*.70) ||
-          view.center || view.foreground>.32 || view.middle>.2 || view.blocked>2/7) continue;
+      // Two shelving runs can frame both sides while the middle of the
+      // aisle is entirely clear. Do not trade a better view for a tighter gap.
+      const framed=view.middle<.1 && view.walk>=4.5 && view.depth>original.depth+1 &&
+        view.foreground<original.foreground && view.blocked<=original.blocked;
+      if (view.walk<3 || view.depth<Math.max(6,original.depth*.70) ||
+          view.center || (!framed && (view.foreground>.32 || view.middle>.2 || view.blocked>2/7))) continue;
       const score=alignment*5+view.depth*.16+view.walk*.22+Number(view.landmark)-view.foreground*4;
       if (score>best) {selected=view;best=score}
     }

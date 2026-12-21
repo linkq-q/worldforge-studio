@@ -58,7 +58,7 @@ import { shelterFloor } from '../shared/manduckShelter';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
-import { libraryIndex, sceneEntry, selectSceneAssets } from './manduckSelection';
+import { libraryIndex, planningInventory, sceneEntry, selectSceneAssets } from './manduckSelection';
 import { galleryGuide, galleryPlate, type GalleryRequest } from './manduckGallery';
 import { compileManduckSpace } from './manduckSpace';
 import { targetPlayers } from '../shared/manduckCapacity';
@@ -994,8 +994,9 @@ async function generateMapCodeInner(
     (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
     '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
     (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙用门窗、招牌或壁画交代各自的功能，灯具作陪衬。' : '');
-  const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom,prompt) : [];
-  const designAssets=shelf.length ? availableAssets.filter(a=>!sceneEntry(a)) : availableAssets;
+  const intentText = prompt+' '+(options.focusPrompt ?? '');
+  const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom,intentText) : [];
+  const designAssets=shelf.length ? planningInventory(availableAssets,!!indoorRoom,intentText) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
     new Set(availableAssets.filter(a=>!isBuildingModule(a)).map(a=>a.id)).size,assetRange.max);
   const roomFinishes = manduck && indoorRoom ? normalizeFinishChoice(options.roomFinishes) : undefined;
@@ -1011,7 +1012,7 @@ async function generateMapCodeInner(
         '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，不用 Markdown。最多 1500 字符。',
         planShape,
         party,
-        shelf.length ? '库存目录stockIndex每行是用途键、款数和名称举例。可在策划 JSON 顶层加 stock 数组，选最多5个相关用途键，优先承载家具和配套小件。别为用库存改变主题，独特主角可新建。' : '',
+        shelf.length ? '库存目录stockIndex每行是用途键、款数和名称举例。占地另抽少量实测样本，未列出不代表缺货。可在策划 JSON 顶层加 stock 数组，选最多5个相关用途键，优先承载家具和配套小件。别为用库存改变主题，独特主角可新建。' : '',
         indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : '',
         flightBrief,
         manduckTerrainBrief(map,prompt,'plan'),
@@ -1043,7 +1044,6 @@ async function generateMapCodeInner(
     levelDesign = design.trim().slice(0, 2000);
     if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
   }
-  const intentText = prompt+' '+(options.focusPrompt ?? '');
   const reusableAssets=shelf.length ? selectSceneAssets(availableAssets,!!indoorRoom,intentText,levelDesign) : availableAssets;
   if(shelf.length) recordGenerationTrace('map.library',{available:availableAssets.length,shortlist:reusableAssets.map(a=>a.id)});
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
@@ -1110,7 +1110,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? galleryGuide(indoorRoom,designPlan) : '',
       compileManduckSpace(designPlan,indoorRoom?'indoor':'outdoor').brief,
       structureKitBrief(reusableAssets,map.name+' '+prompt),
-      indoorRoom ? '四周需要围合且同区已有独立主体才用 island 和 around:已放地标返回值。柜台面向客区用 stall 和 face:相邻区ID。同一目标的不同方阵放进一次 compose。' : '',
+      indoorRoom ? '围合已有独立主体时给 around:同区地标返回值。同一目标的不同方阵放进一次 compose。面向同伴的小组按桌椅配套，勿当成摊位或观众。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',

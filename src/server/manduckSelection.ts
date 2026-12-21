@@ -1,4 +1,6 @@
 import type { MapAsset } from '../shared/map';
+import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize';
+import { isBuildingModule } from '../shared/manduckVariety';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
 
@@ -27,8 +29,8 @@ function title(asset: MapAsset) {
     .replace(/\s*[A-D\d]$/, '');
 }
 
-// The planning request sees the index. Only the layout request receives concrete
-// handles and dimensions. Keep the shortlist independent of library enumeration
+// The planning request sees the index and a few measured examples. Only
+// the layout request receives handles. Keep the shortlist independent of library enumeration
 // order to make discovery, approval and final execution agree.
 export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='') {
   const names = new Map<string, Set<string>>();
@@ -65,6 +67,27 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='
       }
       return [k, all.length, ...examples];
     });
+}
+
+/** Keep the planning examples small, but include real footprints from
+ * the selected library. Do not let four colourways spend four slots. */
+export function planningInventory(assets: readonly MapAsset[], indoor:boolean, intent:string) {
+  const common=assets.filter(a=>!sceneEntry(a));
+  const examples:MapAsset[]=[];
+  const measured = selectSceneAssets(assets,indoor,intent,indoor ? undefined : '{"stock":["architecture"]}')
+    .flatMap(a=>{
+      if (!sceneEntry(a) || isBuildingModule(a) || a.tags?.includes('wall-mounted') ||
+          a.tags?.includes('door') || a.tags?.includes('place-wall')) return [];
+      const [w,h,d]=assetPlacementSize(a).dimensions;
+      const kind=footprintClass(w,d);
+      if (h<.6 || (kind==='small' && (h<1.55 || w*d<1))) return [];
+      return [{a,kind,match:affinity(title(a),intent)}];
+    }).sort((a,b)=>b.match-a.match);
+  for (const kind of ['large','medium','small']) {
+    const n=kind==='medium'?5:kind==='large'?3:2;
+    examples.push(...measured.filter(v=>v.kind===kind).slice(0,n).map(v=>v.a));
+  }
+  return [...common,...examples];
 }
 
 function requested(text?: string): string[] {

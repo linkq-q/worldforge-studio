@@ -147,6 +147,20 @@ it('室内快线沿侧墙起步时能预见拐点后的活动，保留原地标�
   expect(reviewManduckArrival(room,undefined,true)!.changed).toBe(false);
 });
 
+it('入口两侧都有柜子时仍可沿着中间空隙看向内场',()=>{
+  const room=createEmptyMap('门厅','entry',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  room.spawnPoints=[[-24,0,0]];
+  room.spawnYaw=Math.PI;
+  room.guides.push({id:'rush',name:'入口',points:[[-24,0],[-24,7],[-6,7]],curve:'polyline',closed:false,width:1.6,tags:['route']});
+  for (const x of [-25.7,-22.3]) for (const z of [-3.2,3.2]) wall(room,x,z,1,3.2,4);
+  const turn=reviewManduckArrival(room,undefined,true)!;
+  expect(turn.changed).toBe(true);
+  expect(-Math.sin(turn.yaw)).toBeGreaterThan(.9);
+  expect(turn.selected.middle).toBeLessThan(.21);
+  expect(turn.selected.depth).toBeGreaterThan(turn.original.depth);
+  expect(turn.selected.walk).toBeGreaterThanOrEqual(3);
+});
+
 it('实墙后的地标不能让朝墙方向获得地标加分', () => {
   const map = scene();
   wall(map, 0, -6, 10);

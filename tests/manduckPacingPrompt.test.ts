@@ -94,7 +94,11 @@ it('looks at the furnished floor, not a second mandatory quota for the upper sto
   expect(script).toContain('api.compose(');
   expect(script).not.toMatch(/api\.compose\(\[\{zone:[^\n]+pattern:"island"|api\.room\b|api\.furnish\(/);
   expect(script).toContain('交接面');
-  expect(script).toContain('pattern:"stall"');
+  expect(script).toContain('stall');
+  expect(script).not.toMatch(/pattern:"(?:stall|wall|island)"/);
+  expect(script).toContain('交付');
+  expect(planner).toContain('局部回路');
+  expect(planner).not.toContain('不必配楼梯');
   expect(script).toContain('front:51');
   expect(script).toContain('show:56');
   expect(planner).toContain('多排多列');

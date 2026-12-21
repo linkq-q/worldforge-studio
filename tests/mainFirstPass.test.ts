@@ -309,6 +309,23 @@ it('shows actual final-size mix and explicit budget shortfall after new model re
   expect(result.codePlan?.footprintMix?.medium).toBe(4);
 });
 
+it('shows measured stock footprints to the first planner without the full catalogue',async()=>{
+  const {map,calls,options}=capture();
+  const stock = Array.from({length:30},(_,i)=>({
+    ...model('asset-'+(12345671+i)+'-7890','小工位'+String.fromCharCode(0x4e00+i),2.4,1,2.3),
+    libraryId:'library-manduck-scene-v1',tags:['use-market','role-host']
+  }));
+  const group=models.slice(0,2).map(m=>({...m,libraryId:'library-manduck-scene-v1',tags:['use-market','role-host']}));
+  await runMapAgent('带货垛的货棚',map,[...group,...stock],options);
+  const brief=JSON.parse(calls[0][1]);
+  expect(brief.furnishing).toContainEqual(['货棚',7,3,4]);
+  expect(brief.furnishing).toContainEqual(['货垛',2,1,2]);
+  expect(brief.footprintBudget.largeCandidates).toBeGreaterThan(0);
+  expect(brief.footprintBudget.typicalMediumM2).toBeGreaterThanOrEqual(4);
+  expect(brief.furnishing.length).toBeLessThanOrEqual(10);
+  expect(calls[0][1]).not.toContain('asset-');
+});
+
 it('passes the recommended artist role and scaled dimensions to both Astra stages, preserving measured class',async()=>{
   const {map,calls,options}=capture();
   const crate={...models[1],libraryMetadata:{analysisStatus:'ready',recommendedSizeClass:'large',recommendedScale:1.5} as MapAsset['libraryMetadata']};
