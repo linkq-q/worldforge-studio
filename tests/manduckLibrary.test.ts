@@ -21,6 +21,16 @@ describe('read-only scene library', () => {
     expect(selectSceneAssets(assets,true,'音乐教室')).not.toContain(pair);
   });
 
+  it('retrieves finished small props by use and exact name without leaking them into unrelated scenes',()=>{
+    const generic=selectSceneAssets(assets,true,'玻璃温室');
+    for (const [label,role] of [['黄铜书挡','place-surface'],['黄拖鞋','place-ground'],['声部壁灯','place-wall']]) {
+      const part=selectSceneAssets(assets,true,label).find(a=>a.name===label);
+      expect(part?.tags,label).toContain(role);
+      expect(part!.colliderPlan.boxes.length).toBeGreaterThan(0);
+      expect(generic.some(a=>a.id===part!.id)).toBe(false);
+    }
+  });
+
   it('uses the existing four examples to surface a relevant building before planning',()=>{
     for(const label of ['三桅扇贝凉棚','锯齿采光厂房','穿堂木仓','砖烟囱锅炉房']){
       const row=libraryIndex(assets,false,'沿街有一座'+label).find(t=>t[0]==='architecture')!;
