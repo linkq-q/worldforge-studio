@@ -2,7 +2,10 @@ import { galleryRails } from '../src/server/galleryRails';
 import { getMapObjectAabbs } from '../src/shared/map';
 import { expect, it } from 'vitest';
 import { createEmptyMap, createMapObject, getMapObjectVisualAabbs, type MapAsset } from '../src/shared/map';
-import { normalizeMapFoundation } from '../src/shared/mapFoundation';
+import { buildFoundationGeometry } from '../src/client/foundationGeometry';
+import { inspectModelSpace } from '../src/shared/modelBounds';
+import { manduckSceneLibrary, bundledSceneAsset } from '../src/server/manduckLibrary';
+import { foundationVisualSkinBox, fitBoundsToBox, normalizeMapFoundation } from '../src/shared/mapFoundation';
 import { structureKits, changeStructureKit } from '../src/shared/structureKit';
 import { manduckStructure } from '../src/server/manduckStructure';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
@@ -57,6 +60,41 @@ it('fits one continuous kit stair to a cross-level shortcut without moving anyth
   expect(flights[0].foundation!.depth).toBeGreaterThan(7.1);
   expect(flights[0].transform.position[2]-flights[0].foundation!.depth/2).toBeCloseTo(-2);
   expect(next.filter(o=>!o.foundation).every(o=>o.parentId===deck.id)).toBe(true);
+});
+
+it('meets the real upper floor with the visible tread and leaves headroom below every new flight',()=>{
+  const {m,stair}=setup();
+  const kits=structureKits(manduckSceneLibrary()).filter(k=>k.parts.stairs);
+  expect(kits.length).toBeGreaterThanOrEqual(9);
+  const flight=stair()!;
+  for (const kit of kits) {
+    const asset=kit.parts.stairs!;
+    const model=asset.modelJson;
+    const {parts,localBounds}=inspectModelSpace(model);
+    const terminal=parts.find(p=>p.nodeId==='wf-landing-tread');
+    expect(terminal,kit.id).toBeDefined();
+    expect(parts.filter(p=>p.min[1]<.4 && p.min[2]>localBounds!.min[2]+.3 && p.max[1]-p.min[1]>1 && p.flatBoxTop),kit.id).toHaveLength(0);
+    const obj={...flight,assetId:asset.id};
+    m.assets=[asset];
+    for (const rise of [3.2,5,5.6]) {
+      const f={...flight.foundation!,kit:kit.id,stepHeight:rise/(flight.foundation!.stepCount-1),depth:rise*1.72};
+      const fit=fitBoundsToBox(localBounds!,foundationVisualSkinBox(f,model)!);
+      const top=terminal!.max.map((v,i)=>v*fit.scale[i]+fit.offset[i]);
+      expect(top[1],kit.id).toBeCloseTo(rise,5);
+      expect(top[2],kit.id).toBeCloseTo(f.depth/2,5);
+      expect((terminal!.max[0]-terminal!.min[0])*fit.scale[0]).toBeGreaterThan(f.width*.78);
+      const geo=buildFoundationGeometry(m,{...obj,foundation:f},true)!;
+      const pos=geo.getAttribute('position');
+      const highEnd=Array.from({length:pos.count},(_,i)=>i).filter(i=>pos.getZ(i)>f.depth/2-.04);
+      expect(highEnd.length).toBeGreaterThan(0);
+      expect(Math.min(...highEnd.map(i=>pos.getY(i))),kit.id).toBeGreaterThan(rise-.6);
+      geo.dispose();
+    }
+  }
+  const retired='asset-b9cfa28e-162717bc-md1';
+  expect(kits.some(k=>k.parts.stairs?.id===retired)).toBe(false);
+  expect(bundledSceneAsset(retired)?.id).toBe(retired);
+  expect(bundledSceneAsset('asset-23936aa0-d723dc3d-md1')).toBeDefined();
 });
 
 it('requires the entire upper turning bay, leaves a lateral exit and never bridges a notch',()=>{
@@ -127,6 +165,8 @@ it('attaches broad rim and separated posts only to eligible new decks, and keeps
   const parts=run();
   const posts=parts.filter(o=>o.assetId===m.assets[2].id);
   expect(posts.length).toBeGreaterThan(0);
+  expect(posts.length).toBeLessThanOrEqual(2);
+  expect(posts.every(p=>Math.abs(p.transform.position[0])>10.5 && Math.abs(p.transform.position[2])>3.5)).toBe(true);
   expect(parts.some(o=>o.name.endsWith('边梁'))).toBe(true);
   const bounds=getMapObjectVisualAabbs({...m,objects:[...m.objects,...parts]});
   for(const a of posts){
@@ -194,7 +234,7 @@ it('uses the resolved entrance for first-pass clearance, retaining a real origin
   }
 });
 
-it('keeps a centred pier under a nine-metre bay when both end seats are occupied',()=>{
+it('leaves a short bay clear when both corners are occupied',()=>{
   const {m,deck,run,plan}=setup();
   deck.foundation!.points=[[-4.5,-5],[4.5,-5],[4.5,5],[-4.5,5]];
   plan.routes=[];m.guides=[];
@@ -205,8 +245,7 @@ it('keeps a centred pier under a nine-metre bay when both end seats are occupied
     m.objects.push(cabinet);
   }
   const front=run().filter(o=>o.name.endsWith('承柱') && o.transform.position[2]>4);
-  expect(front).toHaveLength(1);
-  expect(front[0].transform.position[0]).toBeCloseTo(0);
+  expect(front).toHaveLength(0);
 });
 
 it('guards the full perimeter of every new occupied gallery, not only two segments, and keeps the real stair head open',()=>{

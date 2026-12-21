@@ -213,7 +213,12 @@ function fitTreadHeights(slot: Aabb, modelJson: unknown): void {
   if (!(a > 0) || samples.some(p => Math.abs(a * p.y + b - p.t) > 0.12)) return;
   const rise = slot.max[1] - slot.min[1];
   slot.min[1] += b * rise;
-  slot.max[1] = slot.min[1] + a * height * rise;
+  // Authored flights end on the floor edge, a half-step past the
+  // sampled centre. Only pin that terminal board, never an old rail.
+  const landing = wide.find(p => p.nodeId === 'wf-landing-tread' &&
+    Math.abs(p.max[2] - localBounds.max[2]) < .001 && p.max[1] > .5 * height);
+  const scale = landing ? (1 - b) / landing.max[1] : a;
+  slot.max[1] = slot.min[1] + scale * height * rise;
 }
 
 /** Scale and offset that map a model's bounds onto a target box, per axis. */

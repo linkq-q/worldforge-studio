@@ -57,7 +57,7 @@ function fittedStairs(kit:StructureKit,width:number,rise:number,run:number,deck:
   if (!rails?.parts.length) return;
   const count=Math.min(24,Math.round(rise/.2)+1);
   const f=normalizeMapFoundation({shape:'rounded-rectangle',cornerRadius:0,width,depth:run,top:'steps',
-    support:'solid',stepCount:count,stepHeight:rise/(count-1),slope:rise/run,maxThickness:rise+.6,
+    support:'solid',stepCount:count,stepHeight:rise/(count-1),slope:rise/run,thickness:.42,maxThickness:.42,
     walkSurface:'continuous',kit:kit.id,kitFinish:deck.foundation!.kitFinish,material:deck.foundation!.material});
   if (!f || !foundationVisualSkinBox(f,model)) return;
   const scale=width/(rails.bounds.max[0]-rails.bounds.min[0]);
@@ -228,6 +228,7 @@ export function manduckStructure(map:EditableMap,deckIds:string[],kits:Structure
   if (objects.length>=budget || /悬浮|悬空不支撑|悬挑|无梁|不要梁|floating|cantilever/i.test(intent)) return result;
   const noPosts=/(?:不要|无|取消|不设|不用|没有|禁止|不加|去掉|避免|without|no )[^，。；,;]{0,10}(柱|支撑|脚架|承重|pillar|column|support post)/i.test(intent);
   const poles:Point[]=[];
+  const poleCount=new Map<string,number>();
   const fitted=(e:Edge,asset:MapAsset,name:string,r:Rect,lo:number,hi:number,w:number,d:number)=>{
     const [sx,sy,sz]=accessorySize(asset);
     if (Math.min(sx,sy,sz)<.01 || objects.length>=budget) return false;
@@ -246,7 +247,7 @@ export function manduckStructure(map:EditableMap,deckIds:string[],kits:Structure
     if (objects.length>=budget) break;
     const {kit,deck,rect,len,ring,at,y}=e;
     const board=kit.parts.deck!,post=kit.parts.post;
-    const hi=y-deck.foundation!.thickness,lo=hi-.37;
+    const hi=y-deck.foundation!.thickness,lo=hi-(deck.foundation!.roomFloor ? .46 : .37);
     if (lo-floor<2.3 || len<3.3 || !roomContainsPoint(room,...at(len/2,-.8))) continue;
     // Break around an opening or a stair, rather than losing the entire fascia.
     const segments:Point[]=[];
@@ -263,25 +264,23 @@ export function manduckStructure(map:EditableMap,deckIds:string[],kits:Structure
     for(const [a,b] of segments) {
       const span=rect((a+b)/2,.36,b-a,.57);
       if (!free(span,lo,hi,deck.id) || !fitted(e,board,'边梁',span,lo,hi,b-a,.57)) continue;
-      if (b-a<3 || !post || noPosts || deck.foundation!.roomFloor || deck.foundation!.posts!=='none' ||
+      // A column belongs to a real outside corner of a long free edge.
+      // No substitute centre pier under a short, split or obstructed span.
+      if (len<10 || !post || noPosts || deck.foundation!.roomFloor || deck.foundation!.posts!=='none' ||
           map.objects.some(o=>o.parentId===deck.id && o.assetId===post.id)) continue;
-      const count=Math.max(1,Math.ceil((b-a-1.2)/8));
-      const seats=b-a<5 ? [(a+b)/2] : Array.from({length:count+1},(_,i)=>a+.6+i*(b-a-1.2)/count);
-      // Both wall-side seats can be occupied by casework. Try the clear centre of the same bay last.
-      if (seats.length===2) seats.push((a+b)/2);
-      for(const aim of seats) {
-        if (objects.length+2>budget) break;
-        for(const delta of [0,.5,-.5,1,-1,1.5,-1.5,2,-2]) {
-          const s=aim+delta,p=at(s,.36);
-          if (s<a+.55 || s>b-.55 || poles.some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<5.75)) continue;
-          const foot=rect(s,.36,.62,.62),cap=rect(s,.36,1.08,.69);
-          if (lanes.some(g=>crosses(foot,g.line,g.r+.13)) || !free(foot,floor,lo-.16,deck.id,.46) ||
-              !free(cap,lo-.16,lo,deck.id,.12)) continue;
-          if (!fitted(e,post,'承柱',foot,floor,lo-.16,.62,.62)) break;
-          fitted(e,board,'柱头',cap,lo-.16,lo,1.08,.69);
-          poles.push(p);
-          break;
-        }
+      for (const s of [1,len-1]) {
+        if (objects.length+2>budget || (poleCount.get(deck.id)??0)>=2) break;
+        const p=at(s,.36);
+        if (s<a+.55 || s>b-.55 || poles.some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<5.75)) continue;
+        const outside=at(s===1 ? -.4 : len+.4,.36);
+        if (pointInPolygon(...outside,ring) || !roomContainsPoint(room,...outside)) continue;
+        const foot=rect(s,.36,.62,.62),cap=rect(s,.36,1.08,.69);
+        if (!onPlate(cap,ring) || lanes.some(g=>crosses(foot,g.line,g.r+.13)) ||
+            !free(foot,floor,lo-.16,deck.id,.46) || !free(cap,lo-.16,lo,deck.id,.12)) continue;
+        if (!fitted(e,post,'承柱',foot,floor,lo-.16,.62,.62)) break;
+        fitted(e,board,'柱头',cap,lo-.16,lo,1.08,.69);
+        poles.push(p);
+        poleCount.set(deck.id,(poleCount.get(deck.id)??0)+1);
       }
     }
   }

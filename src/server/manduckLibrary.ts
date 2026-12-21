@@ -20,11 +20,16 @@ function catalog() {
   // addressable by their original IDs, outside the new-generation catalogue.
   const modules = readFileSync(new URL('../../assets/manduck/gallery-v2.json.gz', import.meta.url));
   const revised: Record<string, MapAsset> = JSON.parse(gunzipSync(modules).toString('utf8'));
-  cached = new Map(assets.map(a => {
-    const next = revised[a.id];
-    if (!next) return [a.id, a];
-    legacy.set(a.id, a);
-    return [next.id, next];
+  const flights = readFileSync(new URL('../../assets/manduck/gallery-v3.json.gz', import.meta.url));
+  const landings: Record<string, MapAsset> = JSON.parse(gunzipSync(flights).toString('utf8'));
+  cached = new Map(assets.map(original => {
+    let a=original;
+    for (const update of [revised, landings]) {
+      if (!update[a.id]) continue;
+      legacy.set(a.id,a);
+      a=update[a.id];
+    }
+    return [a.id,a];
   }));
   return cached;
 }
