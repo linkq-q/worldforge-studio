@@ -12,6 +12,17 @@ import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('offers an open building by its function even when a family shares a district prefix',()=>{
+    const pool=selectSceneAssets(assets,false,'木构宽棚和双栏拼板步桥');
+    expect(pool.find(a=>a.name.endsWith('四面通行木构宽棚'))?.tags).toContain('carry-under');
+    expect(pool.some(a=>a.name.endsWith('双栏拼板步桥'))).toBe(true);
+    const modules=assets.filter(a=>a.tags?.includes('exterior'));
+    expect(modules.length).toBeGreaterThanOrEqual(15);
+    expect(modules.every(a=>a.colliderPlan?.boxes.length && a.modelJson)).toBe(true);
+    const unrelated=selectSceneAssets(assets,true,'室内考试','{"stock":["architecture"]}');
+    expect(unrelated.some(a=>modules.includes(a))).toBe(false);
+  });
+
   it('isolates the shipped models from saved maps and from any changes to returned data', async () => {
     const store = new MapStore();
     const batch = await store.listAssetLibraryAssets(MANDUCK_SCENE_LIBRARY);

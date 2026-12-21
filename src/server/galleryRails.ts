@@ -1,6 +1,7 @@
 import { createMapObject, type EditableMap, type MapObject } from '../shared/map';
 import { assetSlots } from '../shared/mapAssetMetadata';
-import { foundationBoundary, foundationContainsLocalPoint, foundationTopHeight } from '../shared/mapFoundation';
+import { inspectModelSpace } from '../shared/modelBounds';
+import { fitBoundsToBox, foundationVisualSkinBox, foundationBoundary, foundationContainsLocalPoint, foundationTopHeight } from '../shared/mapFoundation';
 import { accessorySize, type StructureKit } from '../shared/structureKit';
 import { roomContainsPoint } from '../shared/roomOutline';
 
@@ -20,15 +21,39 @@ function axes(o: MapObject) {
   };
 }
 
+// Only flights with an authored horizontal return participate. Measure the
+// assembled skin: the same stair model can be fitted to several storey heights.
+function railReturn(o:MapObject,map:EditableMap) {
+  const f=o.foundation;
+  if (!f || f.top!=='steps' || f.walkSurface!=='continuous' || f.slopeDirection || !o.assetId) return;
+  const model=map.assets?.find(a=>a.id===o.assetId)?.modelJson;
+  if (!model) return;
+  const {localBounds,parts}=inspectModelSpace(model);
+  const tip=parts.find(p=>p.nodeId==='wf-landing-rail-right');
+  const slot=tip && foundationVisualSkinBox(f,model);
+  if (!localBounds || !tip || !slot) return;
+  const {scale,offset}=fitBoundsToBox(localBounds,slot);
+  const height=tip.max[1]*scale[1]+offset[1]-foundationTopHeight(f,0,f.depth/2);
+  // The rail returns into the platform's end post. Stop short of the inner
+  // edge of the handrail, including the 3 cm half-step in the boundary scan.
+  const inner=tip.min[0]*scale[0]+offset[0];
+  const outer=tip.max[0]*scale[0]+offset[0];
+  if (height<=0 || inner<.65 || outer-inner<.1) return;
+  return {height,cut:(inner+outer)/2-.04};
+}
+
 // Only physical landings can interrupt a run. A route underneath or an aerial
 // approach never cuts an opening. Work in local space even at rotated joints.
 function join(o: MapObject, kitStairs: Set<string>, map: EditableMap) {
   const { y, local } = axes(o),
     f = o.foundation;
   if (f && f.shape !== 'path') {
+    const end=railReturn(o,map);
     return (p: Point, level: number) => {
       const [x, z] = local(...p);
-      return foundationContainsLocalPoint(f, x, z, 0.018) && Math.abs(y + foundationTopHeight(f, x, z) - level) < 0.26;
+      if (!foundationContainsLocalPoint(f,x,z,.018) || Math.abs(y+foundationTopHeight(f,x,z)-level)>=.26) return false;
+      if (end && z>f.depth/2-.35) return Math.abs(x)<end.cut && end.height;
+      return true;
     };
   }
   if (!o.assetId || !kitStairs.has(o.assetId)) return;
@@ -75,6 +100,7 @@ export function galleryRails(map: EditableMap, ids: string[], kits: StructureKit
     }
     const high = !!rail && f.roomFloor && y - room.position[1] >= 2.5;
     const half = high ? .12 : .09;
+    let guardHeight=high ? 1.4 : 1.12;
     const ring = foundationBoundary(f),
       runs: { from: number; to: number; angle: number; at: (u: number, inset?: number) => Point }[] = [];
     for (let i = 0; i < ring.length; i++) {
@@ -94,7 +120,12 @@ export function galleryRails(map: EditableMap, ids: string[], kits: StructureKit
         const exposed =
           j < steps &&
           roomContainsPoint(room, ...world(...at(u + length / steps / 2, -0.24))) &&
-          !joins.some((a) => a.id !== deck.id && a.test(outside, y));
+          !joins.some((a) => {
+            if (a.id===deck.id) return false;
+            const hit=a.test(outside,y);
+            if (typeof hit==='number') guardHeight=hit;
+            return !!hit;
+          });
         if (exposed) from ??= u;
         else if (from !== undefined) {
           if (u - from > 0.035) runs.push({ from, to: u, angle: Math.atan2(-tz, tx), at });
@@ -136,7 +167,7 @@ export function galleryRails(map: EditableMap, ids: string[], kits: StructureKit
         child.heightMode = 'fixed';
         child.transform.position = [x, 0, z];
         child.transform.rotation[1] = angle;
-        child.transform.scale = [w / sx, (high ? 1.4 : 1.12) / sy, 2 * half / sz];
+        child.transform.scale = [w / sx, guardHeight / sy, 2 * half / sz];
         objects.push(child);
       }
     }

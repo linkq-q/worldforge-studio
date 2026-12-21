@@ -7,7 +7,14 @@ export function sceneEntry(asset: MapAsset) {
 }
 const family = (a: MapAsset) => a.tags?.find((t) => t.startsWith('use-'))?.slice(4) ?? 'common';
 
+// Standalone building sections have no kit slot. Their shared style prefix
+// is not a useful search key (or a reason to deduplicate two different parts).
+function exterior(a:MapAsset) {
+  return a.tags?.includes('exterior');
+}
+
 function title(asset: MapAsset) {
+  if (exterior(asset)) return asset.name.split('·').at(-1)!.trim();
   return asset.name
     .split(/[\/｜]/)
     .at(-1)!
@@ -19,11 +26,11 @@ function title(asset: MapAsset) {
 // The planning request sees the index. Only the layout request receives concrete
 // handles and dimensions. Keep the shortlist independent of library enumeration
 // order to make discovery, approval and final execution agree.
-export function libraryIndex(assets: readonly MapAsset[]) {
+export function libraryIndex(assets: readonly MapAsset[], indoor=false) {
   const names = new Map<string, Set<string>>();
   const displays = new Map<string, string>();
   for (const a of assets) {
-    if (!sceneEntry(a) || assetKit(a) || assetSpatialRole(a) === 'structure') continue;
+    if (!sceneEntry(a) || assetKit(a) || (exterior(a) ? indoor : assetSpatialRole(a)==='structure')) continue;
     const key = family(a);
     const values = names.get(key) ?? new Set<string>();
     const label = title(a);
@@ -88,7 +95,7 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       // as a kit hid the game's closed doors even in rooms with openings.
       const entrance = indoor && tags.includes('door') && tags.includes('interior');
       if (
-        (role === 'structure' && !entrance) ||
+        (exterior(a) ? indoor : role === 'structure' && !entrance) ||
         role === 'terrain' ||
         tags.includes('place-ceiling') ||
         (!indoor && tags.includes('place-wall'))
@@ -106,7 +113,7 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       // Fully furnished stock carries a specific activity. An ordinary screen
       // or table can cross themes more freely than the contents built into it.
       const stocked = tags.includes('stocked');
-      if (k < 0 && !match && (!portable || stocked)) return [];
+      if (k < 0 && !match && (!portable || stocked || exterior(a))) return [];
       if (indoor && tags.some((t) => t === 'place-soil' || t === 'place-water') && match === 0) return [];
       // Keep a neutral closed leaf available when the brief gives no style.
       const entryScore = entrance ? (tags.includes('entrance') ? 9 : 8) : 0;

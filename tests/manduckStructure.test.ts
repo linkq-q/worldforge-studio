@@ -97,6 +97,43 @@ it('meets the real upper floor with the visible tread and leaves headroom below 
   expect(bundledSceneAsset('asset-23936aa0-d723dc3d-md1')).toBeDefined();
 });
 
+
+it('meets the physical top of both handrails without closing the stair opening',()=>{
+  const kits=structureKits(manduckSceneLibrary()).filter(k=>k.parts.stairs && k.parts.rail);
+  for(const kit of kits) for(const rise of [3.8,5]){
+    const {m,stair,deck}=setup();
+    const gate=stair()!;
+    const f=gate.foundation!, a=kit.parts.stairs!, railing=kit.parts.rail!;
+    f.kit=deck.foundation!.kit=kit.id;
+    gate.assetId=a.id;
+    deck.foundation!.roomFloor=true;
+    deck.assetId=kit.parts.deck!.id;
+    deck.transform.position[1]=rise;
+    f.stepHeight=rise/(f.stepCount-1);
+    f.slope=rise/f.depth;
+    m.assets=[a,railing,kit.parts.deck!];
+    m.objects.push(gate);
+    const {objects}=galleryRails(m,[deck.id],kits,100);
+    const {localBounds,parts}=inspectModelSpace(a.modelJson);
+    const fit=fitBoundsToBox(localBounds!,foundationVisualSkinBox(f,a.modelJson)!);
+    const tips=parts.filter(p=>p.nodeId?.startsWith('wf-landing-rail-'));
+    expect(tips,kit.id).toHaveLength(2);
+    const guards=getMapObjectVisualAabbs({...m,objects:[...m.objects,...objects]})
+      .filter(b=>objects.some(r=>r.id===b.objectId));
+    const [x,,z]=gate.transform.position,angle=gate.transform.rotation[1];
+    for(const tip of tips){
+      const u=(tip.min[0]+tip.max[0])*.5*fit.scale[0]+fit.offset[0];
+      const v=tip.max[2]*fit.scale[2]+fit.offset[2];
+      const p=x+u*Math.cos(angle)+v*Math.sin(angle), q=z-u*Math.sin(angle)+v*Math.cos(angle);
+      const h=tip.max[1]*fit.scale[1]+fit.offset[1];
+      expect(v).toBeCloseTo(f.depth/2,4);
+      expect(h-rise).toBeGreaterThan(.94);
+      expect(guards.some(b=>Math.abs(b.max[1]-h)<.01 && b.min[0]-.01<=p && b.max[0]+.01>=p &&
+        b.min[2]-.01<=q && b.max[2]+.01>=q),kit.id).toBe(true);
+    }
+  }
+});
+
 it('requires the entire upper turning bay, leaves a lateral exit and never bridges a notch',()=>{
   const near=setup(); near.screen(-3.9); expect(near.stair()).toBeUndefined();
   const far=setup(); far.screen(-4.17); expect(far.stair()).toBeDefined();

@@ -20,7 +20,9 @@ function catalog() {
   const stock: MapAsset[] = JSON.parse(gunzipSync(displays).toString('utf8')).assets;
   if (!stock.length || !assets.length || !stock.every(a => a.tags?.includes('stocked')))
     throw new Error('manduck_library_empty');
-  assets.push(...stock);
+  const buildings=readFileSync(new URL('../../assets/manduck/buildings-v1.json.gz', import.meta.url));
+  const modulesForExterior:MapAsset[]=JSON.parse(gunzipSync(buildings).toString('utf8')).assets;
+  assets.push(...stock,...modulesForExterior);
   if (new Set(assets.map(a => a.id.slice(6, 14))).size !== assets.length || assets.some((a) => a.libraryId !== MANDUCK_SCENE_LIBRARY || !a.modelJson))
     throw new Error('manduck_library_invalid');
   // Workshop stair + railing modules in coordinated finishes. Replaced parts stay
@@ -29,7 +31,9 @@ function catalog() {
   const revised: Record<string, MapAsset> = JSON.parse(gunzipSync(modules).toString('utf8'));
   const flights = readFileSync(new URL('../../assets/manduck/gallery-v3.json.gz', import.meta.url));
   const landings: Record<string, MapAsset> = JSON.parse(gunzipSync(flights).toString('utf8'));
-  const revisions=[revised,landings,stockedDisplays()];
+  const returns = readFileSync(new URL('../../assets/manduck/gallery-v4.json.gz', import.meta.url));
+  const handrails: Record<string, MapAsset> = JSON.parse(gunzipSync(returns).toString('utf8'));
+  const revisions=[revised,landings,handrails,stockedDisplays()];
   const entries = assets.map(original => {
     let a=original;
     for (const update of revisions) {
