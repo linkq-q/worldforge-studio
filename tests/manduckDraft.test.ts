@@ -1,5 +1,6 @@
 import {expect,it,vi} from 'vitest';
-import {createEmptyMap,createMapObject} from '../src/shared/map';
+import {manduckSceneLibrary} from '../src/server/manduckLibrary';
+import {createEmptyMap,createMapObject,getMapObjectVisualAabbs} from '../src/shared/map';
 import {applyMapOperations} from '../src/shared/mapOperations';
 import {buildMapLocalLights} from '../src/client/mapLocalLights';
 import {generateMapCodeSuggestion,executeMapCodePlan} from '../src/server/mapCodePlanner';
@@ -21,6 +22,95 @@ it('keeps an editable and visibly labelled blockout after a bad first layout wit
     expect(map.objects).toHaveLength(0);
   }finally{chat.mockRestore()}
 });
+it('uses eligible furniture at native scale on a failed first draft, with no new requests or orphan references',async()=>{
+  const map=createEmptyMap('书库','archive',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  const all=manduckSceneLibrary();
+  const names=['秘术桌椅 2','炼金工台 1','药柜','秘术书架 4','蜂蜜木三联阶梯教室座'];
+  const keep=all.filter(a=>names.includes(a.name));
+  const allowed=keep.map(a=>a.id);
+  const createAsset=vi.fn();
+  const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('{"stock":["office","workshop"]}')
+    .mockResolvedValueOnce('function plan(api){api.unknown()}');
+  try {
+    const result=await generateMapCodeSuggestion('阅读和整理手稿',map,all,{...opts,createAsset,reuseExistingAssets:true,reusableAssetIds:allowed});
+    expect(result.draftFallback?.kind).toBe('template');
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(createAsset).not.toHaveBeenCalled();
+    expect(result.generatedAssets).toHaveLength(0);
+    const out=applyMapOperations(map,result.operations);
+    expect(out.objects.length).toBeGreaterThan(10);
+    expect(new Set(out.objects.map(o=>o.assetId)).size).toBeGreaterThanOrEqual(3);
+    const bounds=getMapObjectVisualAabbs({...out,assets:keep});
+    expect(bounds.length).toBe(out.objects.length);
+    for(const o of out.objects) {
+      expect(allowed).toContain(o.assetId);
+      expect(o.transform.scale).toEqual([1,1,1]);
+      expect(o.locked).toBe(false);
+    }
+    for(const [i,b] of bounds.entries()) {
+      expect(b.min[1]).toBeCloseTo(0);
+      expect(Math.max(b.max[0],-b.min[0])).toBeLessThan(29.6);
+      expect(Math.max(b.max[2],-b.min[2])).toBeLessThan(13.8);
+      expect(b.min[0]>1 || b.max[0]<-1).toBe(true);
+      expect(bounds.slice(i+1).some(c=>b.max[0]>c.min[0] && c.max[0]>b.min[0] &&
+        b.max[2]>c.min[2] && c.max[2]>b.min[2])).toBe(false);
+    }
+    expect(out.lighting.indoorPreset).toBeTruthy();
+    expect(out.interiorArtDirection?.surfaces?.floor?.recipe).toBeDefined();
+    expect(map.objects).toHaveLength(0);
+  }finally{chat.mockRestore()}
+});
+
+it('keeps the reserved side clear and uses the planned furniture families even after a numeric zone offset',async()=>{
+  const base=createEmptyMap('小讲堂','auditorium',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  const all=manduckSceneLibrary();
+  const brief=JSON.stringify({
+    idea:'对着表演台就坐，右边空着练步', stock:['architecture','theater','wardrobe','lounge','logistics'],
+    zones:[['front','左厅',[-15,0,30,28],0,[4,5,0],20],['floor','练步',[15,0,30,28],0,[0,0,0],0]],
+    routes:[['f','fast','floor','front'],['h','hide','floor','front']],watch:[2,0,7],clear:['floor']
+  }).replace('[-15,','[-12-3,');
+  const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce(brief).mockResolvedValueOnce('function plan(api){api.unknown()}');
+  try {
+    const result=await generateMapCodeSuggestion('礼堂',base,all,{...opts,reuseExistingAssets:true});
+    expect(result.draftFallback?.kind).toBe('template');
+    const m=applyMapOperations(base,result.operations);
+    expect(m.objects.length).toBeGreaterThan(6);
+    for(const o of m.objects) {
+      expect(o.transform.position[0]).toBeLessThan(0);
+      expect(all.find(a=>a.id===o.assetId)?.tags?.some(t=>t==='use-theater'||t==='use-wardrobe')).toBe(true);
+    }
+    expect(chat).toHaveBeenCalledTimes(2);
+  }finally{chat.mockRestore()}
+});
+
+it('carries the usual ground and daylight into a new outdoor draft while respecting authored lighting',async()=>{
+  const chat=vi.spyOn(model,'llmChat').mockRejectedValue(new Error('chat_service_unreachable'));
+  try {
+    for(const userSun of [false,true]){
+      const m=createEmptyMap('乡村','outpost',[60,14,60]);
+      if(userSun) m.lighting.sunPosition=[31,12,13];
+      const draft=await generateMapCodeSuggestion('平地果园',m,[],opts);
+      const next=applyMapOperations(m,draft.operations);
+      expect(next.visualSemantics.zones.some(z=>z.id==='manduck:ground-base')).toBe(true);
+      expect(next.renderSchemeId).toBe(userSun ? null : 'render-manduck-farm');
+      if(userSun) expect(next.lighting.sunPosition).toEqual(m.lighting.sunPosition);
+    }
+  }finally{chat.mockRestore()}
+});
+
+it('does not reveal assets on failed drafts when reuse is disabled or the shortlist is empty',async()=>{
+  const all=manduckSceneLibrary();
+  const chat=vi.spyOn(model,'llmChat').mockRejectedValue(new Error('chat_service_unreachable'));
+  try {
+    for(const extra of [{reuseExistingAssets:false},{reuseExistingAssets:true,reusableAssetIds:[]}]){
+      const s=await generateMapCodeSuggestion('展厅',room(),all,{...opts,...extra});
+      const ops=s.operations.filter(o=>o.type==='object.add');
+      expect(ops.length).toBeGreaterThan(2);
+      expect(ops.every(o=>o.object.assetId===null)).toBe(true);
+    }
+  }finally{chat.mockRestore()}
+});
+
 it('reports a partial layout stream as interrupted without interpreting partial code or buying another attempt',async()=>{
   const fetchImpl=vi.fn()
     .mockResolvedValueOnce(Response.json({ok:true,content:'寄卖大厅'}))

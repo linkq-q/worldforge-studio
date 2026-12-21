@@ -1,3 +1,4 @@
+import { readManduckBrief } from '../shared/manduckPlan';
 import type { MapAsset } from '../shared/map';
 import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize';
 import { isBuildingModule } from '../shared/manduckVariety';
@@ -100,15 +101,9 @@ export function planningInventory(assets: readonly MapAsset[], indoor:boolean, i
   return [...common,...examples];
 }
 
-function requested(text?: string): string[] {
-  if (!text) return [];
-  try {
-    const input = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
-    if (Array.isArray(input?.stock)) return input.stock.filter((v: unknown) => typeof v === 'string').slice(0, 5);
-  } catch {
-    /* older free-form plan */
-  }
-  return [];
+export function requestedStockUses(text?: string): string[] {
+  const input = readManduckBrief(text);
+  return Array.isArray(input?.stock) ? input.stock.filter((v: unknown) => typeof v === 'string').slice(0, 5) : [];
 }
 
 function affinity(label: string, brief: string) {
@@ -132,7 +127,7 @@ function affinity(label: string, brief: string) {
 
 export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, intent: string, design?: string) {
   const incoming = assets.filter((a) => !sceneEntry(a) || assetKit(a));
-  const choices = requested(design);
+  const choices = requestedStockUses(design);
   const brief = intent + ' ' + (design ?? '');
   const ranked = assets
     .flatMap((a) => {

@@ -944,9 +944,15 @@ export async function generateMapCodeSuggestion(
   const enclose = (draft: MapAiSuggestion) => map.sceneMode === 'outdoor' && !map.perimeter &&
     !options.discoveryOnly && !draft.blocked ? withPerimeter(draft, themeWall(prompt), true) : draft;
   let stage='策划';
+  let fallbackPool: readonly MapAsset[]=[];
+  let design: string | undefined;
   let reason:string;
   try {
-    const result=await generateMapCodeInner(prompt,map,assets,options,phase=>{stage=phase});
+    const result=await generateMapCodeInner(prompt,map,assets,options,(phase,pool,brief)=>{
+      stage=phase;
+      if (pool) fallbackPool=pool;
+      if (brief) design=brief;
+    });
     if(result.operations.some(op=>op.type==='object.add') || result.blocked) return enclose(result);
     reason='布局脚本没有生成物件';
   } catch(error) {
@@ -970,12 +976,13 @@ export async function generateMapCodeSuggestion(
   }
   options.signal?.throwIfAborted();
   options.onProgress?.({phase:'complete',label:reason+'，已切换为可编辑模板'});
-  return enclose(manduckDraft(map,reason,options.roomFinishes,prompt));
+  const stock=options.uniqueObjects?.length || options.approvedCode ? [] : fallbackPool;
+  return enclose(manduckDraft(map,reason,options.roomFinishes,prompt,stock,design));
 }
 
 async function generateMapCodeInner(
   prompt:string, map:EditableMap, assets:readonly MapAsset[], options:MapCodePlannerOptions,
-  mark:(stage:string)=>void=()=>{}
+  mark:(stage:string, pool?:readonly MapAsset[], brief?:string)=>void=()=>{}
 ):Promise<MapAiSuggestion>{
   const requestMode = options.mode ?? 'generate';
   const indoorRoom = map.sceneMode === 'indoor' ? map.room : null;
@@ -1006,6 +1013,7 @@ async function generateMapCodeInner(
     '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
     (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙与相邻区呼应。先让玩家看到活动和摆设，招牌只在有实际指引作用的地方出现，避免每个入口都正对大字标题。' : '');
   const intentText = prompt+' '+(options.focusPrompt ?? '');
+  if (manduck) mark('策划',availableAssets);
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom,intentText) : [];
   const designAssets=shelf.length ? planningInventory(availableAssets,!!indoorRoom,intentText) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
@@ -1185,7 +1193,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       : '',
     focalPreference ? `User focal preference (optional, interpret rather than blindly obey): ${focalPreference}` : ''
   ].filter(Boolean).join('\n\n');
-  mark('布局脚本');
+  mark('布局脚本',reusableAssets,levelDesign);
   let code = options.approvedCode
     ? normalizeMapCodePlan(options.approvedCode)
     : normalizeMapCodePlan(await llmChat([

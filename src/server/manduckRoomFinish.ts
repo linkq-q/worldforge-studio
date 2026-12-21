@@ -35,7 +35,7 @@ export function manduckRoomFinish(input: InteriorArtDirectionInput) {
   return { input: changed.length ? { ...input, surfaces } : input, changed };
 }
 
-function roomTheme(text: string): ManduckIndoorPreset | undefined {
+export function roomTheme(text: string): ManduckIndoorPreset | undefined {
   if (/医院|诊所|诊疗|医务|医疗|药房|疗养|实验室|洁净|卫生站|勘探舱|研究舱|水族馆|潜水|科研舱|转运站|中转站|车库|研究基地|行李转盘|检修|维修库|机库|车辆段|火车总站|装配线|maintenance|hangar|service bay|aquarium|clinic|hospital|laboratory|infirmary/i.test(text)) return 'clean-daylight';
   if (/博物馆|展厅|展馆|美术馆|画廊|展览|艺术馆|古物|文物|戏院|剧院|音乐厅|排演|排练|剧场|图书馆|书庭|天文馆|演出|stage|theatre|theater|library|gallery|museum|exhibition/i.test(text)) return 'gallery';
   if (/工坊|工房|工匠|酿酒|修道院|酒窖|木工|茶楼|茶馆|修复|锻造|炼金|陶艺|浴场|旅馆|织染|菜场|厂房|印刷厂|制版|作坊|花艺|餐厅|面包|工厂|车间|workshop|brewery|monastery|\bforge\b|tea ?house/i.test(text)) return 'warm-workshop';

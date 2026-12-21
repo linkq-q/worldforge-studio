@@ -55,21 +55,27 @@ export type ManduckPlanReport = Omit<ReturnType<typeof measureManduckPlan>, 'cir
 const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][a-zA-Z0-9_-]{0,31}$/.test(v);
 const coordinate = (v: number) => Number.isFinite(v) && Math.abs(v) <= 4096;
 
-/** This is optional context. A historical text brief must remain replayable without a second call. */
-export function parseManduckPlan(text?: string): ManduckPlan | undefined {
-  if (!text || text.length > 2000 || !text.includes('{')) return;
-  let data;
+/** Share the same non-executable parsing with the stock shortlist. */
+export function readManduckBrief(text?: string) {
+  if (!text || !text.includes('{')) return;
   const source=text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
   try {
-    data = JSON.parse(source);
+    return JSON.parse(source);
   } catch {
+    if (text.length>2000) return;
     // Read one signed numeric offset in an array. Skip quoted strings, never
     // evaluate expressions, and run the full schema checks below as usual.
     const clean=source.replace(/"(?:[^"\\]|\\.)*"|([,[])\s*(-?\d+(?:\.\d+)?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*(?=[,\]])/g,
       (token,start,a,op,b)=>start ? start+String(Number(a)+(op==='+'?1:-1)*Number(b)) : token);
     if (clean===source) return;
-    try { data=JSON.parse(clean); } catch { return; }
+    try { return JSON.parse(clean); } catch { return; }
   }
+}
+
+/** This is optional context. A historical text brief must remain replayable without a second call. */
+export function parseManduckPlan(text?: string): ManduckPlan | undefined {
+  if (!text || text.length > 2000) return;
+  const data=readManduckBrief(text);
   if (
     !data ||
     typeof data.idea !== 'string' ||
