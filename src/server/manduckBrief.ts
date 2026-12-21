@@ -102,7 +102,7 @@ export const moduleGuide = [
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
   '观众面向同一目标用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:20}。按规划件数与场地选短排模块（每段约宽3.2 × 深1.4米，前方+Z），同款多排多列，过半座位空着供变身，工具留通道。两个阵营各自面对并列目标时，同区在同一批 compose 里写两组，各用自己的 face。不要把整面看台做成一条长墙。',
   'pattern 可选 island 围合、wall 贴墙、stall 摊组、aisle 行列、yard 群落。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
-  '先挑库存。stocked 自带陈列，合题就把它作为工作区的 host 或 backs，正面朝活动区，别为同一用途再造空柜。同一款可直接重复，工具分配不同陈列与少量独立小物。新陈列家具写出自带什么、留哪一块可用；除题意要求，不把整层清空。',
+  '先挑库存。stocked 自带陈列，合题就把它作为工作区的 host 或 backs，陈列面朝活动区并留能接近的通道，勿前后紧贴挡住后排。重复同款，工具换内饰并加少量小物。新陈列柜写明多格分散的成组常用品，手边留一块空位；仅题面要求时才把大部分格子留空。',
   '家具定稿后声明小物 api.nest([{host:[桌ID,柜台ID],at:"top",items:[托盘ID,工具包ID,杯ID]},{host:连座ID,at:"seat",items:[随身物甲ID,随身物乙ID,随身物丙ID]}])。host 是款式ID或放置返回值，可用 zone 限区。同区全选用 {zone:"作业区ID",at:"under",items:[货筐ID,工具箱ID]}。成片同款主体共享同一候选池，给3–5款用途相容、轮廓不同的配件，兼顾大小。只给一款会稀疏点缀；无需逐件指定位置或重复ID。sets 的 goods:[商品ID,...] 可代替台面 nest。工具会成簇陈列，也会空出一端和部分同款。',
   '新载体 tags 加 carry-top 台面、carry-seat 座面、carry-inside 内槽或 carry-under 棚下，给对应 at 留真实水平面。可穿行建筑即使是地标也加 carry-under，给内部活动留出真实净空。用 compose 安排内部工位，under 配陈列，留中间过人。小装饰可 decor:true。车顶不放杂物。',
   '题面有成群站立的角色时，用单个或两三只一组的短模型，标 role-screen 和 standing-crowd，series:true 配 aisle 或 yard。工具会保留队形、略微错开站姿。有合适的头饰时角色另加 carry-head，留出扁平头顶并调用 api.nest({host:角色ID,at:"head",items:[配饰甲ID,配饰乙ID,配饰丙ID]})，工具只给部分角色佩戴。座椅和固定队列不标 standing-crowd。'

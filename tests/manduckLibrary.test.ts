@@ -90,6 +90,9 @@ describe('read-only scene library', () => {
   });
   it('keeps openings usable without demanding an empty display or invented cargo on a seat', () => {
     expect(carrierModelHint(['carry-inside'])).toMatch(/built-in/);
+    expect(carrierModelHint(['carry-inside'])).toContain('across several bays');
+    expect(carrierModelHint(['carry-inside'])).toContain('reachable');
+    expect(carrierModelHint(['carry-seat'])).not.toContain('bays');
     expect(carrierModelHint(['carry-top'])).toMatch(/free patch/);
     expect(carrierModelHint(['carry-top','carry-seat'])).toContain('seat');
     expect(carrierModelHint(['carry-head'])).toContain('No hats');

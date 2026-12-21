@@ -37,7 +37,12 @@ export function carrierModelHint(tags: readonly string[]) {
   return [
     'Provide ' + supports.map(k => details[k]).join(' and ') + '.',
     surface
-      ? 'If used for display or work, show a few varied built-in contents against the back or side. Leave a wide free patch reachable from the front for separate props. Respect empty or explicitly counted designs.'
+      ? [
+          supports.includes('inside')
+            ? 'For open display storage, distribute varied built-in clusters across several bays or tiers, with different silhouettes.'
+            : 'On working surfaces, group varied built-in tools near the back or side.',
+          'Leave a continuous free patch reachable from the front at hand height. Respect empty or explicitly counted designs.'
+        ].join(' ')
       : 'Keep those contact areas clear for independent items.'
   ].join(' ');
 }
