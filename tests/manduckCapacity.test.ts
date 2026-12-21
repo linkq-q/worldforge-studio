@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { createEmptyMap, type MapObjectAabb } from '../src/shared/map';
+import { buildModelColliderPlan } from '../src/shared/modelBounds';
+import { createEmptyMap, createMapObject, getMapObjectAabbs, type MapObjectAabb } from '../src/shared/map';
 import { measureCoverReserve, targetPlayers } from '../src/shared/manduckCapacity';
 
 const cover = (objectId: string, x: number, h = 1.3): MapObjectAabb => ({
@@ -37,4 +38,42 @@ it('rejects occluders with no head clearance and candidates outside the playable
       () => 'z'
     ).spaces
   ).toBe(0);
+});
+
+function reserveFor(panel: 'wood'|'glass'|'empty'|'slot', yaw = 0, singleHull = false, blockCenter = false) {
+  const scene = createEmptyMap('shelf', 'showroom', [30, 7, 24], 'voxel', 'indoor', [30, 7, 24]);
+  scene.spawnPoints = [[0, 0, 8]];
+  const board = (id:string, width:number, height:number, depth:number, x:number,y:number,z:number) => ({
+    id, transform:{ pos:[x,y,z] }, mesh:{ type:'box', params:{ width,height,depth } }
+  });
+  const modelJson = { nodes: [
+    board('left', .08, 2, .48, -1.56, 1, 0), board('right', .08, 2, .48, 1.56, 1, 0),
+    board('top', 3.2, .12, .48, 0, 1.94, 0),
+    ...(panel === 'empty' ? [] : [-1, 0, 1].map(x => ({
+      ...board('b'+x, panel === 'slot' ? .77 : 1, 1.9, .04, x, .95, -.22),
+      ...(panel === 'glass' ? { tags:[{ tag:'base',value:'glass' }] } : {})
+    })))
+  ] };
+  const colliderPlan=buildModelColliderPlan(modelJson);
+  const item=createMapObject('柜子','asset-shelf');
+  item.transform.rotation[1]=yaw;
+  scene.objects=[item];
+  scene.assets=[{id:item.assetId!,name:item.name,prompt:'',createdAt:1,updatedAt:1,mode:'voxel',modelJson,colliderPlan}];
+  const bodies: MapObjectAabb[]=singleHull
+    ? [{objectId:item.id,min:[-1.6,0,-.24],max:[1.6,2,.24]}]
+    : getMapObjectAabbs(scene).filter(b => b.max[2]-b.min[2]>.05 || yaw!==0);
+  if (blockCenter) bodies.push({objectId:'cross',min:[-.18,0,-2],max:[.18,1.2,2]});
+  return measureCoverReserve(scene,bodies,new Set([item.id]),()=>false,()=>'room').spaces;
+}
+
+it('counts joined thin backs even when omitted from the collision budget, once per cabinet', () => {
+  expect(reserveFor('wood')).toBe(1);
+  expect(reserveFor('wood', Math.PI/2)).toBe(1);
+  expect(reserveFor('wood', Math.PI/4)).toBe(1);
+});
+it('does not count open, slotted or glazed shelves just because the movement hull is solid', () => {
+  for(const kind of ['empty','glass','slot'] as const) expect(reserveFor(kind, 0, true),kind).toBe(0);
+});
+it('finds free side space when the middle of a broad face is occupied', () => {
+  expect(reserveFor('wood',0,true,true)).toBe(1);
 });

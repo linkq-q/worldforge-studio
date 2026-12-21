@@ -1,10 +1,101 @@
-import type { EditableMap, MapObjectAabb } from './map';
+import { getObjectWorldTransforms, type EditableMap, type MapObjectAabb, type WorldTransform } from './map';
+import { inspectModelSpace, type Aabb } from './modelBounds';
 import { buildManduckProbe, withWalkGeometry } from './manduckCirculation';
 import { MANDUCK_STANDING } from './manduckGameplay';
 import type { Vec3 } from './protocol';
 
 export function targetPlayers(value?: unknown) {
   return typeof value === 'number' && Number.isInteger(value) && value >= 2 && value <= 16 ? value : 8;
+}
+
+// Collision prioritizes bulky pieces. A cabinet may lose its back panel in that
+// reduction, while a single fallback hull can fill an entirely empty frame.
+function coverShape(model: unknown) {
+  const { localBounds, parts } = inspectModelSpace(model);
+  const nodes = (model as { nodes?: { id?: string; tags?: { tag?: string; value?: string }[] }[] })?.nodes;
+  const glass = new Set(Array.isArray(nodes) ? nodes.filter(n => Array.isArray(n.tags)
+    && n.tags.some(t => t?.tag === 'base' && t.value === 'glass')).map(n => n.id) : []);
+  return { bounds: localBounds, panels: parts.filter(p => !glass.has(p.nodeId)) };
+}
+
+// Adjacent panels can share a silhouette. At every break in their vertical
+// spans, the full body width must still be backed by nearby solid pieces.
+function screens(panels: Aabb[], axis: 0 | 2, left: number, right: number, low: number, high: number) {
+  const strip = panels.filter(p => p.max[axis] > left && p.min[axis] < right && p.max[1] > low && p.min[1] < high);
+  const cuts = new Set([low]);
+  for (const p of strip) if (p.max[1] < high - 1e-6) cuts.add(p.max[1]);
+  for (const y of cuts) {
+    let edge = left;
+    for (const { min, max } of strip) {
+      if (min[axis] > edge + 1e-6) break;
+      if (min[1] <= y + 1e-6 && max[1] > y + 1e-6) edge = Math.max(edge, max[axis]);
+      if (edge >= right - 1e-6) break;
+    }
+    if (edge < right - 1e-6) return false;
+  }
+  return true;
+}
+
+const r = MANDUCK_STANDING.radius;
+const identity: WorldTransform = { position:[0,0,0], scale:[1,1,1], rotation:[0,0,0] };
+
+// Project in the model's own frame so a rotated shelf does not gain a thick,
+// solid corner. Standing and approach are still checked in world space.
+function* faces(bounds: Aabb, panels: Aabb[], transform: WorldTransform) {
+  const { position:[px,py,pz], rotation:[pitch,yaw,roll], scale } = transform;
+  if (pitch || roll || scale.some(n => n <= 0)) return;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const { min, max } = bounds;
+  if ((max[1] - min[1]) * scale[1] < .7) return;
+  for (const normal of [0,2] as const) {
+    const axis = normal === 0 ? 2 : 0, half = r / scale[axis];
+    const mid = (max[axis] + min[axis]) / 2;
+    const range = mid - min[axis] - half;
+    if (range < -1e-6) continue;
+    const span = range - .14 / scale[axis];
+    for (const sign of [1,-1]) {
+      const nx = sign * (normal === 0 ? c : s), nz = sign * (normal === 0 ? -s : c);
+      const edge = sign > 0 ? max[normal] : min[normal];
+      const near = panels.filter(p => (sign > 0 ? edge - p.max[normal] : p.min[normal] - edge)
+        * scale[normal] <= MANDUCK_STANDING.height).sort((a,b) => a.min[axis] - b.min[axis]);
+      if (!near.length) continue;
+      for (const along of span > half ? [mid, mid - span, mid + span] : [mid]) {
+        const u = (normal === 0 ? edge : along) * scale[0], v = (normal === 2 ? edge : along) * scale[2];
+        const x = px + u * c + v * s + nx * (r + .16), z = pz - u * s + v * c + nz * (r + .16);
+        yield { x,z,nx,nz, backed(y:number) {
+          const low = (y - py + .45) / scale[1], high = (y - py + .95) / scale[1];
+          return min[1] <= low && max[1] >= high && screens(near, axis, along-half, along+half, low, high);
+        } };
+      }
+    }
+  }
+}
+
+function* coverCandidates(map: EditableMap, boxes: MapObjectAabb[], eligible: Set<string>) {
+  const transforms = getObjectWorldTransforms(map);
+  const assets = new Map(map.assets?.map(a => [a.id, a]));
+  const objects = new Map(map.objects.map(o => [o.id, o]));
+  const shapes = new Map<string, ReturnType<typeof coverShape>>();
+  const checked = new Set<string>();
+  for (const box of boxes) {
+    const { objectId } = box;
+    if (!eligible.has(objectId) || checked.has(objectId)) continue;
+    const t = transforms.get(objectId);
+    const asset = assets.get(objects.get(objectId)?.assetId ?? '');
+    if (asset && t) {
+      let shape = shapes.get(asset.id);
+      if (!shape) {
+        shape = coverShape(asset.modelJson);
+        shapes.set(asset.id, shape);
+      }
+      if (shape.bounds) {
+        checked.add(objectId);
+        yield { objectId, sides:faces(shape.bounds,shape.panels,t) };
+        continue;
+      }
+    }
+    yield { objectId, sides:faces(box,[box],identity) };
+  }
 }
 
 // A conservative proxy for standing space beside cover. Test clear approach and
@@ -19,8 +110,7 @@ export function measureCoverReserve(
   target?: number
 ) {
   const players = targetPlayers(target),
-    hiders = players - 1,
-    r = MANDUCK_STANDING.radius;
+    hiders = players - 1;
   const { probe } = buildManduckProbe(map, withWalkGeometry(map, boxes), wet);
   const selected: Vec3[] = [],
     used = new Set<string>(),
@@ -38,35 +128,19 @@ export function measureCoverReserve(
     }
     return false;
   };
-  for (const { min, max, objectId } of boxes) {
-    if (!eligible.has(objectId) || used.has(objectId) || max[1] - min[1] < 0.7) continue;
-    for (const [nx, nz] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1]
-    ]) {
-      const axis = nx ? 2 : 0;
-      if (max[axis] - min[axis] < 2 * r) continue;
-      const x = nx ? (nx > 0 ? max[0] : min[0]) + nx * (r + 0.16) : (max[0] + min[0]) / 2;
-      const z = nz ? (nz > 0 ? max[2] : min[2]) + nz * (r + 0.16) : (max[2] + min[2]) / 2;
-      const layer = probe(x, z).layers.find(
-        (l) => !l.stair && !l.flight && min[1] <= l.y + 0.45 && max[1] >= l.y + 0.95
-      );
-      if (!layer) continue;
-      const p: Vec3 = [x, layer.y, z];
-      const zone = zoneAt(p);
-      if (
-        !zone ||
-        !outsideSpawn(p) ||
-        selected.some((q) => Math.hypot(x - q[0], p[1] - q[1], z - q[2]) < 2) ||
-        !approach(p, nx, nz)
-      )
-        continue;
-      used.add(objectId);
-      selected.push(p);
-      zones.add(zone);
-      break;
+  for (const {objectId,sides} of coverCandidates(map,boxes,eligible)) {
+    if (used.has(objectId)) continue;
+    candidate: for (const {x,z,nx,nz,backed} of sides) {
+      for (const layer of probe(x,z).layers) {
+        if (layer.stair || layer.flight || !backed(layer.y)) continue;
+        const p: Vec3 = [x,layer.y,z], zone = zoneAt(p);
+        if (!zone || !outsideSpawn(p) || selected.some(q => Math.hypot(x-q[0],p[1]-q[1],z-q[2]) < 2)
+          || !approach(p,nx,nz)) continue;
+        used.add(objectId);
+        selected.push(p);
+        zones.add(zone);
+        break candidate;
+      }
     }
   }
   return { players, hiders, spaces: selected.length, zones: zones.size, margin: selected.length - hiders };
