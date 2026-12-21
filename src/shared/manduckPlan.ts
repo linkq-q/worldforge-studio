@@ -93,11 +93,16 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
     // A blank row carries no spatial intent. Any partially specified zone
     // must still pass all checks, including route and link references below.
     if (row.length === 0 || (row.length === 1 && typeof row[0] === 'string' && !row[0].trim())) continue;
+    // Some plans use a 3D centre [x,y,z,w,d] next to the separate floor.
+    // Only discard an exactly redundant elevation. Conflicts are ambiguous.
+    const rect = row[2];
+    const bounds = Array.isArray(rect) && rect.length === 5 && rect[1] === row[3]
+      ? [rect[0], rect[2], rect[3], rect[4]] : rect;
     const nested =
-      row.length === 6 && Array.isArray(row[2]) && row[2].length === 4 && Array.isArray(row[4]) && row[4].length === 3;
+      row.length === 6 && Array.isArray(bounds) && bounds.length === 4 && Array.isArray(row[4]) && row[4].length === 3;
     if (!nested && row.length !== 11) return;
     const [key, name, x, z, width, depth, y, s, m, l, cover] = nested
-      ? [row[0], row[1], ...row[2], row[3], ...row[4], row[5]]
+      ? [row[0], row[1], ...bounds, row[3], ...row[4], row[5]]
       : row;
     if (
       !id(key) ||

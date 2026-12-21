@@ -120,6 +120,18 @@ it('reads simple signed offsets in zone coordinates as data and keeps titles and
   }
 });
 
+it('accepts one repeated floor coordinate in a compact rectangle only when both elevations agree', () => {
+  const parse = (rect: number[], y = 0) => parseManduckPlan(JSON.stringify({
+    ...raw, zones: [['a', '收件区', rect, y, [17, 5, 0], 17], raw.zones[1]]
+  }));
+  const canonical = [-22, -7.08, 16, 14.16];
+  expect(parse([-22, 0, -7.08, 16, 14.16])).toEqual(parse(canonical));
+  expect(parse([-22, 4, -7.08, 16, 14.16], 4)?.zones[0]).toMatchObject({x:-22, y:4, z:-7.08, width:16, depth:14.16});
+  for (const rect of [[-22, 4, -7, 16, 14], [-22, 0, -7, 0, 14], [-22, 0, -7, 16, 14, 1]]) {
+    expect(parse(rect)).toBeUndefined();
+  }
+});
+
 it('ignores blank zone rows without weakening validation of the real plan', () => {
   const parse = (zones: unknown[]) => parseManduckPlan(JSON.stringify({ ...raw, zones }));
   expect(parse([...raw.zones, ['']])).toEqual(parse(raw.zones));
