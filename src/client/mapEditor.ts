@@ -7689,7 +7689,7 @@ class MapEditor {
     if (!this.renderScene) return;
     // Every map swap goes through `rebuildScene`, which calls this — so this is
     // also where the runtime learns which map its shadow fit should follow.
-    this.renderScene.map = this.state.map;
+    this.renderScene.map = this.displayedMap();
     this.renderScene.updateLighting();
   }
 

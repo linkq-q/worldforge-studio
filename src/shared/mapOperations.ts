@@ -1,3 +1,4 @@
+import { MANDUCK_DAYLIGHT } from './renderScheme';
 import { isPerimeterId, type PerimeterStyle } from './manduckPerimeter';
 import {
   applyTerrainBrushInPlace,
@@ -192,7 +193,7 @@ export type MapWaterBodyPatch = Omit<Partial<MapWaterBody>, 'id'>;
 export type MapOperation =
   | { type: 'perimeter.set'; style: PerimeterStyle }
   | { type: 'world.set'; world: WorldMapState }
-  | { type: 'map.update'; name?: string; size?: Vec3; colors?: Partial<MapBoxColors>; lighting?: Pick<MapLighting, 'pointLightBudget'|'indoorPreset'|'indoorDaylight'>; playerHeight?: number; playerRadius?: number; worldScaleProfile?: WorldScaleProfile; renderPromptSuggestions?: string[]; visualSemantics?: MapVisualSemantics; designSemantics?: MapDesignSemantics; layout?: MapLayout }
+  | { type: 'map.update'; outdoorDaylight?: true; name?: string; size?: Vec3; colors?: Partial<MapBoxColors>; lighting?: Pick<MapLighting, 'pointLightBudget'|'indoorPreset'|'indoorDaylight'>; playerHeight?: number; playerRadius?: number; worldScaleProfile?: WorldScaleProfile; renderPromptSuggestions?: string[]; visualSemantics?: MapVisualSemantics; designSemantics?: MapDesignSemantics; layout?: MapLayout }
   | { type: 'room.set'; room: Partial<MapRoom> }
   | { type: 'interior.art-direction.set'; artDirection: InteriorArtDirectionInput }
   | { type: 'terrain.set'; terrain: MapTerrain }
@@ -309,6 +310,8 @@ export function applyMapOperations(map: EditableMap, operations: readonly MapOpe
         if (next.world && operation.size && (operation.size[0] !== next.world.bundle.plan.recipe.size
           || operation.size[2] !== next.world.bundle.plan.recipe.size)) throw new Error('world_size_is_recipe_owned');
         if (operation.name !== undefined) next.name = operation.name;
+        if (operation.outdoorDaylight === true && next.sceneMode === 'outdoor' && !next.world &&
+            !next.renderSchemeId && next.confirmedAt == null) next.renderSchemeId = MANDUCK_DAYLIGHT.id;
         if (isIndoorLightingPreset(operation.lighting?.indoorPreset)) {
           next.lighting.indoorPreset=operation.lighting.indoorPreset;
           if (operation.lighting.indoorDaylight === true && operation.lighting.indoorPreset !== 'workshop') {

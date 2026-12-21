@@ -19,11 +19,12 @@ afterEach(async () => {
 });
 
 describe('render schemes', () => {
-  it('ships the two accepted stylized presets plus a neutral indoor base', () => {
+  it('ships the stylized presets, neutral indoor base and Manduck sky in stable order', () => {
     expect(BUILTIN_RENDER_SCHEMES.map((scheme) => scheme.id)).toEqual([
       'render-runtime-sketch-mist',
       'render-runtime-comic-print',
-      'render-indoor-neutral'
+      'render-indoor-neutral',
+      'render-manduck-daylight'
     ]);
   });
 

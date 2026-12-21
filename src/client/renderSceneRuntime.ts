@@ -22,7 +22,7 @@ import type { RenderedMap } from './mapRenderer';
 import type { Vec3 } from '../shared/protocol';
 import { DEFAULT_SUN_POSITION, type EditableMap } from '../shared/map';
 import { isPointInsideWaterBody } from '../shared/mapWater';
-import type { RenderScheme } from '../shared/renderScheme';
+import { MANDUCK_DAYLIGHT, type RenderScheme } from '../shared/renderScheme';
 import type { VisualTimeOfDay } from '../shared/visualDirection';
 import { mixHexColors } from '../shared/colorDirector';
 import { compileAtmosphereFx } from '../shared/atmosphereFx';
@@ -323,6 +323,11 @@ export class RenderSceneRuntime {
     this.probeFrames = 0;
     this.adapter.applyOutdoorLighting(null);
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Preview mode supplies no explicit scheme. Use only a preset selected
+    // by this map, never the first item in the user's list.
+    if (!scheme && this.map?.sceneMode==='outdoor' && this.map.renderSchemeId===MANDUCK_DAYLIGHT.id) {
+      scheme=MANDUCK_DAYLIGHT;
+    }
     this.currentScheme = scheme;
     applyRenderScheme(this, scheme);
     this.weather.apply(compileRuntimeWeather(scheme?.renderPlan));

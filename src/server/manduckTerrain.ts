@@ -1,5 +1,5 @@
 import { waterPlanningBrief } from './manduckTerrainCheck';
-import { TERRAIN_MIN_HEIGHT, type EditableMap } from '../shared/map';
+import { DEFAULT_SUN_POSITION, TERRAIN_MIN_HEIGHT, type EditableMap } from '../shared/map';
 import { MANDUCK_STANDING } from '../shared/manduckGameplay';
 import { canShapeManduckGround, manduckTerrainForms } from './manduckTerrainForms';
 import type { MapOperation } from '../shared/mapOperations';
@@ -218,6 +218,13 @@ function trimCorners(points:[number,number][]):[number,number][] | undefined {
   if(Math.abs(area)<1.72*(b-a)*(d-c)) return;
   const r=Math.min(.9,span*.1);
   return [[a+r,c],[b-r,c],[b,c+r],[b,d-r],[b-r,d],[a+r,d],[a,d-r],[a,c+r]];
+}
+
+export function useDraftDaylight(map: EditableMap, request: string) {
+  if (map.sceneMode!=='outdoor' || map.world || map.confirmedAt!=null || map.renderSchemeId ||
+      map.objects.length || map.paintStrokes.length || map.visualSemantics.zones.length ||
+      map.lighting.sunPosition.some((v,i)=>v!==DEFAULT_SUN_POSITION[i])) return false;
+  return !/夜|晚霞|傍晚|黄昏|夕阳|落日|日落|日出|晨曦|黎明|凌晨|暮色|月光|星空|昏暗|阴天|阴沉|雾|雨|风雪|暴雪|阴云|乌云|天空盒|天空颜色|调色|光照|照明|布光|渲染|天空贴图|原色|原光|(?:不要|无|禁止)(?:使用|添加)?(?:晴空|蓝天|阳光)|\b(?:night\w*|midnight|moonlit|after dark|dawn|dusk|sunset|sunrise|twilight|evening|fog\w*|overcast|rain(?:y|fall|storm)?|mist\w*|storm\w*|blizzard|skybox|hdri|lighting)\b/i.test(map.name+' '+request);
 }
 
 // Only append to the completed first-generation operation list. Prepending a

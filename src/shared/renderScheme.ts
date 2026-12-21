@@ -49,6 +49,34 @@ export interface RenderSuggestion {
 
 export const INDOOR_RENDER_SCHEME_ID = 'render-indoor-neutral';
 
+const DAYLIGHT_ID = 'render-manduck-daylight';
+
+// Use the farm's panorama and warm light. Keep the authored
+// ground and model palette, including in scenes dominated by pale materials.
+export const MANDUCK_DAYLIGHT = builtinScheme(DAYLIGHT_ID, '晴空暖日',
+  '暖日、蓝天和柔和的遮阴。保留场地和道具原来的配色。', {
+    background: '#79b8dc',
+    fogColor: '#bad6df',
+    fogDensity: .0002,
+    hemisphereSkyColor: '#f3f1fb',
+    hemisphereGroundColor: '#ad9891',
+    hemisphereIntensity: 3.1,
+    sunColor: '#ffdf9c',
+    sunIntensity: 3.32,
+    exposure: 1
+  }, {
+    version: 2, baseSchemeId: DAYLIGHT_ID,
+    modules: [
+      { id:'environment.hdri', params:{ texture:'farm-clouds-blue-4k-v8.png', backgroundVisibility:'visible',
+        rotation:24, exposure:.93, saturation:.94, intensity:1, useAsEnvironment:'off', environmentIntensity:0 } },
+      { id:'runtime.surface-style', params:{mode:'pbr'} },
+      { id:'runtime.light-rig', params:{recipe:'neutral',strength:1, warmth:.06, shadowSoftness:.55} },
+      { id:'runtime.color-grade', params:{recipe:'neutral', contrast:1.03, saturation:1.04, shadowLift:.012} },
+      { id:'runtime.post-quality', params:{bloom:'off',ssao:'soft'} },
+      { id:'runtime.underwater', params:{mode:'clear'} }
+    ]
+  });
+
 export const BUILTIN_RENDER_SCHEMES: readonly RenderScheme[] = [
   builtinScheme('render-runtime-sketch-mist', '淡彩素描晨雾', '程序化交叉排线与柔和晨雾，保留少量原始色彩。', {
     background: '#c9d2cf',
@@ -146,7 +174,8 @@ export const BUILTIN_RENDER_SCHEMES: readonly RenderScheme[] = [
       { id: 'runtime.light-rig', params: { recipe: 'interior-daylight' } },
       { id: 'runtime.post-quality', params: { bloom: 'off', ssao: 'soft' } }
     ]
-  })
+  }),
+  MANDUCK_DAYLIGHT
 ];
 
 export function createRenderScheme(input: Partial<RenderScheme>): RenderScheme {

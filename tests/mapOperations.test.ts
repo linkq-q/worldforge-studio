@@ -14,6 +14,13 @@ afterEach(async () => {
 });
 
 describe('map operation transactions', () => {
+  it('resolves the packaged daylight panorama in a fresh editor', async()=>{
+    const isolated=await createStore();
+    const store=new MapStore({rootDir:isolated.rootDir});
+    const sky='farm-clouds-blue-4k-v8.png';
+    expect(await store.resolveHdriFile(sky)).toBe(path.join(process.cwd(),'assets','hdri',sky));
+  });
+
   it('creates a large map with its matching terrain resolution', async () => {
     const store = await createStore();
     const map = await store.createMap({ name: 'large', size: [192, 24, 192] });
@@ -102,7 +109,7 @@ describe('map operation transactions', () => {
         codePlan: { code, placementCount: MAX_MAP_CODE_PLACEMENTS, functions: ['random'] }
       }
     });
-    const restarted = new MapStore({ rootDir: store.rootDir });
+    const restarted = new MapStore({ rootDir: store.rootDir, sharedHdriDir: path.join(store.rootDir, 'shared-hdri') });
 
     expect(code.length).toBeGreaterThan(50_000);
     expect(code.length).toBeLessThanOrEqual(MAX_MAP_CODE_LENGTH);
@@ -279,7 +286,7 @@ describe('map operation transactions', () => {
       code: 'object.overlap', repaired: true
     })]);
     expect(committed.transaction.ai?.generatedAssets).toEqual([{ id: 'arena-shell', name: 'Arena shell' }]);
-    const restartedStore = new MapStore({ rootDir: store.rootDir });
+    const restartedStore = new MapStore({ rootDir: store.rootDir, sharedHdriDir: path.join(store.rootDir, 'shared-hdri') });
     expect((await restartedStore.getUndoTransaction(original.id))?.id).toBe(committed.transaction.id);
 
     const undone = await restartedStore.undoTransaction(original.id);
@@ -378,8 +385,8 @@ describe('map operation transactions', () => {
       timeOfDay: 'evening',
       temperature: 'warm'
     });
-    const restarted = new MapStore({ rootDir: store.rootDir });
-    const [persisted] = await restarted.listHdriTextures();
+    const restarted = new MapStore({ rootDir: store.rootDir, sharedHdriDir: path.join(store.rootDir, 'shared-hdri') });
+    const persisted = (await restarted.listHdriTextures()).find(texture => texture.file === 'forest.exr');
 
     expect(updated.tags).toEqual(['forest', 'evening', 'warm']);
     expect(persisted).toMatchObject({
@@ -409,7 +416,7 @@ describe('map operation transactions', () => {
 async function createStore(): Promise<MapStore> {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'worldforge-transactions-'));
   tempDirs.push(rootDir);
-  const store = new MapStore({ rootDir });
+  const store = new MapStore({ rootDir, sharedHdriDir: path.join(rootDir, 'shared-hdri') });
   await store.ensureReady();
   return store;
 }

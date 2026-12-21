@@ -2,7 +2,7 @@ import { proposeLevelFlight, validateLevelFlight } from './manduckLevelFlight';
 import { familyName, furnishingGap, plantingRow, safeSibling, stallDisplayCount } from './manduckVariant';
 import { manduckDraft } from './manduckDraft';
 import { canShapeManduckGround } from './manduckTerrainForms';
-import { conflictsWithFlatBrief, manduckTerrainBrief, manduckRelief, manduckGroundBase } from './manduckTerrain';
+import { conflictsWithFlatBrief, manduckTerrainBrief, manduckRelief, manduckGroundBase, useDraftDaylight } from './manduckTerrain';
 import { createManduckPistes, type PisteBinding } from './manduckTerrainSki';
 import { reviewManduckWaterAndSnow } from './manduckTerrainCheck';
 import { isBuildingModule, sharedLimit, sharedUses, varietyBudget } from '../shared/manduckVariety';
@@ -5637,6 +5637,8 @@ function executeMapCodePlanInternal(
       options.preserveFinishes ? undefined : activity?.bowls,
       !options.preserveFinishes && isManduckDraft && !planningMap.visualSemantics.zones.length
         ? options.manduckIntent : undefined));
+    if (isManduckDraft && !options.preserveFinishes && useDraftDaylight(planningMap, options.manduckIntent!)
+      && !operations.some(op=>op.type==='sun.set')) operations.push({type:'map.update',outdoorDaylight:true});
   }
   const clearanceOperations = repairSpatialIssues && map.sceneMode === 'outdoor' && operations.length > 0
     ? compileMapNaturalClearance(applyMapOperations(planningMap, operations))

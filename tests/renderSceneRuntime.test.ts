@@ -7,7 +7,7 @@ import {
   type RenderSchemeTargets
 } from '../src/client/renderSceneRuntime';
 import { RenderRuntimeAdapter } from '../src/client/renderRuntimeAdapter';
-import { BUILTIN_RENDER_SCHEMES, createRenderScheme } from '../src/shared/renderScheme';
+import { BUILTIN_RENDER_SCHEMES, createRenderScheme, MANDUCK_DAYLIGHT } from '../src/shared/renderScheme';
 import { createEmptyMap } from '../src/shared/map';
 
 const PLAIN_SCHEME = BUILTIN_RENDER_SCHEMES[0];
@@ -311,7 +311,7 @@ describe('RenderSceneRuntime sizing', () => {
     (mesh.material as THREE.Material).dispose();
   });
 
-  it('invalidates untagged and shared materials only when the shadow filter changes', () => {
+  function shadowFixture() {
     const { targets, adapter, rendered } = createTargets();
     const material = new THREE.MeshStandardMaterial();
     const second = new THREE.MeshStandardMaterial();
@@ -338,6 +338,27 @@ describe('RenderSceneRuntime sizing', () => {
       weather: { apply: vi.fn() },
       applySurfaceCapabilities: vi.fn(), captureWeatherBase: vi.fn(), syncAtmosphereFx: vi.fn()
     }) as RenderSceneRuntime;
+    return { runtime, targets, material, second, geometry, outdoorShadows, group };
+  }
+
+  it('uses the preview map’s daylight preset only when no explicit scheme overrides it', () => {
+    const { runtime, targets, material, second, geometry } = shadowFixture();
+    runtime.map = createEmptyMap('码头', 'test', [60, 16, 60]);
+    runtime.map.renderSchemeId = MANDUCK_DAYLIGHT.id;
+    runtime.applyScheme(null);
+    expect(targets.hdriSky.apply).toHaveBeenCalledWith(expect.objectContaining({ texture:'farm-clouds-blue-4k-v8.png' }));
+    expect(runtime.hemisphereLight.intensity).toBe(MANDUCK_DAYLIGHT.settings.hemisphereIntensity);
+    runtime.applyScheme(STYLED_SCHEME);
+    expect(runtime.hemisphereLight.intensity).toBe(STYLED_SCHEME.settings.hemisphereIntensity);
+    runtime.map.renderSchemeId = null;
+    runtime.applyScheme(null);
+    expect(targets.hdriSky.clear).toHaveBeenCalled();
+    expect(runtime.hemisphereLight.intensity).not.toBe(MANDUCK_DAYLIGHT.settings.hemisphereIntensity);
+    material.dispose(); second.dispose(); geometry.dispose();
+  });
+
+  it('invalidates untagged and shared materials only when the shadow filter changes', () => {
+    const { runtime, targets, material, second, geometry, outdoorShadows, group } = shadowFixture();
     const scheme = createRenderScheme({ name: 'sunlit filter', settings: PLAIN_SCHEME.settings,
       renderPlan: { version: 2, baseSchemeId: PLAIN_SCHEME.id, modules: [{
         id: 'runtime.outdoor-lighting', params: { quality: 2, shadowQuality: 2, shadowSoftness: 0.5,
