@@ -505,6 +505,11 @@ async function readChatApiResponse(
     const type = payload.type ?? event;
     const stage = payload.stage ?? event;
     streamEvents.add(payload.stage ?? payload.type ?? event);
+    // Some relays finish an HTTP 200 stream with just {error:{message}}.
+    // Keep the partial text for diagnosis but never pass it off as a complete plan.
+    if (payload.error || event === 'error' || type === 'response.error' || type === 'response.failed' || payload.stage === 'error' || payload.ok === false) {
+      error = (typeof payload.error === 'string' ? payload.error : payload.error?.message) || 'chat_stream_failed';
+    }
     if (stage === 'thinking_start') {
       onProgress?.({ phase: 'consulting', label: '模型正在思考', detail: '等待思考结果' });
       return;
@@ -556,9 +561,6 @@ async function readChatApiResponse(
     }
     if (event === 'result' || type === 'result') {
       content = payload.content ?? payload.choices?.[0]?.message?.content ?? content;
-    }
-    if (event === 'error' || type === 'response.error' || type === 'response.failed' || payload.stage === 'error' || payload.ok === false) {
-      error = typeof payload.error === 'string' ? payload.error : payload.error?.message ?? 'chat_stream_failed';
     }
   };
 

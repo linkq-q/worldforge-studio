@@ -257,6 +257,19 @@ describe('model API adapter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('surfaces a bare relay error even after a successful HTTP status and text chunks', async () => {
+    const partialContent='function plan(api){';
+    const raw=[
+      {choices:[{delta:{content:partialContent}}]},
+      {error:{message:'Upstream response stream was interrupted',type:'upstream_error'}}
+    ].map(o=>'data: '+JSON.stringify(o)).join('\n\n');
+    const fetchImpl=vi.fn().mockResolvedValue(new Response(raw,{headers:{'content-type':'text/event-stream'}}));
+    await expect(llmChat([{role:'user',content:'plan'}],{fetchImpl,retryConnectionOnly:true})).rejects.toMatchObject({
+      name:'ChatPartialResponseError',message:'Upstream response stream was interrupted',partialContent
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts OpenAI-compatible chat completion reasoning chunks', async () => {
     const onProgress = vi.fn();
     const fetchImpl = vi.fn().mockResolvedValue(new Response([

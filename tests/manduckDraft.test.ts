@@ -21,6 +21,23 @@ it('keeps an editable and visibly labelled blockout after a bad first layout wit
     expect(map.objects).toHaveLength(0);
   }finally{chat.mockRestore()}
 });
+it('reports a partial layout stream as interrupted without interpreting partial code or buying another attempt',async()=>{
+  const fetchImpl=vi.fn()
+    .mockResolvedValueOnce(Response.json({ok:true,content:'寄卖大厅'}))
+    .mockResolvedValueOnce(new Response([
+      'data: '+JSON.stringify({choices:[{delta:{content:'function plan(api){ api.place({assetId:"'}}]}),
+      '',
+      'data: '+JSON.stringify({error:{message:'Upstream response stream was interrupted',type:'upstream_error'}}),
+      ''
+    ].join('\n'),{headers:{'content-type':'text/event-stream'}}));
+  const createAsset=vi.fn();
+  const s=await generateMapCodeSuggestion('陈列',room(),[],{...opts,fetchImpl,createAsset});
+  expect(s.draftFallback?.reason).toMatch(/布局脚本.*中断/);
+  expect(s.operations.some(o=>o.type==='object.add')).toBe(true);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(createAsset).not.toHaveBeenCalled();
+});
+
 it('can start without even a plan, and never replaces a user cancellation',async()=>{
   const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('').mockRejectedValueOnce(new DOMException('停止','AbortError'));
   try {

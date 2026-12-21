@@ -156,7 +156,7 @@ import {
 import { runAssetGenerationPool, type AssetTaskReporter } from './assetGenerationPool';
 import type { AssetGenerationRequest } from './mapAi';
 import { validateMapSuggestion } from './mapSuggestionValidation';
-import { llmChat } from './modelApi';
+import { ChatPartialResponseError, llmChat } from './modelApi';
 import { CLUSTER_API_PROMPT, solveCluster, type ClusterInput } from './mapCluster';
 import { MANDUCK_STANDING, formatManduckGameplay, manduckPreviewMap, measureManduckGameplay } from '../shared/manduckGameplay';
 import { formatIndoorLevel, indoorLevelFindings, measureIndoorLevel } from '../shared/indoorLevelMetrics';
@@ -952,6 +952,8 @@ export async function generateMapCodeSuggestion(
     if(/map_code_asset_requirement_limit/.test(message)) reason='新资产声明超过可处理上限';
     if(/unknown_library_asset/.test(message)) reason='脚本引用了未开放的资产';
     if(/forbidden_content/.test(message)) reason='脚本要求的资产与房间边界冲突';
+    if (error instanceof ChatPartialResponseError || /response stream was interrupted|chat_stream_failed/i.test(message))
+      reason=stage+'响应中断，未收到完整内容';
     recordGenerationTrace('map.draft-fallback',{stage,reason,code:message.match(/^[a-z_]+/)?.[0]});
   }
   options.signal?.throwIfAborted();
