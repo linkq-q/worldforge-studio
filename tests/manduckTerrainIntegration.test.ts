@@ -26,6 +26,31 @@ it('honours a flat brief with level zones before a mistaken integer-height shelf
   expect(()=>draft('平地操场')).toThrow();
 });
 
+
+it('keeps useful terraces without leaking a partially sampled patch into a fresh draft',()=>{
+  const m=createEmptyMap('活动场','draft',[60,16,60]);
+  m.terrain.style='terrace';
+  const draft = (intent:string)=>executeMapCodePlan(`function plan(api){
+    api.relief({baseY:.5,shelves:[
+      {y:2.5,region:{kind:'polygon',points:[[-15,-12],[15,-12],[15,12],[-15,12]]}},
+      {y:1.5,region:{kind:'polygon',points:[[-1,-1],[1,-1],[1,1],[-1,1]]}}
+    ]});
+    api.foundation({name:'看台',position:[5,2.5,6],width:3,depth:4,height:1,support:'deck',top:'level'});
+  }`,m,[],{scope:'scene',promptMode:'main',manduckIntent:intent,mode:'final',
+    levelDesign:JSON.stringify({idea:'活动场',zones:[['left','西半场',[-14,0,28,50],.5,[4,4,0],16],
+      ['right','东半场',[14,0,28,50],2.5,[4,4,0],16]],watch:[0,3,0],routes:[['rush','fast','left','right'],['side','hide','left','right']]}),
+    legacyApis:false,requestMode:'generate',spatialPolicy:'diagnose'});
+  const result=draft('活动场，分级看台');
+  const map=applyMapOperations(m,result.operations);
+  expect(sampleTerrainHeight(map,0,0)).toBe(2.5);
+  expect(sampleTerrainHeight(map,-22,0)).toBe(.5);
+  expect(map.objects.some(o=>o.name==='看台')).toBe(true);
+  expect(result.diagnostics?.some(d=>d.message.includes('采样点'))).toBe(true);
+  expect(()=>draft('中心必须有 1.5 米的窄台地')).toThrow(/relief_region_too_small/);
+  m.terrain.heights[0]=3;
+  expect(()=>draft('活动场，分级看台')).toThrow();
+});
+
 function shape(keep=false, intent='开放滑板场', preserveFinishes=false) {
   const m=createEmptyMap('碗池','bowl',[60,16,60]);
   m.terrain.style='terrace';

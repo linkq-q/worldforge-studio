@@ -66,6 +66,12 @@ it('keeps explicit negative furnishing lists in indoor prompts without excusing 
   for (const request of ['地面不铺地毯，但墙边加地毯','地面不铺地毯而铺上墙纸','地面铺地毯']) {
     expect(()=>run(request)).toThrow(/indoor_map_code_forbidden_content/);
   }
+  for (const exclusion of ['独立隔断，非地毯。','窄展架。并非墙纸。','独立陈列板，不是房间外壳。']) {
+    expect(run(exclusion)[0].prompt).toContain(exclusion);
+  }
+  for (const positive of ['非地毯，但另加墙纸。','不是墙纸而是地毯。','非地毯材质的地毯']) {
+    expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
+  }
   const kit='鼓组，底部不带地毯，鼓皮无品牌。';
   expect(run(kit)[0].prompt).toContain(kit);
   for (const list of ['鼓标，不含地毯、隔墙或人物。','木腿。没有茶几、地毯、墙或其他家具。','Red barrier. No floor slab, no exhibit, no signs.']) {

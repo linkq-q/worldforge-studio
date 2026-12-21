@@ -243,6 +243,7 @@ const INDOOR_FORBIDDEN_CONTENT = /\b(?:whole|complete|entire)\s+(?:room|interior
 // Validation only. Never rewrite what the artist or planner asked the model to make.
 function indoorPromptForCheck(prompt: string): string {
   return prompt
+    .replace(/(^|[，,。！？；;\n])\s*(?:并?非|不是)\s*(?:房间外壳|地毯|墙纸|地板饰面|墙面饰面|天花饰面)\s*(?=[，,。！？；;\n]|$)/g,'$1')
     .replace(/(^|[，,。！？；;\n])\s*(?:整套)?(?:无(?:底板|底座|地台|地毯|墙纸|房间外壳))+(?=[，,。！？；;\n]|$)/g,'$1')
     .replace(/(^|[.,;!?\n])\s*no\s+(?:floor slab|carpet|rug|room shell|wallpaper)(?=\s*(?:[.,;!?\n]|$))/gi, '$1')
     .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有|不铺设|不铺|不要铺设|不要铺)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
@@ -2834,7 +2835,9 @@ function executeMapCodePlanInternal(
         const [width,height,depth]=map.box.size;
         const rim=spatialPlan && {width,depth,highest:Math.max(spatialPlan.watch[1],...spatialPlan.zones.map(z=>z.y))};
         const aligned=intent!==undefined ? alignDraftShelves(input,intent,height,rim) : undefined;
-        emitSceneOperation(manduckRelief(currentEnvironmentMap(),aligned?.form??input,intent));
+        emitSceneOperation(manduckRelief(currentEnvironmentMap(),aligned?.form??input,intent,(index,cells)=>
+          reportIssue({key:'small-terrace:'+index,code:'code.geometry-unresolved',repaired:false,
+            message:'第 '+(index+1)+' 块台地仅覆盖 '+cells+' 个内部采样点，保留该处已有地面，未放大范围。'})));
         if (aligned) reportIssue({key:'shelf-levels',code:'code.declaration-normalized',repaired:true,
           message:'按半米层级和站立净空对齐自动台面（米） '+aligned.summary+'。'});
         if (intent!==undefined) {
