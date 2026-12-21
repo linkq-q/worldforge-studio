@@ -247,7 +247,7 @@ function indoorPromptForCheck(prompt: string): string {
     .replace(/(^|[，,。！？；;\n])\s*(?:并?非|不是)\s*(?:房间外壳|地毯|墙纸|地板饰面|墙面饰面|天花饰面)\s*(?=[，,。！？；;\n]|$)/g,'$1')
     .replace(/(^|[，,。！？；;\n])\s*(?:整套)?(?:无(?:底板|底座|地台|地毯|墙纸|房间外壳))+(?=[，,。！？；;\n]|$)/g,'$1')
     .replace(/(^|[.,;!?\n])\s*no\s+(?:floor slab|carpet|rug|room shell|wallpaper)(?=\s*(?:[.,;!?\n]|$))/gi, '$1')
-    .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有|不铺设|不铺|不要铺设|不要铺)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
+    .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有|不铺设|不铺|不要铺设|不要铺|无)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
       (clause: string, boundary: string, list: string) => {
         const nouns = list.split(/、|或|以及|和/).map(word => word.trim());
         if (!nouns.every(noun => /^[\u4e00-\u9fff]{1,12}$/.test(noun) && !/但|再|而|生成|铺|需要|放置|加入|添加|改为|带有/.test(noun))) return clause;
@@ -3740,9 +3740,7 @@ function executeMapCodePlanInternal(
       return weight > 0 ? total / weight : 0;
     },
     poissonDisk(options: {
-      bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }
-        | { xMin: number; xMax: number; zMin: number; zMax: number }
-        | [Point2, Point2];
+      bounds?: CodeSamplingBounds;
       minDistance: number;
       maxPoints?: number;
       attempts?: number;
@@ -3754,10 +3752,7 @@ function executeMapCodePlanInternal(
     },
     sampleProbabilityField(
       options: {
-        bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }
-          | { xMin: number; xMax: number; zMin: number; zMax: number }
-          | { x: Point2; z: Point2 }
-          | [Point2, Point2];
+        bounds?: CodeSamplingBounds;
         maxPoints?: number;
         candidates?: number;
         minDistance?: number;
@@ -3792,9 +3787,7 @@ function executeMapCodePlanInternal(
     optimizeLayout(
       options: {
         items: Array<{ id: string; position: Point2; rotationY?: number; fixed?: boolean }>;
-        bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }
-          | { xMin: number; xMax: number; zMin: number; zMax: number }
-          | [Point2, Point2];
+        bounds?: CodeSamplingBounds;
         iterations?: number;
         translationStep?: number;
         rotationStep?: number;
@@ -6884,7 +6877,7 @@ The sandbox exposes exactly these WorldForge API keys and any additional modules
 ${airborne && isTerraceTerrain(map) ? '- Land: api.relief on empty ground when the brief calls for it. Never reset it after placing features.' : `- Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.`}
 - Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?,widths?}) (3+ points for lakes/oceans, 2+ for rivers; for rivers use widths with one width per point in metres or width for a uniform channel; ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
 - Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter,direction,dimensions}) crosses the actual water boundary; center lies inside it and direction crosses opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
-- Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?,maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
+- Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?:[minX,minZ,maxX,maxZ],maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
 - Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,${airborne ? `top?:'level',materialId?,support?:'solid'|'deck'}) gives a level top. For a gallery choose support:'deck',position:[x,topY,z]. Prefer shaped terrain to slabs outdoors.` : `top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?,assetId?}) links levels (auto ≤28°). Stairs, ramps, decks and platforms are slots: pass assetId of a library asset (tagged slot:stairs, slot:ramp, slot:deck or slot:platform, authored rising toward +Z) to skin one; the program stretches it over the slot, otherwise the first tagged library asset or a plain procedural shape is used.`} api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis. api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects onto a flat api.place/api.placeBetween top in metres. count is requested stacks, not guaranteed items. Use the returned child IDs' length for actual count. Existing decor consumes space. Prefer clear tops and reserve other suitable hosts for overflow.
 
 Use one object for surface, e.g. api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); reuse it as {waterId:stream}. Keep display names separate from IDs.
@@ -9777,10 +9770,22 @@ function optimizeLayoutItems(
   }));
 }
 
+type CodeSamplingBounds =
+  | { minX: number; maxX: number; minZ: number; maxZ: number }
+  | { xMin: number; xMax: number; zMin: number; zMax: number }
+  | { x: Point2; z: Point2 }
+  | [Point2, Point2]
+  | [number, number, number, number];
+
 function normalizePoissonBounds(
   value: unknown,
   fallback: { minX: number; maxX: number; minZ: number; maxZ: number }
 ): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  if (Array.isArray(value) && value.length === 4 && value.every(Number.isFinite)) {
+    const [minX,minZ,maxX,maxZ] = value;
+    if (!(minX < maxX && minZ < maxZ)) throw new Error('invalid_map_code_sampling_bounds:expected=[minX,minZ,maxX,maxZ]');
+    return {minX,minZ,maxX,maxZ};
+  }
   if (Array.isArray(value) && value.length >= 2) {
     const min = point2(value[0]);
     const max = point2(value[1]);

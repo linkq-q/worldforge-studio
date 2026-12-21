@@ -72,6 +72,12 @@ it('keeps explicit negative furnishing lists in indoor prompts without excusing 
   for (const positive of ['非地毯，但另加墙纸。','不是墙纸而是地毯。','非地毯材质的地毯']) {
     expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
   }
+  for (const exclusion of ['四联绒椅，无地台、地毯和人。','魔术师，脚下没有底板、地毯、台座或其他场景。','展架。无底座、墙纸或地毯。']) {
+    expect(run(exclusion)[0].prompt).toContain(exclusion);
+  }
+  for (const positive of ['无边框的地毯','无底板、添加墙纸。','无地毯但有墙纸。','无底板、地毯和人，另加一块地毯。','无靠背座椅配地毯']) {
+    expect(()=>run(positive)).toThrow(/indoor_map_code_forbidden_content/);
+  }
   const kit='鼓组，底部不带地毯，鼓皮无品牌。';
   expect(run(kit)[0].prompt).toContain(kit);
   for (const list of ['鼓标，不含地毯、隔墙或人物。','木腿。没有茶几、地毯、墙或其他家具。','Red barrier. No floor slab, no exhibit, no signs.']) {
@@ -89,6 +95,20 @@ it('keeps explicit negative furnishing lists in indoor prompts without excusing 
   }
   expect(() => run(negative,'地毯')).toThrow(/indoor_map_code_forbidden_content/);
   expect(() => run(negative,'隔音舱',['rug'])).toThrow(/indoor_map_code_forbidden_content/);
+});
+
+it('interprets field bounds as two corners even when the tuple is flat',()=>{
+  const map=createEmptyMap('林荫小路','test',[60,16,60]);
+  const run=(bounds:string)=>executeMapCodePlan(`function plan(api){
+    const trees=api.sampleProbabilityField({bounds:${bounds},seed:15,maxPoints:10,candidates:100,minDistance:2},()=>1);
+    if(!trees.length || trees.some(([x,z])=>x < -28 || x> -9 || z<3 || z>26)) throw Error('outside');
+    api.surface({id:'dirt',surface:'soil',region:{kind:'circle',center:trees[0],radius:1}});
+    api.spawn(trees[0]);
+  }`,map,[],{promptMode:'main',scope:'scene',levelDesign});
+  const reference=run('[[-28,3],[-9,26]]');
+  expect(run('[-28,3,-9,26]').operations).toEqual(reference.operations);
+  expect(()=>run('[3,2,1,0]')).toThrow();
+  expect(()=>run('[1,2,3,null]')).toThrow();
 });
 
 it('normalizes two-point oceans only, retaining the polygon requirement for lakes',()=>{
