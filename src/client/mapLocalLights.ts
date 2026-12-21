@@ -112,6 +112,10 @@ export function buildMapLocalLights(
           available++;
           continue;
         }
+        if (fill.name==='shelteredWorkLight') {
+          occupied.push(fill.position);
+          continue;
+        }
         fill.intensity = 1.7;
         fill.distance = 6;
         fill.decay = 0.25;
@@ -190,6 +194,18 @@ export function buildMapLocalLights(
               }
             }
           }
+          if (automaticRoom && candidate.kind==='spot' && direction.y<-.45 && !candidate.authored && !soloObjectId) {
+            const base=candidate.group.matrixWorld.elements[13];
+            const height=base-automaticRoom.position[1];
+            if (height>=Math.max(4,automaticRoom.size[1]*.55)) {
+              world.y=Math.min(world.y,base-.18);
+              // Use the actual throw to the work plane. A high projector with
+              // a default desk lamp's range otherwise dies inside its shade.
+              const reach=(height-1)/-direction.y;
+              range=Math.max(range,reach*1.42);
+              power=THREE.MathUtils.clamp((reach/1.88)**LOCAL_LIGHT_DECAY,1,13);
+            }
+          }
           return { candidate, world, direction, range, power, distance: world.distanceToSquared(camera.position) };
         });
       const visibleCandidates = worldCandidates
@@ -254,10 +270,11 @@ export function buildMapLocalLights(
         light.intensity = map.sceneMode === 'outdoor'
           ? entry.candidate.intensity * (entry.candidate.authored ? 1.35 : 1)
           : indoorLocalIntensity(entry.candidate.intensity, timeOfDay, entry.candidate.role, entry.candidate.authored === true);
-        light.distance = entry.candidate.range;
+        light.intensity*=entry.power;
+        light.distance = entry.range;
         light.angle = THREE.MathUtils.degToRad(entry.candidate.coneAngleDegrees);
         light.penumbra = entry.candidate.penumbra;
-        light.target.position.copy(entry.direction).multiplyScalar(Math.max(2, entry.candidate.range * 0.4));
+        light.target.position.copy(entry.direction).multiplyScalar(Math.max(2, entry.range * 0.4));
       });
     },
     setTimeOfDay: (nextTimeOfDay) => {

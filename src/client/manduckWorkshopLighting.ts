@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getMapObjectVisualAabbs, type EditableMap, type ManduckIndoorPreset } from '../shared/map';
+import { foundationContainsLocalPoint } from '../shared/mapFoundation';
 import { roomContainsPoint } from '../shared/roomOutline';
 
 /** Small, shared reflection probe adapted from the game's museumSurfaces.
@@ -86,6 +87,17 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
   const volumes=profile && targets.length ? getMapObjectVisualAabbs(map) : [];
   const byId=new Map(volumes.map(b=>[b.objectId,b]));
   const focused=new Set(focus.map(o=>o.id));
+  // Reserve one of the existing fills for a used bay below a mezzanine.
+  // A lighting target on the upper floor must not steal the bay below it.
+  const decks=profile && !map.renderSchemeId ? map.objects.filter(o=>o.visible && !o.parentId &&
+    o.foundation?.top==='level' && o.foundation.support==='deck') : [];
+  const cover=([x,y,z]:number[])=>decks.reduce((limit,o)=>{
+    const {position:[u,v,r],rotation:[,yaw]}=o.transform, slab=o.foundation!;
+    const roof=v-slab.thickness, c=Math.cos(yaw),s=Math.sin(yaw);
+    return roof-y>=2.55 && roof<limit && foundationContainsLocalPoint(slab,c*(x-u)-s*(z-r),s*(x-u)+c*(z-r))
+      ? roof : limit;
+  },Infinity);
+  const covered=new Map(areas.map(o=>[o.id,cover(o.transform.position)]));
   const chosen:THREE.Vector3[]=[];
   // Spread the pools across activity islands instead of adding a bulb per copy.
   for(let i=0;i<slots && targets.length;i++){
@@ -94,7 +106,8 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
       const p=new THREE.Vector3(x,y,z);
       const score=i ? Math.min(...chosen.map(q=>q.distanceToSquared(p))) :
         -((x-cx)**2+(z-cz)**2+(y-floor)**2) + (focused.has(subjects[j]?.id) ? w*w+d*d : 0);
-      if (score>best) {best=score;index=j}
+      const bonus=i===0 && Number.isFinite(covered.get(subjects[j]?.id)) ? 2*(w*w+d*d) : 0;
+      if (score+bonus>best) {best=score+bonus;index=j}
     });
     if(i && best<30) break;
     const [x,y,z]=targets.splice(index,1)[0];
@@ -123,11 +136,26 @@ export function workshopLighting(map: EditableMap, sparePoints: number, spareSpo
           break;
         }
       }
+      const roof=covered.get(subject?.id) ?? Infinity;
+      if (Number.isFinite(roof)) {
+        const high=Math.min(roof-.78,Math.max(light.position.y,y+2.6));
+        // Offset across the worktop instead of bleaching its exposed centre.
+        const angle=subject.transform.rotation[1];
+        for (const side of [-1,1,0]) {
+          const u=light.position.x+Math.cos(angle)*side*1.1, v=light.position.z-Math.sin(angle)*side*1.1;
+          if (cover([u,y,v])!==roof || !roomContainsPoint(room,u,v) ||
+            volumes.some(p=>p.min[1]<high+.32 && p.max[1]>high-.32 &&
+              u>p.min[0]-.4 && u<p.max[0]+.4 && v>p.min[2]-.4 && v<p.max[2]+.4)) continue;
+          light.position.set(u,high,v);
+          light.name='shelteredWorkLight';
+          break;
+        }
+      }
       light.position.y=Math.min(light.position.y,floor+h-Math.min(h*.3,2));
       // Bound the incident energy on low ceilings and bright work surfaces.
       const top=b ? Math.min(b.max[1],light.position.y) : y;
       const dist=Math.hypot(light.position.x-x,light.position.y-top,light.position.z-z);
-      light.intensity=Math.min(light.intensity,Math.max(6,3.2*dist*dist));
+      light.intensity=Math.min(light.intensity,Math.max(6,(light.name==='shelteredWorkLight'?6:3.2)*dist*dist));
     }
     rig.add(light);
   }

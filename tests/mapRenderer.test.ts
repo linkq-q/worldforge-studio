@@ -11,7 +11,7 @@ import {
   terrainNormalPixelsFromHeight,
   quantizeCanvasToPalette
 } from '../src/client/mapRenderer';
-import { createEmptyMap } from '../src/shared/map';
+import { createEmptyMap, createMapObject } from '../src/shared/map';
 import { createColorPalette, nearestPaletteColor } from '../src/shared/colorPalette';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import type { MapAsset } from '../src/shared/map';
@@ -1576,6 +1576,42 @@ describe('terrain-only refresh', () => {
 });
 
 describe('derived local lights', () => {
+
+  it('attaches the room light volume to the real shell and disables it for light solo, overrides and other schemes',async()=>{
+    const map=createEmptyMap('棚厅','pool',[20,8,18],'voxel','indoor',[20,8,18]);
+    map.lighting.indoorPreset='warm-workshop';
+    map.assets=[{id:'rootLamp',name:'灯',prompt:'',mode:'voxel',createdAt:0,updatedAt:0,
+      modelJson:{nodes:[]},colliderPlan:{version:1,sourceMeshCount:0,candidateCount:0,boxes:[],fallbackUsed:true},
+      light:{kind:'point',range:8,intensity:5,color:'#ffdca6',offset:[0,0,0]}}];
+    const lamp=createMapObject('灯','rootLamp');
+    lamp.transform.position=[0,6,0];
+    map.objects.push(lamp);
+    const scene=await buildEditableMapGroup(map,{terrainTextureSize:32});
+    try {
+      let uniforms:Record<string,{value:unknown}>|undefined;
+      scene.modelsRoot.traverse(o=>{
+        if (!(o instanceof THREE.Mesh) || !(o.material instanceof THREE.MeshStandardMaterial) || uniforms) return;
+        const shader={...THREE.ShaderLib.standard, uniforms:{} as Record<string,{value:unknown}>};
+        o.material.onBeforeCompile(shader as Parameters<typeof o.material.onBeforeCompile>[0],{} as THREE.WebGLRenderer);
+        if(shader.uniforms.wfRoomMix) uniforms=shader.uniforms;
+      });
+      expect(uniforms?.wfRoomMix.value).toBe(1);
+      const tex=uniforms!.wfRoomSpill.value as THREE.Data3DTexture;
+      const version=tex.version;
+      scene.setLightingSoloObjectId(lamp.id);
+      expect(uniforms?.wfRoomMix.value).toBe(0);
+      scene.setIndoorDaylight!(false);
+      scene.setLightingSoloObjectId(null);
+      expect(uniforms?.wfRoomMix.value).toBe(0);
+      scene.setIndoorDaylight!(true);
+      expect(uniforms?.wfRoomMix.value).toBe(1);
+      scene.objectGroups.get(lamp.id)!.position.x=4;
+      scene.syncObjectTransform(lamp.id);
+      scene.update(0,new THREE.PerspectiveCamera(),100);
+      expect(tex.version).toBeGreaterThan(version);
+    } finally { scene.dispose(); }
+  });
+
   it('dims window light and raises practical lights automatically at night indoors', async () => {
     const map = createEmptyMap('night room', 'map-night-room', [10, 3, 8], 'voxel', 'indoor', [10, 3, 8]);
     map.room!.openings = [

@@ -8,6 +8,7 @@ import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { MANDUCK_FARM } from '../shared/renderScheme';
 import { createRoomCutaway } from './roomCutaway';
+import { buildIndoorBounce } from './indoorBounce';
 import { buildIndoorSkylights, indoorDaylight, indoorKey, indoorWindowPanes, indoorWindowSky } from './manduckIndoorDaylight';
 import { createGlassQualityControl } from './mapGlassQuality';
 import { mapOceanCoast, sampleCoastGrid, type CoastGrid, type OceanCoastField } from '../shared/oceanCoast';
@@ -424,6 +425,9 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   await populateObjectVisuals(map, assets, objectGroups, instancing.handledObjectIds);
   const contacts=buildIndoorContactShadows(map,assets,objectGroups);
   if(contacts) modelsRoot.add(contacts);
+  const bounce=buildIndoorBounce(map,modelsRoot,objectGroups);
+  let automaticLights=true, soloLamp=false;
+  const syncBounce=()=>bounce?.enable(automaticLights && !soloLamp && !artPlan?.lights.length);
   const setGlassQuality = createGlassQualityControl(modelsRoot);
   const objectVisualFinishedAt = performance.now();
   if (options.motionAdapter) {
@@ -491,7 +495,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     objectGroups,
     pickables,
     buildProfile,
-    syncObjectTransform: (id) => { syncObjectTransform(id); if (artPlan?.lights.length) setArtLights(); },
+    syncObjectTransform: (id) => { syncObjectTransform(id); bounce?.changed(id); if (artPlan?.lights.length) setArtLights(); },
     update: (deltaTime, camera, maxDistance) => {
       if (options.terrainOnly) {
         if (sandFlow.strength > 0) {
@@ -508,6 +512,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       motionControllers.forEach((controller) => controller.update(deltaTime, materialElapsedSeconds));
       instancing.updateCulling(camera, maxDistance);
       instancing.updateMaterialEffects(materialElapsedSeconds, camera);
+      bounce?.update();
       localLights.update(camera);
     },
     restoreMaterialEffects: instancing.restoreMaterialEffects,
@@ -533,7 +538,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
         applySceneArt();
         throw error;
       }
-      if (lightsChanged) setArtLights();
+      if (lightsChanged) { setArtLights(); syncBounce(); }
     },
     setTerrainMaterialStyle: (style) => {
       sceneArt.clear();
@@ -582,6 +587,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       roomShell?.skylights?.(useDaylight, windowIntensity);
     },
     setIndoorDaylight: enabled => {
+      automaticLights=enabled;
+      syncBounce();
       useDaylight = enabled && !!daylight;
       if (roomShell) roomShell.shadowShell.visible = !enabled || !indoorKey(map);
       updateDaylight();
@@ -598,7 +605,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       localLights.setQuality(value);
       setGlassQuality(value);
     },
-    setLightingSoloObjectId: (value) => localLights.setSoloObjectId(value),
+    setLightingSoloObjectId: (value) => { soloLamp=!!value; syncBounce(); localLights.setSoloObjectId(value); },
     setLightingHelpersVisible: (visible) => { lightHelpers.group.visible = visible; },
     interactGrass: (position, elapsedSeconds) => grass?.interact(position, elapsedSeconds),
     clearGrassInteraction: () => grass?.clearInteraction(),
@@ -643,6 +650,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       motionControllers.forEach((controller) => controller.dispose());
       paletteMaterials.clear();
       grass?.dispose();
+      bounce?.dispose();
       contacts?.dispose();
       dayPanes?.dispose();
       instancing.dispose();

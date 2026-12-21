@@ -1,0 +1,152 @@
+import * as THREE from 'three';
+import { addMaterialShaderPatch, removeMaterialShaderPatch } from '@voxel-studio/render-runtime/utils/MaterialShaderPatchChain.js';
+import { getObjectWorldTransforms, type EditableMap, type WorldTransform } from '../shared/map';
+import { foundationBoundary } from '../shared/mapFoundation';
+import { pointInPolygon } from '../shared/mapLayout';
+import { indoorDaylight, indoorKey } from './manduckIndoorDaylight';
+
+const PATCH = 'wf-indoor-spill';
+const clamp = THREE.MathUtils.clamp;
+const sq = (n: number) => n*n;
+
+/** Low-frequency light from the room's own fixtures. A single filtered volume
+ * keeps distant pools stable when a nearer lamp wins a live light slot. RGB
+ * stores spill, A stores access to the room's key. No extra lights or passes. */
+export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
+  groups?: ReadonlyMap<string, THREE.Group>) {
+  const room = map.room, daylight = !!indoorDaylight(map);
+  if (!room || !(daylight || indoorKey(map))) return;
+  const assets = new Map((map.assets ?? []).map(a => [a.id,a]));
+  const objects = map.objects.filter(o => o.visible && !o.parentId && !o.behavior?.animation);
+  const lamps = objects.flatMap(object => {
+    const light = object.assetId && assets.get(object.assetId)?.light;
+    if (object.light !== undefined || !light || light.intensity <= 0 || light.range <= 0) return [];
+    return [{object, light, color:new THREE.Color(light.color)}];
+  });
+  // An exceptionally crowded ceiling should not turn into a large bake or
+  // illuminate only the first half of a room.
+  if (!lamps.length || lamps.length > 64) return;
+  const decks = objects.filter(o => o.foundation?.support==='deck' && o.foundation.top==='level');
+  const sources = new Set([...decks,...lamps.map(l => l.object)].map(o => o.id));
+  const [w,h,d] = room.size, [cx,fy,cz] = room.position;
+  const origin = new THREE.Vector3(cx-w/2,fy,cz-d/2);
+  const nx = clamp(Math.ceil(w/.72)+1,6,100), ny = clamp(Math.ceil(h/.72)+1,6,24),
+    nz = clamp(Math.ceil(d/.72)+1,6,100);
+  const sx = w/(nx-1), sy = h/(ny-1), sz = d/(nz-1);
+  const rgba = new Uint8Array(4*nx*ny*nz);
+  const texture = new THREE.Data3DTexture(rgba,nx,ny,nz);
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.unpackAlignment = 1;
+  const mix = {value:1};
+  let dirty = true;
+
+  function bake() {
+    const saved = groups ? null : getObjectWorldTransforms(map);
+    const pose = (id:string):WorldTransform => {
+      const group = groups?.get(id);
+      if (!group) return saved?.get(id) ?? map.objects.find(o=>o.id===id)!.transform;
+      const {position:p,rotation:r,scale:s} = group;
+      return {position:[p.x,p.y,p.z],rotation:[r.x,r.y,r.z],scale:[s.x,s.y,s.z]};
+    };
+    const slabs = decks.map(o => {
+      const {position:[x,y,z],rotation:[,yaw]} = pose(o.id);
+      return {x,y,z,c:Math.cos(yaw),s:Math.sin(yaw),bottom:y-o.foundation!.thickness*.5,ring:foundationBoundary(o.foundation!)};
+    });
+    const lights = lamps.map(({object,light,color}) => {
+      const {position:p,rotation:r,scale:s} = pose(object.id);
+      const v = new THREE.Vector3(...light.offset).multiply(new THREE.Vector3(...s))
+        .applyEuler(new THREE.Euler(...r)).add(new THREE.Vector3(...p));
+      const overhead = p[1]-fy >= Math.max(4,h*.59);
+      const aim = light.kind==='spot' && light.direction
+        ? new THREE.Vector3(...light.direction).applyEuler(new THREE.Euler(...r)).normalize() : null;
+      if (overhead) v.y=Math.min(v.y,p[1]-.16);
+      const radius = clamp(light.range*.52,4.7,8);
+      const power = clamp(light.intensity/5,.16,1.4);
+      return {v,overhead,radius,power,color,aim};
+    });
+    for (let iz=0; iz<nz; iz++) for (let ix=0; ix<nx; ix++) {
+      const x=origin.x+ix*sx, z=origin.z+iz*sz;
+      let deck=-Infinity;
+      for (const {x:px,z:pz,c,s,bottom,ring} of slabs) {
+        if (bottom>deck && pointInPolygon(c*(x-px)-s*(z-pz),s*(x-px)+c*(z-pz),ring)) deck=bottom;
+      }
+      const nearby=lights.flatMap(({v,overhead,radius,power,color,aim})=>{
+        const r2=sq(x-v.x)+sq(z-v.z);
+        return aim || r2<radius*radius ? [{r2,x:x-v.x,z:z-v.z,y:v.y,overhead,radius,power,color,aim}]:[];
+      });
+      for (let iy=0; iy<ny; iy++) {
+        const y=fy+iy*sy, below=y<deck;
+        let red=0, green=0, blue=0, strongest=0;
+        for (const light of nearby) {
+          if (below !== (light.y<deck)) continue;
+          const dy=light.y-y, dist2=light.r2+dy*dy;
+          const strength=light.power*sq(Math.max(0,1-dist2/sq(light.radius)))/(1+dist2*.26);
+          // Pendants also throw a wider, softer footprint down to table height.
+          let offset=light.r2;
+          if (light.aim) {
+            if (light.aim.y>=-.45) continue;
+            offset=sq(light.x+dy*light.aim.x/light.aim.y)+sq(light.z+dy*light.aim.z/light.aim.y);
+          }
+          const cone=light.overhead && dy>0
+            ? sq(Math.max(0,1-offset/sq(Math.min(light.radius,2+dy*.39))))*light.power : 0;
+          const spill=strength*1.5+cone*.235;
+          red+=spill*light.color.r;
+          green+=spill*light.color.g;
+          blue+=spill*light.color.b;
+          strongest=Math.max(strongest,strength*2,cone);
+        }
+        const i=4*(ix+nx*(iy+ny*iz));
+        rgba[i]=Math.min(255,red*255);
+        rgba[i+1]=Math.min(255,green*255);
+        rgba[i+2]=Math.min(255,blue*255);
+        const base=daylight ? (below ? .63 : .95) : .34;
+        rgba[i+3]=255*Math.min(1,base+strongest*.73);
+      }
+    }
+    texture.needsUpdate=true;
+    dirty=false;
+  }
+  bake();
+
+  const materials = new Set<THREE.Material>();
+  root.traverse(node=>{
+    const mesh=node as THREE.Mesh;
+    if (!mesh.isMesh || node.userData.skipShaderApply) return;
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+      if ((m as THREE.MeshStandardMaterial)?.isMeshStandardMaterial && !m.transparent) materials.add(m);
+  });
+  for (const material of materials) {
+    addMaterialShaderPatch(material,PATCH,shader=>{
+      Object.assign(shader.uniforms,{
+        wfRoomSpill:{value:texture},wfRoomMix:mix,wfRoomOrigin:{value:origin},
+        wfRoomSize:{value:new THREE.Vector3(w,h,d)},wfRoomGrid:{value:new THREE.Vector3(nx,ny,nz)}
+      });
+      shader.fragmentShader=`uniform highp sampler3D wfRoomSpill;
+        uniform float wfRoomMix;
+        uniform vec3 wfRoomOrigin,wfRoomSize,wfRoomGrid;
+      `+shader.fragmentShader.replace('#include <lights_fragment_end>',`
+        vec3 wfRoomPos=cameraPosition-vViewPosition*mat3(viewMatrix);
+        vec3 wfRoomUv=clamp((wfRoomPos-wfRoomOrigin)/wfRoomSize,0.0,1.0);
+        vec4 wfSpill=texture(wfRoomSpill,(wfRoomUv*(wfRoomGrid-1.0)+0.5)/wfRoomGrid);
+        vec3 wfRoomN=inverseTransformDirection(geometryNormal,viewMatrix);
+        float wfAccess=mix(1.0,wfSpill.a,wfRoomMix);
+        reflectedLight.directDiffuse*=wfAccess;
+        #if defined(RE_IndirectDiffuse)
+          float wfAmbient=mix(.4,1.,wfAccess);
+          irradiance=irradiance*wfAmbient+wfSpill.rgb*wfRoomMix*(5.6+1.6*wfRoomN.y);
+          iblIrradiance*=wfAmbient;
+        #endif
+        #include <lights_fragment_end>`);
+    },{order:280,cacheKey:()=>PATCH});
+  }
+  return {
+    texture,
+    enable(on:boolean) { mix.value=on?1:0; },
+    changed(id:string) { if (sources.has(id)) dirty=true; },
+    update() { if (dirty && mix.value) bake(); },
+    dispose() {
+      for (const material of materials) removeMaterialShaderPatch(material,PATCH);
+      texture.dispose();
+    }
+  };
+}

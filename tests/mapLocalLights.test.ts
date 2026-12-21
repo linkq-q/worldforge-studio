@@ -83,6 +83,25 @@ it('washes the surface from inside the room even if the light was built into the
   expect(points()[0].position.z).toBeLessThan(-9.5);
 });
 
+it('projects an inherited elevated spot to the actual activity plane without modifying hand-authored beams',()=>{
+  const map=hall();
+  map.objects.splice(1);
+  const fixture=map.assets![0].light!;
+  Object.assign(fixture,{kind:'spot',direction:[0,-1,0],range:7,intensity:8,offset:[0,.3,0]});
+  const spots=(m:EditableMap)=>view(m).rig.group.children.find(x=>x instanceof THREE.SpotLight) as THREE.SpotLight;
+  const automatic=spots(map);
+  expect(automatic.position.y).toBeLessThan(11);
+  expect(automatic.distance).toBeGreaterThan(13);
+  expect(automatic.intensity).toBeGreaterThan(25);
+  const lamp=map.objects[0];
+  lamp.light={...createMapObjectLight('spot'),range:7,offset:[0,.3,0]};
+  expect(spots(map).distance).toBe(7);
+  expect(spots(map).position.y).toBeCloseTo(11.3);
+  delete lamp.light;
+  map.renderSchemeId='own';
+  expect(spots(map).distance).toBe(7);
+});
+
 it('retains authored points before inherited fixtures even when the authored role is fill', () => {
   const map = hall();
   map.lighting.pointLightBudget = 6;
