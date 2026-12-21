@@ -28,7 +28,7 @@ export interface MapPrimitiveBatchInput {
   asset: MapAsset;
   assetTags: string[];
   litWindow?: boolean;
-  indoorMetal?: boolean;
+  generatedInterior?: boolean;
 }
 
 export interface MapPrimitiveBatchOptions {
@@ -204,7 +204,7 @@ export async function buildMapPrimitiveBatches(
 
   for (const input of inputs) {
     objectGroups.set(input.objectId, input.objectGroup);
-    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.indoorMetal);
+    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.generatedInterior);
     await yieldIfNeeded();
     preparedTemplates.add(template);
     const batchableNodeIds = new Set<string>();
@@ -348,12 +348,12 @@ async function takeTemplate(
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
   litWindow:boolean|'daylight'=false,
-  indoorMetal=false
+  generatedInterior=false
 ): Promise<PreparedTemplate> {
-  const key=asset.id+(litWindow ? ':window' : '')+(indoorMetal ? ':paint' : '');
+  const key=asset.id+(litWindow ? ':window' : '')+(generatedInterior ? ':interior' : '');
   let template = templates.get(key);
   if (!template) {
-    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow, indoorMetal);
+    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow, generatedInterior);
     templates.set(key, template);
   }
   return template;
@@ -380,16 +380,38 @@ function paintedMetalParts(nodes: ModelNode[]) {
   return new Set([...byFinish.values()].flatMap(group=>group.colors.size>1 ? group.parts : []));
 }
 
+type RecipeEffects = { materialLayers?: Array<{ type: string; params?: Record<string, unknown> }> };
+
+// Ordinary generated timber can span the frame, dividers and recessed faces.
+// Use one subdued fine grain, leaving named veneers and author overrides alone.
+function applyRoomWood(part: BatchPart) {
+  const recipe = part.materialTagBaseRecipe;
+  const effects = recipe?.effectPackage as RecipeEffects | undefined;
+  const layers = effects?.materialLayers;
+  if (!recipe || !layers?.some(l => l.type === 'Triplanar' && l.params?.pattern === 0)) return;
+  const materialLayers = layers.map(layer => layer.type !== 'Triplanar' ? layer : {
+    ...layer,
+    params: {
+      ...layer.params, strength: .52, scale: 2.8, stretch: 6.7, edge: .018, plankScale: 1.75,
+      cellVariance: .036, macroStrength: .105, fineNoise: .03, grainContrast: .022, warpAmount: 5.6,
+      warpScale: .35, colorLo: [.77, .68, .56], colorHi: [.93, .84, .74]
+    }
+  });
+  part.materialTagBaseRecipe = {
+    ...recipe, key: `${recipe.key}:room-wood`, effectPackage: { ...effects, materialLayers }
+  };
+}
+
 async function prepareTemplate(
   asset: MapAsset,
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
   litWindow:boolean|'daylight',
-  indoorMetal:boolean
+  generatedInterior:boolean
 ): Promise<PreparedTemplate> {
   const modelJson = enforceReadableFoliageColors(asset.modelJson);
   const nodes = readNodes(modelJson);
-  const painted=indoorMetal ? paintedMetalParts(nodes) : undefined;
+  const painted=generatedInterior ? paintedMetalParts(nodes) : undefined;
   const parts: BatchPart[] = [];
   for (let index = 0; index < nodes.length; index += 1) {
     const part=toBatchPart(nodes[index], materialTagPolicy);
@@ -406,7 +428,7 @@ async function prepareTemplate(
     if (requiresRuntimeStandaloneMaterialTag(entry)) part.materialTagRequiresRuntimeStandalone = true;
     else delete part.materialTagRequiresRuntimeStandalone;
   }
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
     // Keep the frame, untagged panes and all standalone glass on their normal
     // recipes. Tint stained glass by the model's own colour, even when the
     // catalogue finish normally reads as a dark reflective object.
@@ -430,6 +452,11 @@ async function prepareTemplate(
       part.materialTagBaseRecipe = part.paintedMetal
         ? { ...recipe, paintedMetal: finish.id, key: `${recipe.key ?? 'default'}:paint=${finish.id}` }
         : { ...recipe, materialId: finish.id, key: `${recipe.key ?? 'default'}:finish=${finish.id}` };
+    }
+    if (generatedInterior && !mat?.materialId && part.mesh) {
+      const tags = part.tags as {tag?:string; value?:string; variant?:string}[];
+      const authored = Object.keys(nodes[index].mesh?.material ?? {}).some(key => !finishKeys.has(key));
+      if (!authored && tags.some(t => t?.tag === 'base' && t.value === 'wood' && !t.variant)) applyRoomWood(part);
     }
     const layer = part.mesh?.material.coplanarDepthLayer;
     if (typeof layer !== 'number' || layer <= 0) continue;
@@ -576,7 +603,7 @@ function applyBaseRecipe(
 ): void {
   if (!recipe) return;
   material.userData.worldforgeBaseMaterialTagRecipe = recipe;
-  const effectPackage = recipe.effectPackage as { materialLayers?: Array<{ type: string; params?: Record<string, unknown> }> } | undefined;
+  const effectPackage = recipe.effectPackage as RecipeEffects | undefined;
   const layers = authoredMaterialLayers(effectPackage?.materialLayers ?? [], recipe.materialId, material);
   if (layers.length) {
     effectRuntime.applyToMaterial(material, {

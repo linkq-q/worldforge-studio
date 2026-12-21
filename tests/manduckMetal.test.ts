@@ -27,10 +27,10 @@ async function room(colors=twoTones, manual=false) {
     colliderPlan:{version:1,boxes:[],sourceMeshCount:2,candidateCount:2,fallbackUsed:false}
   };
   const before = structuredClone(asset);
-  const inputs = [true,false,true].map((indoorMetal,index) => {
+  const inputs = [true,false,true].map((generatedInterior,index) => {
     const objectGroup = new THREE.Group();
     modelsRoot.add(objectGroup);
-    return {objectId:'item'+index, objectGroup, asset, assetTags:[], indoorMetal};
+    return {objectId:'item'+index, objectGroup, asset, assetTags:[], generatedInterior};
   });
   const batch = await buildMapPrimitiveBatches(inputs,{scene,modelsRoot,materialTagPolicy:{disabled:[]}});
   const materials = batch.getBatchMeshes().flatMap(obj=>(obj as THREE.Mesh).material)

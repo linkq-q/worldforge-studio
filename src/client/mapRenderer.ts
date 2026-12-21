@@ -389,7 +389,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     // Foundation skins are stretched to their slot in populateObjectVisuals, not batched at the raw asset size.
     return asset && objectGroup && !object.behavior?.animation && !object.foundation
       ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset),
-        indoorMetal: presetRoom && !object.locked && asset.provider==='gpt' && !asset.libraryId,
+        generatedInterior: presetRoom && !object.locked && asset.provider==='gpt' && !asset.libraryId,
         litWindow: !!object.roomOpeningId && litWindows.has(object.roomOpeningId) }]
       : [];
   }), {
