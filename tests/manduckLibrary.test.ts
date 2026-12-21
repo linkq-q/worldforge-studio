@@ -1,3 +1,4 @@
+import { inspectModelSpace, modelSideRailBoxes } from '../src/shared/modelBounds';
 import { describe, it, expect } from 'vitest';
 import { MANDUCK_SCENE_LIBRARY } from '../src/shared/manduckLibrary';
 import { assetKit } from '../src/shared/mapAssetMetadata';
@@ -22,6 +23,29 @@ describe('read-only scene library', () => {
     a.name = '改名';
     a.tags!.pop();
     expect(await store.loadAsset(a.id)).toEqual(assets.find((b) => b.id === a.id));
+  });
+  it('keeps old stair references loadable and gives new wooden galleries solid rises and two continuous handrails',async()=>{
+    const store=new MapStore();
+    const old=await store.loadAsset('asset-fc7556b9-a2f18224-md1');
+    const kit=structureKits(assets).find(t=>t.id==='kit-loft')!;
+    expect(kit.parts.stairs!.id).not.toBe(old.id);
+    expect(assets.filter(a=>a.id===old.id)).toHaveLength(0);
+    for(const id of ['kit-loft','kit-jade','kit-stage','kit-foundry','kit-quay','kit-stone','kit-day','kit-spa']){
+      const stairs=structureKits(assets).find(k=>k.id===id)!.parts.stairs!;
+      expect(await store.loadAsset(stairs.id)).toEqual(stairs);
+      const {localBounds:b,parts}=inspectModelSpace(stairs.modelJson);
+      const wide=parts.filter(p=>p.flatBoxTop && (p.max[0]-p.min[0])>(b!.max[0]-b!.min[0])*.75);
+      const levels=Array.from({length:16},(_,i)=>{
+        const z=b!.min[2]+(i+.5)*(b!.max[2]-b!.min[2])/16;
+        return Math.max(...wide.filter(p=>p.min[2]<=z&&p.max[2]>=z).map(p=>p.max[1]));
+      });
+      expect(levels.every((v,i)=>Number.isFinite(v)&&(!i||v>levels[i-1]))).toBe(true);
+      const rails=modelSideRailBoxes(stairs.modelJson)!;
+      for(const sign of [-1,1]){
+        expect(rails.parts.some(row=>row.every(([x])=>x*sign>.1)&&
+          Math.max(...row.map(p=>p[2]))-Math.min(...row.map(p=>p[2]))>.87*(b!.max[2]-b!.min[2]))).toBe(true);
+      }
+    }
   });
   it('selects coherent stock without leaking the whole catalogue to the planner', () => {
     const index = libraryIndex(assets);

@@ -1076,7 +1076,7 @@ async function generateMapCodeInner(
     options.refinableObjectIds,
     options.promptMode,
     manduck
-  ) + (manduck ? '\n'+flightBrief+' 仅当楼梯是建筑标志性构图元素，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。单独放置地标的配套可用 api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
+  ) + (manduck ? '\n'+flightBrief+' 室内二楼已由程序配梯，不重画。仅室外楼梯是建筑标志性构图元素时，才可用一架 api.ramp({stairs:true,purpose:"landmark",name,from,to,width})。普通高差不建坡梯。指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。单独放置地标的配套可用 api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
     '墙地和布光用一套 look。以下材质 ID 可用于地毯、家具或建筑部件，地毯选纺织品。用户指定表面时尊重其指定。\n' + materialCatalogBrief :
     manduck ? '按用途选材，主色贯穿路面与同类设施，同一地面仅一套底色与一种活动区铺装。建筑部件在模型提示中指定适合的目录材质。\n' + materialCatalogBrief :
     mapMaterialInstruction) + (map.sceneMode === 'outdoor' ? `
@@ -2247,12 +2247,36 @@ function executeMapCodePlanInternal(
   const hanging:HangingRequest[]=[];
   const stationCounts=new Map<string,number>();
   const canopies = new Map<PlacementIntent, FloorBox[] | undefined>();
+  // Cache once per change in the shell. Furniture may use the space below
+  // the landing, but must not grow into either end of the stair.
+  let reservedFor = '';
+  let approaches: ReturnType<typeof manduckStructure>['access'] = [];
+  const stairFootprint = (y: number) => {
+    if (!isManduckDraft || !indoorRoom || !spatialPlan || !kits.length || options.preserveFinishes) return [];
+    const foundations=placements.filter(p=>p.foundation);
+    const ids=foundations.filter(p=>p.foundation?.support==='deck').map(p=>p.referenceId);
+    if (!ids.length) return [];
+    const key=foundations.map(p=>p.referenceId).join('|')+';'+roomOpenings.length;
+    if (reservedFor!==key) {
+      const env=currentEnvironmentMap();
+      const blockers=placements.filter(p=>!p.attachment && (p.foundation || p.assetId && assetById.has(p.assetId)));
+      const shell=applyMapOperations({...env,room:{...indoorRoom,openings:roomOpenings},assets:[...assets]},
+        blockers.map(p=>({type:'object.add',object:placementObject(p,p.referenceId,env,map.sceneMode)})));
+      approaches=manduckStructure(shell,ids,kits,ids.length,spatialPlan,options.manduckIntent!,'reserve').access;
+      reservedFor=key;
+    }
+    return approaches.flatMap(({min,max})=>max[1]<y+.01 ? [] : [{
+      x:(min[0]+max[0])/2,z:(min[2]+max[2])/2,dx:(max[0]-min[0])/2+.08,dz:(max[2]-min[2])/2+.08,
+      ceiling:min[1]>y+.01?min[1]:undefined
+    }]);
+  };
   let skippedLoose = 0;
   const floorReservations = (zone?: NonNullable<typeof spatialPlan>['zones'][number], except?: PlacementIntent, physicalOnly = false, turning = false, focus?:string) => {
     const occupied: FloorBox[] = existingVisualAabbs().map(({min,max})=>({
       x:(min[0]+max[0])/2,z:(min[2]+max[2])/2,dx:(max[0]-min[0])/2,dz:(max[2]-min[2])/2
     }));
     const upperY = zone && isUpper(zone.y) ? zone.y : undefined;
+    if (indoorRoom) occupied.push(...stairFootprint(upperY??indoorRoom.position[1]));
     if (!physicalOnly) occupied.push(...(upperY===undefined ? workAreas : deckWork.get(upperY)??[]), ...cableClearance);
     if (!physicalOnly) for (const z of spatialPlan?.zones ?? []) {
       if (spatialPlan?.clear?.includes(z.id)) occupied.push({x:z.x,z:z.z,dx:z.width/2,dz:z.depth/2,
@@ -5687,7 +5711,9 @@ function executeMapCodePlanInternal(
     if (deckIds.length) {
       const room = applyMapOperations(planningMap, operations);
       const budget = MAX_MAP_CODE_PLACEMENTS - operations.filter(op=>op.type==='object.add').length;
-      const structure = manduckStructure(room, deckIds, kits, budget, spatialPlan, options.manduckIntent!);
+      const structure = manduckStructure(room, deckIds, kits, budget, spatialPlan, options.manduckIntent!,'install');
+      for (const name of structure.unserved) reportIssue({key:'gallery-access:'+name,
+        code:'code.geometry-unresolved',message:name+' 楼梯未能接通，需检查楼板直边和上下出入口。',repaired:false});
       for (const object of structure.objects) operations.push({type:'object.add',object});
       if (structure.notes.length) recordGenerationTrace('map.structure',{notes:structure.notes});
     }

@@ -103,6 +103,6 @@ export function galleryGuide(room:MapRoom,plan:ManduckPlan) {
     if (calls.length>=2) break;
   }
   if (!calls.length) return '';
-  return '初始轮廓下可用的挑空方案，按用途每个上层区最多选一条。优先让开口朝向需要观察的下层活动，飞行可以越过连续护栏。切角会改变可用面积。'+
+  return '初始轮廓下可用的挑空方案，按用途每个上层区最多选一条。优先让开口朝向需要观察的下层活动，留出连续直边接楼梯，先做楼板再做家具。切角会改变可用面积。'+
     calls.join('；');
 }

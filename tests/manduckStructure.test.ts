@@ -83,6 +83,43 @@ it('keeps steps conditional and preserves reserved passages, specified exclusion
   plan.clear=[];m.sceneMode='outdoor';expect(stair()).toBeUndefined();
 });
 
+it('provides a wide physical stair even without a straight cut guide, leaving the lower approach and the upper edge clear',()=>{
+  const {m,plan,deck,stair}=setup();
+  deck.foundation!.roomFloor=true;
+  m.guides=[];plan.routes=[];
+  const flight=stair();
+  expect(flight?.foundation).toMatchObject({top:'steps',walkSurface:'continuous'});
+  const w=flight!.foundation!.width;
+  expect(w).toBeGreaterThanOrEqual(3.2);
+  expect(w).toBeLessThanOrEqual(4);
+  const linked={...m,objects:[...m.objects,flight!]};
+  const guards=galleryRails(linked,[deck.id],structureKits(m.assets),100);
+  expect(guards.notes).toEqual([]);
+  const [px,,pz]=flight!.transform.position,yaw=flight!.transform.rotation[1];
+  const length=flight!.foundation!.depth;
+  const x=px+Math.sin(yaw)*length/2,z=pz+Math.cos(yaw)*length/2;
+  const boxes=getMapObjectAabbs({...linked,objects:[...linked.objects,...guards.objects]});
+  const railBoxes=boxes.filter(b=>guards.objects.some(r=>r.id===b.objectId));
+  expect(railBoxes.length).toBeGreaterThan(0);
+  expect(railBoxes.some(b=>b.min[0]<x+.65&&b.max[0]>x-.65&&b.min[2]<z+.65&&b.max[2]>z-.65)).toBe(false);
+});
+
+it('places one stair per disconnected gallery and shares access across real same-level joints',()=>{
+  const {m,plan,deck,run}=setup();
+  m.guides=[];plan.routes=[];
+  deck.foundation!.roomFloor=true;
+  deck.foundation!.points=[[-5,-4],[5,-4],[5,4],[-5,4]];
+  deck.transform.position=[-9,3.8,-7];
+  const second=structuredClone(deck);
+  second.id='other'; second.transform.position=[9,3.8,-7];
+  m.objects.push(second);
+  const stairs=()=>manduckStructure(m,[deck.id,second.id],structureKits(m.assets),100,plan,'展厅')
+    .objects.filter(o=>o.foundation?.top==='steps');
+  expect(stairs()).toHaveLength(2);
+  second.transform.position=[1,3.8,-7];
+  expect(stairs()).toHaveLength(1);
+});
+
 it('attaches broad rim and separated posts only to eligible new decks, and keeps edits within budget',()=>{
   const {run,m,plan}=setup();
   expect(manduckStructure(m,[],structureKits(m.assets),25,plan,'展厅').objects).toEqual([]);
@@ -149,7 +186,11 @@ it('uses the resolved entrance for first-pass clearance, retaining a real origin
   expect(away.objects.filter(o=>o.foundation?.top==='steps')).toHaveLength(1);
   for(const hold of [compiled(""),compiled("api.connect({id:'fast',width:2});api.spawn([0,0],0);")]){
     expect(hold.spawnPoints[0][0]).toBeCloseTo(0);
-    expect(hold.objects.filter(o=>o.foundation?.top==='steps')).toHaveLength(0);
+    // A required stair must find another frontage, never take the spawn.
+    const stairs=hold.objects.filter(o=>o.foundation?.top==='steps');
+    expect(stairs).toHaveLength(1);
+    const body=getMapObjectVisualAabbs(hold).find(b=>b.objectId===stairs[0].id)!;
+    expect(body.max[0] < -1 || body.min[0] > 1 || body.max[2] < -1 || body.min[2] > 1).toBe(true);
   }
 });
 
@@ -191,6 +232,23 @@ it('guards the full perimeter of every new occupied gallery, not only two segmen
   const limited=galleryRails(m,[deck.id],structureKits(m.assets),3);
   expect(limited.notes.join('')).toContain('护栏');
 });
+it('butts two perpendicular rail ends at a corner without double-thick overlapping posts',()=>{
+  const {m,deck}=setup();
+  deck.foundation!.roomFloor=true;
+  const rails=galleryRails(m,[deck.id],structureKits(m.assets),100).objects;
+  const boxes=getMapObjectAabbs({...m,objects:[deck,...rails]}).filter(b=>b.objectId!==deck.id);
+  expect(boxes.length).toBeGreaterThanOrEqual(4);
+  for(const [i,a] of boxes.entries()) for(const b of boxes.slice(i+1)){
+    if(a.objectId===b.objectId) continue;
+    const depth=a.min.map((v,k)=>Math.min(a.max[k],b.max[k])-Math.max(v,b.min[k]));
+    expect(Math.min(...depth)).toBeLessThan(.002);
+  }
+  for(const dx of [-1,1]) for(const dz of [-1,1]){
+    const x=dx*11.91,z=-7+dz*4.91;
+    expect(boxes.some(b=>x>=b.min[0]&&x<=b.max[0]&&z>=b.min[2]&&z<=b.max[2])).toBe(true);
+  }
+});
+
 it('meets a same-height landing, follows both returns of an atrium, and leaves no gap for a lower slab',()=>{
   const {m,deck}=setup();
   deck.foundation!.points=[[-8,-5],[8,-5],[8,5],[3,5],[3,0],[-3,0],[-3,5],[-8,5]];

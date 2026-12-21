@@ -4,19 +4,29 @@ import type { MapAsset } from '../shared/map';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 
 let cached: Map<string, MapAsset> | undefined;
+const legacy = new Map<string, MapAsset>();
 function catalog() {
   if (cached) return cached;
   const compressed = readFileSync(new URL('../../assets/manduck/scene-v1.json.gz', import.meta.url));
   const { assets }: { assets: MapAsset[] } = JSON.parse(gunzipSync(compressed).toString('utf8'));
   if (!assets.length || assets.some((a) => a.libraryId !== MANDUCK_SCENE_LIBRARY || !a.modelJson))
     throw new Error('manduck_library_invalid');
-  cached = new Map(assets.map((a) => [a.id, a]));
+  // Workshop stair + railing modules in coordinated finishes. Replaced parts stay
+  // addressable by their original IDs, outside the new-generation catalogue.
+  const modules = readFileSync(new URL('../../assets/manduck/gallery-v2.json.gz', import.meta.url));
+  const revised: Record<string, MapAsset> = JSON.parse(gunzipSync(modules).toString('utf8'));
+  cached = new Map(assets.map(a => {
+    const next = revised[a.id];
+    if (!next) return [a.id, a];
+    legacy.set(a.id, a);
+    return [next.id, next];
+  }));
   return cached;
 }
 
 export function bundledSceneAsset(id: string): MapAsset | undefined {
   if (!/^asset-[a-f0-9]{8}-[a-f0-9]{8}-md1$/.test(id)) return;
-  const entry = catalog().get(id);
+  const entry = catalog().get(id) ?? legacy.get(id);
   return entry && structuredClone(entry);
 }
 

@@ -73,8 +73,10 @@ export function galleryRails(map: EditableMap, ids: string[], kits: StructureKit
       notes.push(deck.name + ' 护栏模型尺寸无效。');
       continue;
     }
+    const high = !!rail && f.roomFloor && y - room.position[1] >= 2.5;
+    const half = high ? .12 : .09;
     const ring = foundationBoundary(f),
-      runs: { from: number; to: number; angle: number; at: (u: number) => Point }[] = [];
+      runs: { from: number; to: number; angle: number; at: (u: number, inset?: number) => Point }[] = [];
     for (let i = 0; i < ring.length; i++) {
       const [x, z] = ring[i],
         [x1, z1] = ring[(i + 1) % ring.length];
@@ -83,7 +85,7 @@ export function galleryRails(map: EditableMap, ids: string[], kits: StructureKit
       const tx = (x1 - x) / length,
         tz = (z1 - z) / length;
       const sign = foundationContainsLocalPoint(f, (x + x1) / 2 - 0.015 * tz, (z + z1) / 2 + 0.015 * tx) ? 1 : -1;
-      const at = (u: number, inset = 0.085): Point => [x + tx * u - tz * sign * inset, z + tz * u + tx * sign * inset];
+      const at = (u: number, inset = half): Point => [x + tx * u - tz * sign * inset, z + tz * u + tx * sign * inset];
       const steps = Math.min(8192, Math.ceil(length / 0.06));
       let from: number | undefined;
       for (let j = 0; j <= steps; j++) {
@@ -98,6 +100,22 @@ export function galleryRails(map: EditableMap, ids: string[], kits: StructureKit
           if (u - from > 0.035) runs.push({ from, to: u, angle: Math.atan2(-tz, tx), at });
           from = undefined;
         }
+      }
+    }
+    // At a right angle run one cap through and butt the other against it.
+    // A concave turn needs an extension instead of the usual setback.
+    for (const [i, a] of runs.entries()) {
+      const b = runs[(i + 1) % runs.length];
+      if (Math.abs(Math.cos(a.angle - b.angle)) > 1e-5) continue;
+      const [x,z] = a.at(a.to,0), [u,v] = b.at(b.from,0);
+      if (Math.hypot(x-u,z-v) > .001) continue;
+      const [ax,az] = a.at(a.to), [bx,bz] = b.at(b.from);
+      const lap = Math.abs(Math.cos(a.angle)) > .7 ? half : -half;
+      const end = a.to + (bx-u)*Math.cos(a.angle) - (bz-v)*Math.sin(a.angle) + lap;
+      const start = b.from + (ax-x)*Math.cos(b.angle) - (az-z)*Math.sin(b.angle) + lap;
+      if (end-a.from > .04 && b.to-start > .04) {
+        a.to = end;
+        b.from = start;
       }
     }
     // Prefer complete boundaries to decorative subdivision under a tight cap.
@@ -118,7 +136,7 @@ export function galleryRails(map: EditableMap, ids: string[], kits: StructureKit
         child.heightMode = 'fixed';
         child.transform.position = [x, 0, z];
         child.transform.rotation[1] = angle;
-        child.transform.scale = [w / sx, 1.12 / sy, 0.18 / sz];
+        child.transform.scale = [w / sx, (high ? 1.4 : 1.12) / sy, 2 * half / sz];
         objects.push(child);
       }
     }

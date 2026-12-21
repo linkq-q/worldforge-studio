@@ -70,12 +70,48 @@ function fittedStairs(kit:StructureKit,width:number,rise:number,run:number,deck:
   if (sides.size===2) return f;
 }
 
-/** Last, additive pass for NEW indoor Manduck galleries. Never edit the plate,
- * its furniture or a declared flight. A walking shortcut is optional. */
+// Two plates share a stair only across an actual walkable seam. The
+// bounding boxes of two L-shaped galleries can overlap across empty air.
+function adjacent(a:Edge,b:Edge) {
+  if (Math.abs(a.y-b.y)>.04 || a.nx!==-b.nx || a.nz!==-b.nz) return false;
+  const [x,z]=a.at(0,0);
+  const [p,q]=b.at(0,0);
+  if (Math.abs((p-x)*a.nx+(q-z)*a.nz)>.03) return false;
+  const start=(p-x)*a.tx+(q-z)*a.tz, end=start+b.len*(a.tx*b.tx+a.tz*b.tz);
+  return Math.min(a.len,Math.max(start,end))-Math.max(0,Math.min(start,end))>=1.3;
+}
+function galleryGroups(runs:Edge[]) {
+  let left=[...runs];
+  const groups:Edge[][]=[];
+  while (left.length) {
+    const group=[left.shift()!];
+    for (const e of group) left=left.filter(other=>{
+      if (other.deck!==e.deck && !adjacent(e,other)) return true;
+      group.push(other);
+      return false;
+    });
+    groups.push(group);
+  }
+  return groups;
+}
+function served(group:Edge[],flight:MapObject,floor:number) {
+  const f=flight.foundation;
+  if (!flight.visible || f?.top!=='steps' || flight.parentId || Math.abs(flight.transform.position[1]-floor)>.12) return false;
+  const [x,y,z]=flight.transform.position,yaw=flight.transform.rotation[1]+f.slopeDirection;
+  const high=y+(f.stepCount-1)*f.stepHeight;
+  return group.some(e=>Math.abs(e.y-high)<.16 && [-.55,.55].every(s=>{
+    const d=f.depth/2+.24;
+    return pointInPolygon(x+d*Math.sin(yaw)+s*Math.cos(yaw),z+d*Math.cos(yaw)-s*Math.sin(yaw),e.ring);
+  }));
+}
+
+/** Reserve the architectural stair before furnishing. Test the same clearances
+ * against the real objects and resolved entrance before adding the assembly. */
 export function manduckStructure(map:EditableMap,deckIds:string[],kits:StructureKit[],budget:number,
-  plan:ManduckPlan,intent:string) {
+  plan:ManduckPlan,intent:string,phase?:'reserve'|'install') {
   const objects:MapObject[]=[],notes:string[]=[];
-  const result={objects,notes},room=map.room;
+  const access:Aabb[]=[],unserved:string[]=[];
+  const result={objects,notes,access,unserved},room=map.room;
   if (!room || map.sceneMode!=='indoor' || budget<=0 || !deckIds.length) return result;
   const floor=room.position[1],ceiling=floor+room.size[1]-room.wallThickness;
   const runs=map.objects.flatMap(deck=>{
@@ -106,70 +142,92 @@ export function manduckStructure(map:EditableMap,deckIds:string[],kits:Structure
     const upper=zones.find(z=>(z.id===r.from||z.id===r.to)&&z.y>floor+2.4);
     return line && upper && (higher(r.from,floor)||higher(r.to,floor)) ? [{id:r.id,line,upper}] : [];
   });
-  const explicit=map.objects.some(o=>o.visible && (o.foundation?.top==='steps' || o.foundation?.top==='slope' ||
-    kits.some(k=>k.parts.stairs?.id===o.assetId) || /楼梯|木梯|扶梯|staircase/i.test(o.name)));
-  if (!explicit && !noStairs(intent) && guides.length) {
-    flight: for (const e of runs) {
-      const {y,deck,kit,ring,at,rect,nx,nz,len}=e;
-      const rise=y-floor,run=rise*1.91;
-      if (ceiling-y<2.2 || !roomContainsPoint(room,...at(len/2,-run))) continue;
-      for (const guide of guides) {
-        const u=guide.upper;
-        if (Math.abs(u.y-y)>.1 || plan.clear?.includes(u.id)) continue;
-        // Align with the crossing halfway down the flight. The far end of the
-        // shortcut may turn through another room and must not bias this local axis.
+  const passable=(g:typeof lanes[number],y:number)=>plan.routes.some(route=>
+    g.id===route.id && zones.some(z=>(route.from===z.id || route.to===z.id)&&Math.abs(z.y-y)<.12));
+  const [wx,wy,wz]=plan.watch;
+  fixed.push(volume({x:wx,z:wz,dx:.65,dz:.65},wy,wy+2.2));
+  if (!noStairs(intent)) for (const group of galleryGroups(runs)) {
+    if (map.objects.some(o=>served(group,o,floor))) continue;
+    const main=!!phase || group.some(e=>e.deck.foundation?.roomFloor);
+    if (!main && !guides.length) continue;
+    const before=objects.length;
+    // Match the workshop's broad 3.72 m stair before trying smaller sizes.
+    // A crossing in the plan is a preference. A safe landing is mandatory.
+    const widths=main?[3.72,3.25,2.8,2.4]:[2.5,2.15];
+    const choices=main?[1.72,1.52,1.35]:[1.91];
+    flight: for (const w of widths) for (const slope of choices) {
+      if (objects.length>=budget) break flight;
+      const options:{e:Edge;s:number;rank:number;guide?:string}[]=[];
+      for (const e of group) {
+        const {len,at,y,tx,tz,nx,nz,rect}=e;
+        const run=(y-floor)*slope, inset=w/2+.17;
+        if (len<inset*2 || ceiling-y<2.2) continue;
         const [ax,az]=at(0,-run/2);
-        const axis=guide.line.map(([x,z])=>({s:(x-ax)*e.tx+(z-az)*e.tz,t:(x-ax)*nx+(z-az)*nz}));
-        let center:number|undefined;
-        for (let i=1;i<axis.length;i++) {
-          const a=axis[i-1],b=axis[i];
-          if (a.t*b.t>0 || Math.abs(a.t-b.t)<.01) continue;
-          const v=a.s+(b.s-a.s)*a.t/(a.t-b.t);
-          if (v>.5 && v<len-.5) { center=v; break; }
-        }
-        if (center===undefined) continue;
-        for (const w of [2.5,2.15]) {
-          const f=fittedStairs(kit,w,rise,run,deck);
-          if (!f) continue;
-          for (let j=0;j<=16;j++) {
-            const s=center+(j%2?1:-1)*Math.ceil(j/2)*.1;
-            if (s<w/2+.12 || s>len-w/2-.12) continue;
-            const [tx,tz]=at(s,.97);
-            if (Math.abs(tx-u.x)>u.width/2 || Math.abs(tz-u.z)>u.depth/2) continue;
-            // A crossing at a single point is not a reason to add a staircase.
-            if (![.25,.5,.75].every(t=>crosses(rect(s,-run*t,1.85,.72),guide.line))) continue;
-            const body=rect(s,-run/2,w,run-.002);
-            if (lanes.some(g=>g.id!==guide.id && crosses(body,g.line,.12))) continue;
-            if (crosses(body,[...ring,ring[0]]) || !free(body,floor,y+2.15,deck.id)) continue;
-            const bottom=rect(s,-run-.92,1.9,1.8), landing=rect(s,.97,w,1.9);
-            if (!roomContainsPoint(room,bottom.x,bottom.z) || !free(bottom,floor,floor+2.15,deck.id) ||
-                !onPlate(landing,ring) || !free(landing,y,y+2.15,deck.id,.03)) continue;
-            // A screen beyond the top is fine only if there is a usable side or forward exit.
-            const exits=[rect(s,2,1.3,2),rect(s-1.2,.97,2.4,1.3),rect(s+1.2,.97,2.4,1.3)];
-            const exit=exits.find(r=>onPlate(r,ring)&&free(r,y,y+2.15,deck.id));
-            if (!exit) continue;
-            const obj=createMapObject(deck.name+' · 上行梯',kit.parts.stairs!.id);
-            const [x,z]=at(s,-run/2);
-            obj.heightMode='fixed';
-            obj.transform.position=[x,floor,z];
-            obj.transform.rotation[1]=Math.atan2(nx,nz);
-            obj.foundation=f;
-            objects.push(obj);
-            fixed.push(volume(body,floor,y+2.15),volume(bottom,floor,floor+2.15),
-              volume(landing,y,y+2.15),volume(exit,y,y+2.15));
-            notes.push(guide.id+' 接入 '+deck.name+'，保留上下梯口、转身位和扶手。');
-            break flight;
+        for (const guide of guides) {
+          if (Math.abs(guide.upper.y-y)>.1 || plan.clear?.includes(guide.upper.id)) continue;
+          const axis=guide.line.map(([x,z])=>({s:(x-ax)*tx+(z-az)*tz,t:(x-ax)*nx+(z-az)*nz}));
+          for (let i=1;i<axis.length;i++) {
+            const a=axis[i-1],b=axis[i];
+            if (a.t*b.t>0 || Math.abs(a.t-b.t)<.01) continue;
+            const center=a.s+(b.s-a.s)*a.t/(a.t-b.t);
+            for (let j=-8;j<=8;j++) {
+              const s=center+j*.1;
+              if (s<inset || s>len-inset) continue;
+              if ([.25,.5,.75].every(t=>crosses(rect(s,-run*t,1.85,.72),guide.line)))
+                options.push({e,s,rank:Math.abs(j),guide:guide.id});
+            }
           }
         }
+        if (!main) continue;
+        // Prefer one side of the long frontage or a wall. Keep the sightline
+        // to the centre open. Use the whole edge if those bays are occupied.
+        const count=Math.max(1,Math.ceil((len-inset*2)/.38));
+        for (let j=0;j<=count;j++) {
+          const s=inset+(len-2*inset)*j/count;
+          const [x,z]=at(s,-run);
+          if (!roomContainsPoint(room,x,z)) continue;
+          const margin=Math.min(s,len-s)-w/2;
+          options.push({e,s,rank:18+Math.abs(margin-.5)-Math.min(len,24)*.06});
+        }
+      }
+      const fitted=new Map<StructureKit,ReturnType<typeof fittedStairs>>();
+      for (const {e,s,guide} of options.sort((a,b)=>a.rank-b.rank)) {
+        const {deck,kit,at,y,rect,ring,nx,nz}=e;
+        const rise=y-floor,run=rise*slope;
+        const body=rect(s,-run/2,w,run-.002);
+        const bottom=rect(s,-run-.92,Math.min(2.3,w),1.8), landing=rect(s,.97,w,1.9);
+        if (!roomContainsPoint(room,bottom.x,bottom.z) || crosses(body,[...ring,ring[0]]) ||
+            !onPlate(landing,ring)) continue;
+        if (lanes.some(g=>g.id!==guide && !passable(g,y) && crosses(body,g.line,main?g.r+.08:.12))) continue;
+        if (!free(body,floor,y+2.15,deck.id) || !free(bottom,floor,floor+2.15,deck.id) ||
+            !free(landing,y,y+2.15,deck.id,.03)) continue;
+        const exits=[rect(s,2,1.3,2),rect(s-1.2,.97,2.4,1.3),rect(s+1.2,.97,2.4,1.3)];
+        const exit=exits.find(r=>onPlate(r,ring)&&free(r,y,y+2.15,deck.id));
+        if (!exit) continue;
+        if (!fitted.has(kit)) fitted.set(kit,fittedStairs(kit,w,rise,run,deck));
+        const f=fitted.get(kit);
+        if (!f) continue;
+        const obj=createMapObject(deck.name+' · 上行梯',kit.parts.stairs!.id);
+        const [x,z]=at(s,-run/2);
+        obj.heightMode='fixed';
+        obj.transform.position=[x,floor,z];
+        obj.transform.rotation[1]=Math.atan2(nx,nz);
+        obj.foundation=f;
+        objects.push(obj);
+        const keep=[volume(body,floor,y+2.15),volume(bottom,floor,floor+2.15),
+          volume(landing,y,y+2.15),volume(exit,y,y+2.15)];
+        fixed.push(...keep);
+        access.push(...keep);
+        notes.push(deck.name+' 接入 '+w+' 米宽的楼梯，保留上下梯口、转身位和扶手。');
+        break flight;
       }
     }
-    if (!objects.length) notes.push('跨层近路未找到满足通道、转身位与侧栏条件的整梯位置，保留原有高差。');
+    if (objects.length===before && main) unserved.push(group[0].deck.name);
   }
+  if (phase==='reserve') return result;
   if (objects.length>=budget || /悬浮|悬空不支撑|悬挑|无梁|不要梁|floating|cantilever/i.test(intent)) return result;
   const noPosts=/(?:不要|无|取消|不设|不用|没有|禁止|不加|去掉|避免|without|no )[^，。；,;]{0,10}(柱|支撑|脚架|承重|pillar|column|support post)/i.test(intent);
   const poles:Point[]=[];
-  const [wx,wy,wz]=plan.watch;
-  fixed.push(volume({x:wx,z:wz,dx:.65,dz:.65},wy,wy+2.2));
   const fitted=(e:Edge,asset:MapAsset,name:string,r:Rect,lo:number,hi:number,w:number,d:number)=>{
     const [sx,sy,sz]=accessorySize(asset);
     if (Math.min(sx,sy,sz)<.01 || objects.length>=budget) return false;
