@@ -5,6 +5,7 @@ import { rugDimensions } from '../shared/rugDesign';
 import { loomTexture } from './rugLoom';
 import { ornamentedRugTexture } from './ornamentedRug';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
+import { MANDUCK_FARM } from '../shared/renderScheme';
 import { createRoomCutaway } from './roomCutaway';
 import { buildIndoorSkylights, indoorDaylight, indoorWindowPanes, indoorWindowSky } from './manduckIndoorDaylight';
 import { createGlassQualityControl } from './mapGlassQuality';
@@ -390,6 +391,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     return asset && objectGroup && !object.behavior?.animation && !object.foundation
       ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset),
         generatedInterior: presetRoom && !object.locked && asset.provider==='gpt' && !asset.libraryId,
+        generatedExterior: map.sceneMode==='outdoor' && map.renderSchemeId===MANDUCK_FARM.id &&
+          !object.locked && asset.provider==='gpt' && !asset.libraryId,
         litWindow: !!object.roomOpeningId && litWindows.has(object.roomOpeningId) }]
       : [];
   }), {

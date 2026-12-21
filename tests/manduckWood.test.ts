@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { MapAsset } from '../src/shared/map';
 import { buildMapPrimitiveBatches } from '../src/client/mapPrimitiveBatching';
 
-it('softens plain indoor timber without sharing the finish with manual, catalog or species-specific parts', async () => {
+it('uses the painted workshop finish on plain timber without sharing it with manual, catalog or species-specific parts', async () => {
   const scene = new THREE.Scene(), modelsRoot = new THREE.Group();
   scene.add(modelsRoot);
   const nodes = [undefined, 'oak', undefined, undefined].map((variant, i) => ({
@@ -27,14 +27,51 @@ it('softens plain indoor timber without sharing the finish with manual, catalog 
   try {
     const recipes = batch.getBatchMeshes().flatMap(mesh => (mesh as THREE.Mesh).material)
       .map(material => material.userData.worldforgeBaseMaterialTagRecipe).filter(Boolean);
-    const special = recipes.filter(r => r.key.endsWith(':room-wood'));
+    const special = recipes.filter(r => r.voxelFinish === 'timber');
     expect(special).toHaveLength(1);
-    const base = recipes.find(r => r.key+':room-wood' === special[0].key);
-    const grain = (r:typeof base) => r.effectPackage.materialLayers.find((l:{type:string})=>l.type==='Triplanar').params;
-    expect(grain(special[0]).strength).toBeLessThan(grain(base).strength);
-    expect(grain(special[0]).edge).toBeLessThan(grain(base).edge);
+    const base = recipes.find(r => r.key+':voxel-timber' === special[0].key);
+    const hasGrain = (r:typeof base) => r.effectPackage.materialLayers.some((l:{type:string})=>l.type==='Triplanar');
+    expect(hasGrain(base)).toBe(true);
+    expect(hasGrain(special[0])).toBe(false);
     expect(recipes.some(r => r.materialId === 'mandala-alchemy-wood-walnut')).toBe(true);
     expect(recipes.some(r => r.key.includes('oak'))).toBe(true);
     expect(asset).toEqual(before);
   } finally { batch.dispose(); }
+});
+it('uses the face of each box for brush direction, cloth relief and rolled metal with separate shader keys', async () => {
+  const scene = new THREE.Scene(), modelsRoot = new THREE.Group();
+  scene.add(modelsRoot);
+  const nodes = ['wood','metal','fabric','glass','metal','wood'].map((value,i) => ({
+    id:'p'+i, mesh:{type:'box',color:0x68a498,params:{width:4,height:.18,depth:1.2},
+      ...(i===4 ? {material:{roughness:.44}} : {})},
+    tags:[{tag:'base',value,...(i===5 ? {variant:'oak'} : {})}]
+  }));
+  const asset: MapAsset = {id:'counter',name:'自动摊位',provider:'gpt',tags:[],prompt:'',modelJson:{nodes},
+    mode:'voxel',createdAt:1,updatedAt:1,
+    colliderPlan:{version:1,boxes:[],sourceMeshCount:6,candidateCount:6,fallbackUsed:false}};
+  const inputs = [true,false].map((generatedExterior,i)=>{
+    const objectGroup=new THREE.Group();
+    modelsRoot.add(objectGroup);
+    return {objectId:'counter'+i,objectGroup,asset,assetTags:[],generatedExterior};
+  });
+  const batch = await buildMapPrimitiveBatches(inputs,{scene,modelsRoot,materialTagPolicy:{disabled:[]}});
+  try {
+    const all = batch.getBatchMeshes().flatMap(mesh => (mesh as THREE.Mesh).material);
+    const finished = all.filter(m=>m.userData.worldforgeBaseMaterialTagRecipe?.voxelFinish);
+    expect(finished.map(m=>m.userData.worldforgeBaseMaterialTagRecipe.voxelFinish).sort())
+      .toEqual(['enamel','linen','timber']);
+    const keys = new Set<string>();
+    for (const material of finished) {
+      const kind = material.userData.worldforgeBaseMaterialTagRecipe.voxelFinish;
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} };
+      material.onBeforeCompile(shader as Parameters<typeof material.onBeforeCompile>[0], {} as THREE.WebGLRenderer);
+      expect(shader.vertexShader).toContain('wfFaceUv = uv');
+      expect(shader.fragmentShader).toContain('wfBevel');
+      expect(shader.fragmentShader.includes('wfBrush')).toBe(kind==='timber');
+      expect(shader.fragmentShader.includes('wfThread')).toBe(kind==='linen');
+      expect(shader.fragmentShader.includes('wfBand')).toBe(kind==='enamel');
+      keys.add(material.customProgramCacheKey());
+    }
+    expect(keys.size).toBe(3);
+  } finally {batch.dispose();}
 });

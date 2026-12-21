@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createIndoorReflection } from './manduckWorkshopLighting';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { applyAuthoredMaterial, authoredMaterialLayers } from './authoredMaterials';
+import { applyVoxelFinish } from './voxelFinish';
 import {
   AIPrimitiveBatcher,
   RuntimeIndex
@@ -29,6 +30,7 @@ export interface MapPrimitiveBatchInput {
   assetTags: string[];
   litWindow?: boolean;
   generatedInterior?: boolean;
+  generatedExterior?: boolean;
 }
 
 export interface MapPrimitiveBatchOptions {
@@ -163,6 +165,7 @@ export async function buildMapPrimitiveBatches(
       applyCoplanarDepthLayer(material, source);
       applyBaseRecipe(material, baseRecipe, mesh, effectRuntime, surfaceBindings);
       applyAuthoredMaterial(material, baseRecipe?.materialId);
+      applyVoxelFinish(material, baseRecipe?.voxelFinish);
       if (baseRecipe?.windowTrim) material.userData.daylightTrim=true;
       const finish=getMandalaMaterial(baseRecipe?.paintedMetal);
       if (finish && material instanceof THREE.MeshStandardMaterial && !material.envMap) {
@@ -204,7 +207,7 @@ export async function buildMapPrimitiveBatches(
 
   for (const input of inputs) {
     objectGroups.set(input.objectId, input.objectGroup);
-    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.generatedInterior);
+    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.generatedInterior || input.generatedExterior);
     await yieldIfNeeded();
     preparedTemplates.add(template);
     const batchableNodeIds = new Set<string>();
@@ -348,12 +351,12 @@ async function takeTemplate(
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
   litWindow:boolean|'daylight'=false,
-  generatedInterior=false
+  generatedProp=false
 ): Promise<PreparedTemplate> {
-  const key=asset.id+(litWindow ? ':window' : '')+(generatedInterior ? ':interior' : '');
+  const key=asset.id+(litWindow ? ':window' : '')+(generatedProp ? ':voxel' : '');
   let template = templates.get(key);
   if (!template) {
-    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow, generatedInterior);
+    template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow, generatedProp);
     templates.set(key, template);
   }
   return template;
@@ -382,23 +385,24 @@ function paintedMetalParts(nodes: ModelNode[]) {
 
 type RecipeEffects = { materialLayers?: Array<{ type: string; params?: Record<string, unknown> }> };
 
-// Ordinary generated timber can span the frame, dividers and recessed faces.
-// Use one subdued fine grain, leaving named veneers and author overrides alone.
-function applyRoomWood(part: BatchPart) {
+// Replace only the generic base. Keep explicit variants, material IDs and
+// edited channels, including window glass and multicolour catalogue trim.
+function useVoxelFinish(part: BatchPart) {
   const recipe = part.materialTagBaseRecipe;
-  const effects = recipe?.effectPackage as RecipeEffects | undefined;
-  const layers = effects?.materialLayers;
-  if (!recipe || !layers?.some(l => l.type === 'Triplanar' && l.params?.pattern === 0)) return;
-  const materialLayers = layers.map(layer => layer.type !== 'Triplanar' ? layer : {
-    ...layer,
-    params: {
-      ...layer.params, strength: .52, scale: 2.8, stretch: 6.7, edge: .018, plankScale: 1.75,
-      cellVariance: .036, macroStrength: .105, fineNoise: .03, grainContrast: .022, warpAmount: 5.6,
-      warpScale: .35, colorLo: [.77, .68, .56], colorHi: [.93, .84, .74]
-    }
-  });
+  if (!recipe || part.mesh?.type !== 'box' || part.materialTagRequiresRuntimeStandalone) return;
+  const tags = part.tags as {tag?:string; value?:string; variant?:string}[];
+  const base = tags.find(t => t?.tag === 'base');
+  if (!base || base.variant || tags.some(t => t?.tag === 'catalog-material')) return;
+  const name = base.value === 'wood' ? 'timber' : base.value === 'metal' ? 'enamel' :
+    base.value === 'fabric' ? 'linen' : undefined;
+  if (!name) return;
+  const effects = recipe.effectPackage as RecipeEffects | undefined;
+  const materialLayers = effects?.materialLayers?.filter(layer => layer.type !== 'Triplanar');
+  const bindings = recipe.materialBindings as Record<string, unknown> | undefined;
   part.materialTagBaseRecipe = {
-    ...recipe, key: `${recipe.key}:room-wood`, effectPackage: { ...effects, materialLayers }
+    ...recipe, key: `${recipe.key}:voxel-${name}`, voxelFinish: name,
+    ...(effects && materialLayers ? { effectPackage: { ...effects, materialLayers } } : {}),
+    ...(name === 'enamel' && bindings ? { materialBindings: { ...bindings, matcap: undefined } } : {})
   };
 }
 
@@ -407,11 +411,11 @@ async function prepareTemplate(
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
   litWindow:boolean|'daylight',
-  generatedInterior:boolean
+  generatedProp:boolean
 ): Promise<PreparedTemplate> {
   const modelJson = enforceReadableFoliageColors(asset.modelJson);
   const nodes = readNodes(modelJson);
-  const painted=generatedInterior ? paintedMetalParts(nodes) : undefined;
+  const painted=generatedProp ? paintedMetalParts(nodes) : undefined;
   const parts: BatchPart[] = [];
   for (let index = 0; index < nodes.length; index += 1) {
     const part=toBatchPart(nodes[index], materialTagPolicy);
@@ -453,11 +457,8 @@ async function prepareTemplate(
         ? { ...recipe, paintedMetal: finish.id, key: `${recipe.key ?? 'default'}:paint=${finish.id}` }
         : { ...recipe, materialId: finish.id, key: `${recipe.key ?? 'default'}:finish=${finish.id}` };
     }
-    if (generatedInterior && !mat?.materialId && part.mesh) {
-      const tags = part.tags as {tag?:string; value?:string; variant?:string}[];
-      const authored = Object.keys(nodes[index].mesh?.material ?? {}).some(key => !finishKeys.has(key));
-      if (!authored && tags.some(t => t?.tag === 'base' && t.value === 'wood' && !t.variant)) applyRoomWood(part);
-    }
+    if (generatedProp && !mat?.materialId && part.mesh &&
+        Object.keys(nodes[index].mesh?.material ?? {}).every(k => finishKeys.has(k))) useVoxelFinish(part);
     const layer = part.mesh?.material.coplanarDepthLayer;
     if (typeof layer !== 'number' || layer <= 0) continue;
     const recipe = part.materialTagBaseRecipe ?? {};
