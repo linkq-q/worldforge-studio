@@ -80,7 +80,8 @@ export function stationBudget(
   pattern?: FurnishInput['pattern'],
   laterDemand?: number,
   explicitCount = false,
-  upperDecks?: [number,number][][]
+  upperDecks?: [number,number][][],
+  focus?: FloorBox
 ) {
   if (!requested) return 0;
   const room = map.sceneMode === 'indoor',
@@ -119,7 +120,12 @@ export function stationBudget(
   const measured = agreed && footprintClass(row.dimensions[0],row.dimensions[2]);
   const primary = measured==='medium' && !existing && !previous && requested===zone.target[1];
   const storage = measured==='small' && pattern==='wall' && existing===zone.target[1] && previous===existing;
-  const maxCover = row ? Math.min(.28, zone.cover + (primary||storage ? .05 : 0)) : room
+  // An explicit group around a physical landmark already has a shared
+  // footprint target. Halving the allowance before charging the landmark
+  // often leaves zero for the very first companion, even on an open floor.
+  const surround = room && focus && !row && explicitCount && pattern === 'island' && !previous &&
+    zone.target[1] >= requested && planBounds(zone, focus) > 0;
+  const maxCover = surround ? Math.min(.28,zone.cover) : row ? Math.min(.28, zone.cover + (primary||storage ? .05 : 0)) : room
     ? Math.min(0.157, Math.max(0.115, zone.cover * 0.52))
     : Math.min(0.26, Math.max(0.17, zone.cover * (series ? 1.08 : 0.9)));
   // A building and its fitted foundation share one position on the same floor.
@@ -154,7 +160,7 @@ export function stationBudget(
   const median = Math.max(series ? 1.6 : 3.8, Math.min(13, size[Math.floor(size.length * (series ? 0.25 : 0.5))] ?? 6));
   const allowance =
     median + (candidates.some((c) => c.backing) ? 1.8 : 0) + (candidates.some((c) => c.companion) ? 1 : 0);
-  const desired = Math.round(areaLeft / allowance);
+  const desired = surround ? Math.floor(areaLeft / allowance) : Math.round(areaLeft / allowance);
   // Units in a series share a setback and access, unlike individual work bays.
   if (series) return Math.max(0, Math.min(requested, desired));
   const bySpace = Math.round(usable / (room ? 46 : 36)) - Math.max(previous, Math.floor(existing * 0.65));

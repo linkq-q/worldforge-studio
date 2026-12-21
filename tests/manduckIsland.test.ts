@@ -94,6 +94,30 @@ it('uses the returned point of interest ID in real compose calls, keeping the la
   }
 });
 
+it('does not spend a ground furniture slot on a sign above the players',()=>{
+  const size:[number,number,number]=[60,13.5,28.32];
+  const room=createEmptyMap('前厅','hall',size,'voxel','indoor',size);
+  const assets=[table,{...table,assetId:'display',role:'anchor',dimensions:[6,3,2]},
+    {...table,assetId:'sign',role:'detail',dimensions:[12,2,.4]}].map(
+    ({assetId:id,role,dimensions:[width,height,depth]}):MapAsset=>({
+      id,name:id,prompt:id,mode:'voxel',createdAt:1,updatedAt:1,tags:['role-'+role],
+      modelJson:{nodes:[{id:'front',mesh:{type:'box',params:{width,height,depth}}}]},
+      colliderPlan:{version:1,boxes:[],sourceMeshCount:1,candidateCount:1,fallbackUsed:false}
+    }));
+  const design={idea:'主展台',zones:[['hall','前厅',[0,-8,26,12],0,[10,2,1],12],
+    ['entry','入口',[0,6,24,12],0,[3,3,0],15]],watch:[0,0,8],routes:[['r','fast','entry','hall'],['h','hide','entry','hall']]};
+  const execute=(height:number)=>executeMapCodePlan(`function plan(api){
+    const center=api.place({assetId:'display',position:api.roomPoint(0,-10,0),role:'functional'});
+    api.place({assetId:'sign',position:api.roomPoint(0,-13,${height}),role:'decor'});
+    api.compose([{zone:'hall',pattern:'island',around:center,items:['workbench']}]);
+  }`,room,assets,{requestMode:'generate',legacyApis:false,promptMode:'main',scope:'scene',
+    manduckIntent:'前厅',levelDesign:JSON.stringify(design)}).operations.flatMap(o=>o.type==='object.add'?[o.object]:[]);
+  expect(execute(0).filter(o=>o.assetId==='workbench')).toHaveLength(0);
+  const elevated=execute(8);
+  expect(elevated.filter(o=>o.assetId==='workbench')).toHaveLength(1);
+  expect(elevated.find(o=>o.assetId==='sign')?.transform?.position?.[1]).toBe(8);
+});
+
 it('keeps the radial view open to later tall cabinets without forbidding low tables',()=>{
   const size:[number,number,number]=[60,13.5,28.32];
   const map=createEmptyMap('观影厅','view',size,'voxel','indoor',size);

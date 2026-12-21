@@ -5,6 +5,8 @@ import { assetKit } from '../src/shared/mapAssetMetadata';
 import { matchStructureKit, structureKits } from '../src/shared/structureKit';
 import { MapStore } from '../src/server/mapStore';
 import { libraryIndex, selectSceneAssets } from '../src/server/manduckSelection';
+import { buildMapCodePlannerSystemPrompt } from '../src/server/mapCodePlanner';
+import { createEmptyMap } from '../src/shared/map';
 import { carrierModelHint } from '../src/server/manduckDressing';
 import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
@@ -93,6 +95,15 @@ describe('read-only scene library', () => {
     expect(carrierModelHint(['carry-head'])).toContain('No hats');
     expect(carrierModelHint(['carry-under'])).not.toContain('built-in');
     expect(carrierModelHint(['role-host'])).toBe('');
+  });
+  it('treats the build allowance as a range instead of a target when there is matching stock', () => {
+    const room=createEmptyMap('餐厅','room',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+    const selected=selectSceneAssets(assets,true,'饮品摊','{"stock":["market"]}');
+    const prompt=(manduck:boolean)=>buildMapCodePlannerSystemPrompt(room,selected,0,18,'scene','generate','饮品摊',[],'main',manduck);
+    expect(prompt(true)).toContain('0-18 distinct requireAsset');
+    expect(prompt(true)).not.toContain('aim for about 18');
+    expect(prompt(true)).toContain('stocked');
+    expect(prompt(false)).toContain('aim for about 18');
   });
   it('supplies real paired gallery parts, even when no custom asset library exists', () => {
     const kits = structureKits(assets);

@@ -46,6 +46,22 @@ it('keeps an upper observation point in the deck and clips the floor to an offse
   const shifted=plate({watch:[1,4,-5]});
   for(const x of [.5,1,1.5])for(const z of [-5.5,-5,-4.5])expect(pointInPolygon(x,z,shifted)).toBe(true);
 });
+it('keeps the original watch position on an L even if a wall cut offsets the middle of the wing',()=>{
+  const east={...wing,x:23,z:0,width:14,depth:28.32,y:5};
+  const lower={...hall,x:0,z:-11};
+  const revised:ManduckPlan={...plan,zones:[east,lower],watch:[17,5,1]};
+  const shape={...arc,form:'L' as const};
+  const cut:MapRoom={...room,cuts:[{corner:'ne',kind:'chamfer',x:3.2,z:2.8}]};
+  expect(galleryPlate(room,revised,shape)).not.toHaveProperty('issue');
+  const outline=plate(revised,cut,shape);
+  expect(outline).toHaveLength(6);
+  for(const x of [16.5,17.5])for(const z of [.5,1.5])expect(pointInPolygon(x,z,outline)).toBe(true);
+  expect(outline.every(([x,z])=>roomContainsPoint(cut,x,z))).toBe(true);
+  expect(pointInPolygon(17,-5,outline)).toBe(false);
+  expect(pointInPolygon(27,-5,outline)).toBe(true);
+  const narrow={...east,z:1,depth:6.02};
+  expect(galleryPlate(room,{...revised,zones:[narrow,{...lower,z:1}]},shape)).toHaveProperty('issue');
+});
 it('reports invalid, reserved and unsupported storeys without replacing the intended void',()=>{
   for(const wrong of [{y:1.8},{y:12.2},{width:4},{depth:3}])
     expect(galleryPlate(room,{...plan,zones:[{...wing,...wrong},hall]},arc)).toHaveProperty('issue');

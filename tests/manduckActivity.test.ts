@@ -257,6 +257,19 @@ it('budgets stations on the actual upper floor without charging the whole stair 
   expect(reserve([], [[-10,-10],[10,-10],[10,-6],[-10,-6]])).toBe(1);
 });
 
+it('uses the planned footprint for a small set around a real focus without spending the same area twice',()=>{
+  const room=createEmptyMap('展台','room',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  const area:ManduckZone={...zone,x:0,z:0,width:28,depth:6.32,y:0,cover:.24,target:[12,2,1]};
+  const anchor={x:0,z:0,dx:3.75,dz:2};
+  const display:Furnishing={assetId:'cabinet',role:'screen',dimensions:[5.4,3.82,1.67]};
+  const count=(active:boolean,cover=.24,other:FloorBox[]=[])=>stationBudget(room,{...area,cover},
+    [display,seat],[anchor,...other],2,1,0,undefined,'island',undefined,true,undefined,active?anchor:undefined);
+  expect(count(true)).toBe(1);
+  expect(count(false)).toBe(0);
+  expect(count(true,.16)).toBe(0);
+  expect(count(true,.24,[{x:9,z:0,dx:3,dz:1.5}])).toBe(0);
+});
+
 it('keeps a medium series agreed by both plans when there is space within a small cover margin',()=>{
   const m=createEmptyMap('阅览室','test',[60,12,28],'voxel','indoor',[60,12,28]);
   const district:ManduckZone={...zone,name:'阅览室',width:20,depth:24,target:[22,8,0],cover:.17};

@@ -1113,7 +1113,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
-      '第二段用 api.nest。主体可统一，附着物要有区别。按活动组合库存和主题新件，选几款形状有别、放在一起很自然的物品。优先留普通变身能模仿的实物（最长边至少1米）和同样大的空位。用户明确限制题材时服从。',
+      '第二段用 api.nest。主体可统一，附着物要有区别。按活动组合库存和主题新件，选几款形状有别、放在一起很自然的物品。陈列里要有中件和相近的空位，避免整片只放小摆饰。用户明确限制题材时服从。',
       indoorRoom ? '墙面服务分区。入口侧、焦点背景和侧厅分别挑合适的灯具、图案、挂物或大幅主题标志。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。主墙有大片空白时，给主角后方留一组高窗，或做一件远看能认的宽幅挂件（宽约主墙的1/4，高约墙高的1/4，深≤0.6米）。与主角上下错开。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
@@ -2340,7 +2340,10 @@ function executeMapCodePlanInternal(
       }
       if (structure) occupied.push(...structure);
       else occupied.push(box);
-      if (local && p.assetId) {
+      // A sign or light overhead still blocks tall objects, but cannot
+      // consume one of the planned floor-level places in this activity.
+      if (local && p.assetId && !(isManduckDraft && indoorRoom && ceiling !== undefined &&
+          ceiling > zone.y + MANDUCK_STANDING.height)) {
         const size=footprintClass(width,depth);
         if (size==='medium') existing++;
         if (size==='large') large++;
@@ -4176,7 +4179,7 @@ function executeMapCodePlanInternal(
       const entry = spawnRequest ?? options.discoveredEntry;
       const extent = apron===undefined ? zone : {...zone,y:apron};
       const physical = isManduckDraft || indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : [];
-      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input),input.count!==undefined,upperDecks) : count;
+      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input),input.count!==undefined,upperDecks,around) : count;
       if (accepted < count) reportIssue({
         key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
       });
@@ -7042,7 +7045,10 @@ function buildIndoorMapCodePlannerSystemPrompt(
   airborne = false
 ): string {
   const room = requireIndoorRoom(map.room);
-  const suggestedAssetCount = indoorAssetTargetCount(map, minNewAssets, maxNewAssets);
+  const supplied = airborne && requestMode === 'generate' && assets.some(a => !assetKit(a) && a.tags?.includes('stocked'));
+  const buildAdvice = supplied
+    ? 'Use matching stocked furniture first. Count only gaps in the catalogue toward the new build budget. Keep the name and dimensions of reused assets.'
+    : `For this room size, aim for about ${indoorAssetTargetCount(map, minNewAssets, maxNewAssets)} useful reusable families.`;
   const assetCatalog = requestMode === 'refine' || !assets.length ? assetCatalogContext(assets) : '';
   const refinableObjectIds = new Set(refinableIds);
   const refineContext = requestMode === 'refine'
@@ -7082,7 +7088,7 @@ api.attach({assetId?,name?,parentId,kind:'supported'|'mounted',side?,offset?,anc
 ${airborne?'Use where:"beside" for ground companions. Otherwise ':''}api.dress({hostId,items:[{assetId,dimensions?:[w,h,d],name?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) fills the top of one table, counter, crate or cabinet (an api.place/api.attach return value) with up to 24 small objects packed in world metres without overlap; stack piles the same item vertically (books, plates, boxes). It returns every child ID. Prefer it over hand-written attach offsets for tabletop clutter; dimensions default to the item's requireAsset dimensions.
 api.placeBetween remains available for connected counters, shelves, railings, partitions or bench rows.
 api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions,role:'functional'|'decor',optional?}) declares assets; api.asset(key,index?) binds them. Use a count for unspecified variations, or a nonempty array of individual variation descriptions. Functional families are core room content; only restrained decor may be optional.
-The hard user-selected range is ${minNewAssets}-${maxNewAssets} distinct requireAsset families, regardless of variants per family. For this room size, aim for about ${suggestedAssetCount} useful reusable families; variants still cost separate model generation calls, so add them only for visible diversity. Each name is one short 2-8 character Simplified Chinese noun. Every declared variant must be placed.
+The hard user-selected range is ${minNewAssets}-${maxNewAssets} distinct requireAsset families, regardless of variants per family. ${buildAdvice} Variants still cost separate model generation calls, so add them only for visible diversity. Each name is one short 2-8 character Simplified Chinese noun. Every declared variant must be placed.
 Use existing reusable IDs exactly as listed; never invent an asset ID. Do not generate assets already available and suitable for reuse.
 
 ## Indoor composition philosophy

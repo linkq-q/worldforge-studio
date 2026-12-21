@@ -66,10 +66,16 @@ export function galleryPlate(room:MapRoom,plan:ManduckPlan,input:GalleryRequest)
   if (watch && (Math.abs(wu)>u || Math.abs(wv)>v)) return fail('切角后将失去观察点。');
   const edge=(a:number,b:number)=>Math.max(-v+arm,0,watch && wu>=a-.65 && wu<=b+.65 ? wv+.65 : -v);
   if (form==='L') {
-    const elbow=Math.max(-u+arm,0);
-    for (const s of aim>=0?[1,-1]:[-1,1]) {
-      const lip=s>0?edge(elbow,u):edge(-u,-elbow);
-      if (v-lip>=bay) return finish([[-s*u,-v],[s*u,-v],[s*u,lip],[s*elbow,lip],[s*elbow,v],[-s*u,v]]);
+    // Trimming a corner can move the centreline onto the watch point.
+    // Keep the form and opening direction. Only if neither original elbow
+    // works, let the side strip extend just past the watch clearance.
+    for (const offset of watch ? [false,true] : [false]) {
+      for (const s of aim>=0?[1,-1]:[-1,1]) {
+        const elbow=Math.max(-u+arm,0,offset ? s*wu+.66 : 0);
+        if (u-elbow<bay) continue;
+        const lip=s>0?edge(elbow,u):edge(-u,-elbow);
+        if (v-lip>=bay) return finish([[-s*u,-v],[s*u,-v],[s*u,lip],[s*elbow,lip],[s*elbow,v],[-s*u,v]]);
+      }
     }
   } else {
     for (const half of [Math.min(u-arm,Math.max(bay/2,u*.46)),bay/2]) {
