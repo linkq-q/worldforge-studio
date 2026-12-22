@@ -17,6 +17,17 @@ import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('makes everyday stock available at its measured size without publishing source prompts',()=>{
+    const extra=assets.filter(a=>a.tags?.includes('everyday14'));
+    expect(extra.map(a=>a.name)).toEqual(expect.arrayContaining(['杏木卡座','晾画架','贯通冲洗拱门']));
+    for(const a of extra) {
+      expect(a.prompt).toBe('');
+      expect(a.colliderPlan.boxes.length).toBeGreaterThan(0);
+      expect(a.modelJson).toBeTruthy();
+      expect(a.libraryMetadata?.enabled).toBe(true);
+      expect(selectSceneAssets(assets,a.tags?.includes('interior')??false,a.name).some(b=>b.id===a.id),a.name).toBe(true);
+    }
+  });
   it('shows relevant measured furniture before generic props, leaving the complete palette for layout',()=>{
     const pool=[...manduckProps(true),...assets];
     const samples=planningInventory(pool,true,'自习和阅读，靠窗放波浪阅读桌');
