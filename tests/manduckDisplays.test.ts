@@ -67,6 +67,35 @@ it('loads four distinct built-in arrangements by saved ID without buying models 
   expect(again.objects.map(o=>[o.assetId,o.transform])).toEqual(map.objects.map(o=>[o.assetId,o.transform]));
 },30000);
 
+it('varies the quantity of built-in shelf stock with a reproducible seed and preserves the saved frame',()=>{
+  const base = manduckSceneLibrary().find(a=>a.tags?.includes('stocked') && a.tags.includes('use-classroom'))!;
+  const hosts=Array.from({length:6},(_,i)=>{
+    const h=createMapObject('shelf',base.id);h.transform.position=[5*i,0,0];return h;
+  });
+  const avail=new Map([[base.id,base]]);
+  const picks=(seed:number,withPlan=false)=>{
+    const plans=withPlan?[{hosts:hosts.map(h=>h.id),at:'inside' as const,items:['book']}]:[];
+    const p=furnishDisplays(hosts,avail,plans,seed,'图书馆');
+    return hosts.map(h=>p.swaps.find(t=>t.host===h.id)?.to??base.id);
+  };
+  const ids=picks(372);
+  expect(picks(372)).toEqual(ids);
+  expect(picks(372,true)).toEqual(ids);
+  expect(picks(176)).not.toEqual(ids);
+  const counts=ids.map(id=>{
+    const a=bundledSceneAsset(id)!;
+    const nodes=(a.modelJson as {nodes:{id:string;parent?:string}[]}).nodes;
+    const keys=new Set(nodes.map(n=>n.id));
+    expect(nodes.every(n=>!n.parent||keys.has(n.parent))).toBe(true);
+    expect(a.colliderPlan.boxes.every(b=>!b.sourceNodeId||keys.has(b.sourceNodeId))).toBe(true);
+    expect(inspectModelSpace(a.modelJson).localBounds).toEqual(inspectModelSpace(base.modelJson).localBounds);
+    expect(displayReserve(inspectModelSpace(a.modelJson),[1,1,1],'inside')).toBeDefined();
+    return nodes.filter(n=>/^stock_\d+$/.test(n.id)).length;
+  });
+  expect(Math.min(...counts)).toBeLessThan(Math.max(...counts)*.65);
+  expect(furnishDisplays(hosts,avail,[],372,'所有陈列一致').swaps).toEqual([]);
+});
+
 it('only demands a front approach for stock with a real back across the worktop',()=>{
   const make=(width:number,height:number,y:number,z:number)=>({
     transform:{pos:[0,y,z]},mesh:{type:'box',params:{width,height,depth:.1}}

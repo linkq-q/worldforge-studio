@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { MapAsset } from '../shared/map';
@@ -55,6 +56,39 @@ function catalog() {
 type SetIds = {versions:string[]; loose:string[]};
 let displaySets: { assets:Map<string,MapAsset>; sets:Map<string,SetIds> } | undefined;
 
+// Thin a reviewed display by whole stock groups. Frame, anchor and reserved
+// hiding space stay fixed. Stable derived IDs also work on a cold map reload.
+type Fill = 'light'|'medium';
+function editionId(id:string, fill:Fill) {
+  const hex=createHash('sha256').update('shelf-fill-v1:'+id+':'+fill).digest('hex');
+  return 'asset-'+hex.slice(0,8)+'-'+hex.slice(8,16)+'-md1';
+}
+function shelfEdition(base:MapAsset, fill:Fill) {
+  const model=base.modelJson as {nodes:{id:string;parent?:string;mesh?:unknown}[]};
+  const groups=model.nodes.filter(n=>/^stock_\d{3}$/.test(n.id));
+  if (groups.length<4) return;
+  const id=editionId(base.id,fill);
+  const ordered=groups.map(n=>({n,key:editionId(id+n.id,fill)})).sort((a,b)=>a.key<b.key?-1:1);
+  const removed=new Set(ordered.slice(Math.round(groups.length*(fill==='light'?.44:.73))).map(g=>g.n.id));
+  // Some trays include another transform for each bottle. Walk down the
+  // hierarchy even when children precede their parent in the source file.
+  for (const parent of removed) {
+    for (const n of model.nodes) if (n.parent===parent) removed.add(n.id);
+  }
+  const nodes=model.nodes.filter(n=>!removed.has(n.id));
+  const live=new Set(nodes.map(n=>n.id));
+  if (nodes.some(n=>n.parent&&!live.has(n.parent))) throw Error('manduck_display_parent');
+  const plan=base.colliderPlan;
+  const boxes=plan.boxes.filter(b=>!b.sourceNodeId || live.has(b.sourceNodeId));
+  const sourceMeshCount=nodes.filter(n=>n.mesh).length;
+  const candidateCount=plan.candidateCount-(plan.boxes.length-boxes.length);
+  return {...base,id,modelJson:{...model,nodes},colliderPlan:{...plan,boxes,sourceMeshCount,candidateCount}};
+}
+
+export function displayWithFill(asset:MapAsset,fill:Fill):MapAsset {
+  return bundledSceneAsset(editionId(asset.id,fill)) ?? asset;
+}
+
 function arrangements() {
   if (displaySets) return displaySets;
   const bytes = readFileSync(new URL('../../assets/manduck/display-sets-v1.json.gz', import.meta.url));
@@ -74,6 +108,16 @@ function arrangements() {
     if (!catalog().get(base)?.tags?.includes('stocked') || !ids.versions.length ||
       ids.versions.some(id=>!assets.get(id)?.tags?.includes('stocked')) ||
       ids.loose.some(id=>!assets.has(id))) throw Error('manduck_display_incomplete');
+    const frame=catalog().get(base)!;
+    if (!frame.tags?.includes('carry-inside')) continue;
+    for (const a of [frame,...ids.versions.map(id=>assets.get(id)!)]) {
+      for (const fill of ['light','medium'] as const) {
+        const edition=shelfEdition(a,fill);
+        if (!edition) continue;
+        if (assets.has(edition.id)||legacy.has(edition.id)||catalog().has(edition.id)) throw Error('manduck_display_collision');
+        assets.set(edition.id,edition);
+      }
+    }
   }
   displaySets={assets,sets};
   return displaySets;

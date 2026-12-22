@@ -15,14 +15,14 @@ const design = JSON.stringify({
     ['side', 'hide', 'front', 'show']
   ]
 });
-async function capture(scene: 'indoor' | 'outdoor', title: string) {
+async function capture(scene: 'indoor' | 'outdoor', title: string, extra='') {
   const size: [number, number, number] = scene === 'indoor' ? [60, 13.5, 28.32] : [60, 16, 60];
   const m = createEmptyMap(title, 'test', size, 'voxel', scene, size);
   if (scene === 'outdoor') m.terrain.style = 'terrace';
   const mock = vi
     .spyOn(model, 'llmChat')
     .mockResolvedValueOnce(design)
-    .mockResolvedValueOnce('function plan(api){api.foundation({position:[-9,0],width:2,depth:3,height:1})}');
+    .mockResolvedValueOnce(`function plan(api){${extra} api.foundation({position:[-9,0],width:2,depth:3,height:1})}`);
   try {
     const result = await generateMapCodeSuggestion(title, m, [], {
       gameplayProfile: 'manduck',
@@ -40,7 +40,20 @@ async function capture(scene: 'indoor' | 'outdoor', title: string) {
     mock.mockRestore();
   }
 }
-it('shows stair requests and joins only where useful and leaves the scale of seating to the activity',async()=>{
+it('exposes rotated site relief on first drafts and skips obsolete calls without losing the draft',async()=>{
+  const retired = "if (Object.keys(api).some(k=>k==='ramp'||k==='placeBetween')) throw Error('retired'); api.ramp({}); api.placeBetween({});";
+  await capture('indoor','展厅',retired);
+  await capture('outdoor','起伏草地',retired+`
+    if (api.assetSpace("unknown").evidence!=="unavailable") throw Error('asset');
+    const center=api.environmentSample([0,0]);
+    const flat=api.environmentSample([28,0],{footprint:[10,2],rotationY:Math.PI/2});
+    const beyond=api.environmentSample([28,0],{footprint:[10,2]});
+    if (center.heightRange!==undefined || !flat.insideBounds || flat.heightRange!==0 ||
+        beyond.insideBounds || beyond.heightRange!==null) throw Error('site');
+  `);
+});
+
+it('retires ramps and spans from first-pass prompts, retains terrain probes and leaves the scale of seating to the activity',async()=>{
   const hall=await capture('indoor','观众围着开放舞台');
   expect(hall.script).toMatch(/自动.*宽梯/);
   expect(hall.script).not.toMatch(/api\.(ramp|placeBetween)\b|雪道和滑板/);
@@ -49,10 +62,16 @@ it('shows stair requests and joins only where useful and leaves the scale of sea
   const field=await capture('outdoor','平坦草原的定向赛');
   expect(field.script).not.toMatch(/api\.ramp\b|室内二楼已由程序配梯/);
   const gate=await capture('outdoor','山门前有一道迎宾大台阶');
-  expect(gate.script).toContain('api.ramp(');
+  expect(gate.script).not.toMatch(/api\.(ramp\b|placeBetween)/);
+  expect(gate.script).toContain('api.environmentSample');
+  expect(gate.script).toContain('footprint:[');
+  expect(gate.script).toContain('api.assetSpace(');
+  expect(gate.script).not.toContain('田畦、候车长椅');
+  expect(hall.script).toContain('疏密');
   const no=await capture('outdoor','不要楼梯的山门');
   expect(no.script).not.toContain('api.ramp(');
-  expect((await capture('indoor','沿折线拼接两端的柜台')).script).toContain('api.placeBetween(');
+  expect((await capture('indoor','沿折线拼接两端的柜台')).script).not.toContain('api.placeBetween(');
+  expect(hall.script).toContain('只描述物件本身');
 });
 
 it('allocates density once, ties growth to terrain, and bounds an authored sports space', async () => {
@@ -63,7 +82,7 @@ it('allocates density once, ties growth to terrain, and bounds an authored sport
   expect(script).toContain('pattern:"grove"');
   expect(script).toContain('pattern:"street"');
   expect(script).not.toMatch(/Compose one focal landmark|api\.urbanLayout|urban morphology contract/);
-  expect(script).toContain('api.placeBetween');
+  expect(script).not.toContain('api.placeBetween');
   expect(script).not.toMatch(/function placeTier|api\.bounds\b|api\.furnish\(/);
   expect(script).toContain('api.seed');
   expect(script).toContain('api.gates(');
@@ -121,7 +140,8 @@ it('looks at the furnished floor, not a second mandatory quota for the upper sto
   expect(script).toContain('arc:true');
   expect(script).toContain('扇形');
   expect(script).toContain('留给变身');
-  expect(script).not.toMatch(/api\.(move|removeObject|noChange|random|assetSpace|placeRelative)\b|one readable focal relationship|around a recognizable open hall/);
+  expect(script).not.toMatch(/api\.(move|removeObject|noChange|random|placeRelative)\b|one readable focal relationship|around a recognizable open hall/);
+  expect(script).toContain('api.assetSpace(');
   expect(script).toContain('api.roomPoint');
   expect(script).toContain('api.hang(');
   expect(script).toContain('api.nest(');

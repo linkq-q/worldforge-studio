@@ -290,6 +290,17 @@ it('uses the planned footprint for a small set around a real focus without spend
   expect(count(true,.24,[{x:9,z:0,dx:3,dz:1.5}])).toBe(0);
 });
 
+it('budgets an explicit fitted wall after a bank by available area, keeping low coverage requests open',()=>{
+  const m=createEmptyMap('排练室','test',[60,12,28],'voxel','indoor',[60,12,28]);
+  const rack:Furnishing={assetId:'rack',dimensions:[2.8,3.4,.75],role:'screen'};
+  const row=Array.from({length:12},(_,i)=>({x:3*(i%4)-4.5,z:4*Math.floor(i/4)-4,dx:1.2,dz:.8}));
+  const count=(cover:number,explicit=true)=>stationBudget(m,{...zone,x:0,z:0,width:20,depth:17,cover},
+    [rack],row,3,0,12,undefined,'wall',undefined,explicit);
+  expect(count(.23)).toBe(3);
+  expect(count(.12)).toBe(0);
+  expect(count(.23,false)).toBe(0);
+});
+
 it('keeps a medium series agreed by both plans when there is space within a small cover margin',()=>{
   const m=createEmptyMap('阅览室','test',[60,12,28],'voxel','indoor',[60,12,28]);
   const district:ManduckZone={...zone,name:'阅览室',width:20,depth:24,target:[22,8,0],cover:.17};
@@ -297,6 +308,13 @@ it('keeps a medium series agreed by both plans when there is space within a smal
   const test=(front=bench,explicit=true,room=m,area=district,stock:FloorBox[]=[]) =>
     stationBudget(room,area,[front],stock,8,0,0,undefined,'stall',undefined,explicit);
   expect(test()).toBe(8);
+  // The furniture list can be shorter than the district's total medium
+  // allowance. A real floor obstruction still consumes space.
+  expect(test(bench,true,m,{...district,target:[22,9,0]})).toBe(8);
+  // A short secondary group may be a set of service counters with a
+  // dedicated approach. Don't let it borrow the full bank allowance.
+  const small={...district,target:[22,7,0] as [number,number,number],width:10,depth:18};
+  expect(stationBudget(m,small,[bench],[],3,0,0,undefined,'stall',undefined,true)).toBe(2);
   expect(test(bench,false)).toBe(6);
   expect(test({...bench,signature:false})).toBe(6);
   expect(test(bench,true,m,{...district,target:[22,6,0]})).toBe(6);

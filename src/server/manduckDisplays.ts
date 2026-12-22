@@ -2,7 +2,7 @@ import { localWorldTransform, type MapAsset, type MapObject } from '../shared/ma
 import type { DressingPlan } from '../shared/mapDressing';
 import { displayReserve } from '../shared/displayReserve';
 import { inspectModelSpace } from '../shared/modelBounds';
-import { bundledDisplaySet } from './manduckLibrary';
+import { bundledDisplaySet, displayWithFill } from './manduckLibrary';
 
 // A flat worktop can be used from either side. If a fixed back spans
 // most of the desk from the surface up, the usable opening faces +Z.
@@ -23,7 +23,8 @@ export function counterOpening(asset: MapAsset, scale: number) {
 export function furnishDisplays(
   objects: MapObject[], available: ReadonlyMap<string,MapAsset>, plans: DressingPlan[], seed: number, intent: string
 ) {
-  const assigned = new Set([...objects.flatMap(o => o.parentId ? [o.parentId] : []), ...plans.flatMap(p=>p.hosts)]);
+  const mounted = new Set(objects.flatMap(o => o.parentId ? [o.parentId] : []));
+  const assigned = new Set([...mounted, ...plans.flatMap(p=>p.hosts)]);
   const groups = new Map<string,MapObject[]>();
   const selected = new Map<string,MapAsset>();
   const swaps: { host:string; from:string; to:string }[] = [];
@@ -47,6 +48,9 @@ export function furnishDisplays(
     const base = available.get(id)!;
     const at = base.tags?.includes('carry-inside') ? 'inside' : 'top';
     const choices = [base,...kit.versions];
+    const varyFill = at==='inside' && !skip && !/摆满|装满|塞满|填满|满满|packed|fully stocked/i.test(intent);
+    let random = (seed^parseInt(id.slice(6,14),16))>>>0;
+    const roll = () => (random=(Math.imul(random,1664525)+1013904223)>>>0)/4294967296;
     const history = new Map<string,MapObject[]>();
     const hosts:string[] = [];
     const near = (a:MapObject,b:MapObject) => Math.hypot(...a.transform.position.map((v,i)=>v-b.transform.position[i]));
@@ -64,7 +68,7 @@ export function furnishDisplays(
       // together with a requested size, just as rendering and dressing do.
       const {scale}=localWorldTransform(o);
       const open = choices.flatMap((a,i)=>{
-        if (i && (identical || objects.some(child=>child.parentId===o.id))) return [];
+        if (i && (identical || mounted.has(o.id))) return [];
         if (!displayReserve(geometry[i],scale,at)) return [];
         const used = history.get(a.id) ?? [];
         const distance = Math.min(...used.map(other=>near(o,other)));
@@ -75,9 +79,14 @@ export function furnishDisplays(
       // A single instance keeps the requested original. Use up the other
       // arrangements before repeating one in a row of matching displays.
       const choice = !history.size ? open.find(e=>e.a.id===id) ?? best : best;
-      const asset = choice.a;
+      // Keep the first full reference in a run. Vary stock independently
+      // of which frame arrangement was least recently used.
+      // A nest request has no coordinates yet. Let it use the resulting
+      // shelves, while an already mounted child locks the original display.
+      const chance = varyFill && !mounted.has(o.id) && (history.size || group.length===1 && !assigned.has(o.id)) ? roll() : 1;
+      const asset = chance<.7 ? displayWithFill(choice.a,chance<.33?'light':'medium') : choice.a;
       choice.used.push(o);
-      history.set(asset.id,choice.used);
+      history.set(choice.a.id,choice.used);
       if (asset.id!==id) {
         selected.set(asset.id,asset);
         swaps.push({host:o.id,from:id,to:asset.id});

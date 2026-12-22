@@ -253,10 +253,10 @@ function indoorPromptForCheck(prompt: string): string {
         // Only plain exclusions. In particular, "no base, add a rug" must still fail.
         if (!nouns.every(s=>/^[a-z-]+(?:\s+[a-z-]+){0,2}$/i.test(s) &&
           !/\b(?:but|then|with|plus|add|place|include|build|create|needs?|use|make|put|draw|install|except|on|over|has|is)\b/i.test(s))) return clause;
-        return boundary + nouns.filter(s=>!/^(?:floor slab|carpet|rug|room shell|wallpaper)$/i.test(s)).join(', ');
+        return boundary + nouns.filter(s=>!/^(?:(?:additional|separate|extra) )?(?:floor slab|floor finish|wall finish|ceiling finish|carpet|rug|room shell|wallpaper)$/i.test(s)).join(', ');
       })
     .replace(/(^|[.,;!?\n])\s*no\s+(?:floor slab|carpet|rug|room shell|wallpaper)(?=\s*(?:[.,;!?\n]|$))/gi, '$1')
-    .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不带|不含|没有|不铺设|不铺|不要铺设|不要铺|不造|不做|不制作|无)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
+    .replace(/(^|[，,。！？；;\n])\s*(?:底部|下方|脚下|地面|地板)?(?:不生成|不要生成|不添加|不要添加|不包含|不附加|不带|不含|没有|不铺设|不铺|不要铺设|不要铺|不造|不做|不制作|无)([^，,。！？；;\n]+)(?=[，,。！？；;\n]|$)/g,
       (clause: string, boundary: string, list: string) => {
         const nouns = list.split(/、|或|以及|及|和/).map(word => word.trim());
         if (!nouns.every(noun => /^[\u4e00-\u9fff]{1,12}$/.test(noun) && !/但|再|而|生成|铺|需要|放置|加入|添加|改为|带有/.test(noun))) return clause;
@@ -273,6 +273,7 @@ type CodeAssetRole = 'structure' | 'environment' | 'functional' | 'decor';
 type CodeSceneIntent = 'natural' | 'authored';
 
 interface LayoutPreferences {
+  currentToolkit?: boolean;
   dressingSeed?: number;
   roleBracketLines?:number[];
   quoteLine?:number;
@@ -1067,6 +1068,7 @@ async function generateMapCodeInner(
   if(shelf.length) recordGenerationTrace('map.library',{available:availableAssets.length,shortlist:reusableAssets.map(a=>a.id)});
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
     manduckIntent: intentText,
+    currentToolkit: !options.approvedCode && options.revisionMode==='first-pass',
     dressingSeed: options.layoutPreferences?.dressingSeed ?? Math.floor(Math.random()*0x100000000),
     uniqueObjects: normalizeUniqueObjects(options.uniqueObjects), playerCount:players,
     roomFinishes,
@@ -1099,7 +1101,7 @@ async function generateMapCodeInner(
     options.refinableObjectIds,
     options.promptMode,
     manduck
-  ) + (manduck ? '\n'+flightBrief(!!indoorRoom,intentText,levelDesign)+'指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。单独放置地标的配套可用 api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
+  ) + (manduck ? '\n'+flightBrief(!!indoorRoom,intentText)+'指定服务对象用 api.place({assetId,position,facing:{target}})，target 是已放地标返回值（看台面向舞台）、策划区 ID（吊臂对准货场）或已画路线 ID（收银台面向近端客流）。不用算角度。单独放置地标的配套可用 api.dress({where:"beside",hostId,items:[{assetId}]}) 将最多3款小件贴放在已放地面物体脚边，给玩家留下混入空间。平整展台放陈列物省略 where，每种一次，最多4组。hostId 是 api.place 返回值，不是资产ID。' : '') + (designPlan ? '\n## Primary built-in layout APIs for this task\n'+moduleGuide+'\napi.compose and api.connect are real engine methods. Call them directly. Do not implement substitutes, coordinate grids or collision solvers. Use api.place for landmarks and special structures. Furnish all levels with api.compose.\n' : (manduck || (options.promptMode === 'main' && requestMode === 'generate' && map.sceneMode === 'outdoor')) ? '\n' + CLUSTER_API_PROMPT : '') + '\n' + (manduck && indoorRoom ?
     '墙地和布光用一套 look。以下材质 ID 可用于地毯、家具或建筑部件，地毯选纺织品。用户指定表面时尊重其指定。\n' + materialCatalogBrief :
     manduck ? '按用途选材，主色贯穿路面与同类设施，同一地面仅一套底色与一种活动区铺装。建筑部件在模型提示中指定适合的目录材质。\n' + materialCatalogBrief :
     mapMaterialInstruction) + (map.sceneMode === 'outdoor' ? `
@@ -3664,12 +3666,23 @@ function executeMapCodePlanInternal(
     environmentSample(pointValue: Point2, optionsValue: Record<string, unknown> = {}) {
       record('environmentSample');
       const point = point2(pointValue);
-      return Object.freeze(sampleMapEnvironment(
-        currentEnvironmentMap(),
-        point[0],
-        point[1],
-        normalizeCodeEnvironmentOptions(optionsValue, resolveWaterId)
-      ));
+      const ground=currentEnvironmentMap();
+      const sample=sampleMapEnvironment(ground,point[0],point[1],normalizeCodeEnvironmentOptions(optionsValue,resolveWaterId));
+      const size=optionsValue?.footprint;
+      if (!isManduckDraft || !Array.isArray(size)) return Object.freeze(sample);
+      const [w,d]=size, yaw=optionsValue.rotationY??0;
+      if (!(Number.isFinite(w)&&w>0&&Number.isFinite(d)&&d>0&&typeof yaw==='number'&&Number.isFinite(yaw)))
+        throw Error('invalid_sample_footprint');
+      const c=Math.cos(yaw),s=Math.sin(yaw),bounds=getMapBounds(ground);
+      let inside=true;
+      const levels:number[]=[];
+      for(const u of [-w/2,0,w/2]) for(const v of [-d/2,0,d/2]){
+        const x=point[0]+c*u+s*v,z=point[1]-s*u+c*v;
+        if(x<bounds.minX||x>bounds.maxX||z<bounds.minZ||z>bounds.maxZ) inside=false;
+        else levels.push(sampleTerrainHeight(ground,x,z));
+      }
+      const relief=inside ? Math.max(...levels)-Math.min(...levels) : null;
+      return Object.freeze({...sample,insideBounds:inside,heightRange:relief});
     },
     waterPoint(waterIdValue: string, pointValue: Point2, draft = 0): Point3 {
       record('waterPoint');
@@ -4232,7 +4245,7 @@ function executeMapCodePlanInternal(
       const entry = spawnRequest ?? options.discoveredEntry;
       const extent = apron===undefined ? zone : {...zone,y:apron};
       const physical = isManduckDraft || indoorRoom && !upperDecks ? floorReservations(zone, undefined, true).occupied : [];
-      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input),input.count!==undefined,upperDecks,around) : count;
+      const accepted = isManduckDraft ? stationBudget(layout,extent,items,physical,count,existing,stationCounts.get(zone.id)??0,activity?.reserveSurface,input.pattern,sectionSpace.get(input),input.count!==undefined,upperDecks,around,!!face && input.arc===true) : count;
       if (accepted < count) reportIssue({
         key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
       });
@@ -5236,17 +5249,28 @@ function executeMapCodePlanInternal(
     }
   });
 
-  const sandboxApi = minimalMode
-    ? Object.freeze(Object.fromEntries(MINIMAL_MAP_CODE_API_KEYS.map((key) => [key, (api as Record<string, unknown>)[key]])))
+  const exposed = minimalMode
+    ? Object.fromEntries(MINIMAL_MAP_CODE_API_KEYS.map((key) => [key, (api as Record<string, unknown>)[key]]))
     : mainMode
-      ? Object.freeze({
-        ...Object.fromEntries(MAIN_MAP_CODE_API_KEYS.map((key) => [key, (api as Record<string, unknown>)[key]])),
+      ? {
+        ...Object.fromEntries(MAIN_MAP_CODE_API_KEYS.map(key => [key, api[key]])),
         ...(options.manduckIntent!==undefined ? {cableway:api.cableway,gates:api.gates} : {}),
-        ...(isManduckDraft ? {stock:api.stock,nest:api.nest} : {})
-      })
+        ...(isManduckDraft ? {stock:api.stock,nest:api.nest,assetSpace:api.assetSpace} : {})
+      }
     : map.sceneMode === 'outdoor' && !options.legacyApis
-      ? Object.freeze(Object.fromEntries(Object.entries(api).filter(([key]) => !RETIRED_OUTDOOR_MAP_CODE_API_KEYS.has(key))))
-      : api;
+      ? Object.fromEntries(Object.entries(api).filter(([key]) => !RETIRED_OUTDOOR_MAP_CODE_API_KEYS.has(key)))
+      : { ...api };
+  // Keep historical scripts intact. In new drafts, stale model calls only
+  // emit a diagnostic, so an obsolete optional detail cannot lose the map.
+  if (isManduckDraft && options.currentToolkit) {
+    for (const key of ['ramp','placeBetween']) {
+      Object.defineProperty(exposed,key,{enumerable:false,value:()=>{
+        reportIssue({key:'retired-'+key,code:'code.declaration-normalized',repaired:true,
+          message:'本次生成已跳过停用的 api.'+key+'，保留场地和主体建筑。'});
+      }});
+    }
+  }
+  const sandboxApi = Object.freeze(exposed);
   const script = new vm.Script(`${cleanCode}\n;if (typeof plan !== 'function') throw new Error('missing_plan_function');\nplan(api);`, {
     filename: 'worldforge-map-plan.js'
   });
@@ -6929,7 +6953,7 @@ Use shared helpers for repeated relations. Use api.sampleProbabilityField for ve
 Ordinary repeated homes, apartment blocks and small shops should be complete reusable building assets, including their fixed doors, windows, balconies and roofs. Signs and other exterior attachments may be placed separately.
 For large focal architecture with repeated bays, plan massing, voids, entrances and floor heights first. Use local frames for repeated tiers. A unique roof or sculpture can be one asset.
 Users/activities→public/service→entry/void/roof; no lists/extras.
-${airborne ? 'Specify open fronts and joining faces. Vary outlines, keep access clear and span bays with api.placeBetween using the measured module dimensions.' : `Specify joining faces, span, front and clear openings. Use spanAxis:'x' for side-by-side bays, 'z' for longitudinal parts. Subdivide at canonical spans:
+${airborne ? 'Fit walkable entries and working fronts to the measured building outline. Keep landings beside openings clear of solid platforms.' : `Specify joining faces, span, front and clear openings. Use spanAxis:'x' for side-by-side bays, 'z' for longitudinal parts. Subdivide at canonical spans:
 function placeTier(points, elevation, spec) {
   for (let i = 0; i < points.length; i++) {
     const kind = spec.kindAt ? spec.kindAt(i) : 'ordinary';
@@ -6955,8 +6979,8 @@ The sandbox exposes exactly these WorldForge API keys and any additional modules
 ${airborne && isTerraceTerrain(map) ? '- Land: api.relief on empty ground when the brief calls for it. Never reset it after placing features.' : `- Land: api.terrain(preset,{amplitude?,roughness?,seed?}) with preset 'plain'|'hills'|'mountains'|'valley'|'island'|'archipelago'|'canyon'|'cliff-plateau'|'dune-desert'; api.modifyTerrain({modifier:'mountain'|'ridge'|'valley'|'basin'|'cliff'|'terrace'|'dune'|'island',region,amplitude?,softness?,access?:'walkable'|'scenic'}); api.sculptTerrain({mode:'raise'|'lower'|'flatten'|'smooth',point:[x,z],radius?,strength?,targetHeight?}); api.rampTerrain({start:[x,z],end:[x,z],width,startHeight?,endHeight?,softness?,strength?}). Keep ramp softness and strength between 0 and 1.`}
 - Cover and water: api.surface({id,surface:'grass'|'sand'|'rock'|'soil'|'paving'|'snow',material?,region,intensity?}) paints existing land; api.water(id,{type:'lake'|'river'|'ocean',points,level?,depth?,width?,widths?}) (3+ points for lakes/oceans, 2+ for rivers; for rivers use widths with one width per point in metres or width for a uniform channel; ocean floods all land below level); api.grass(id,region,{preset:'meadow'|'sand'|'wetland'|'farm'|'magic'|'alpine-moss',density?,variation?,height?,mix?:{short?,tall?,flowers?},habitat?}). Grass regions can be a circle, a path with points/width, or a polygon with points; use kind, never type.
 - Circulation: api.route({id,points:[[x,z],...],width?,curve?:'polyline'|'catmull-rom',surface?:'paving'|'soil'|'grass'|'sand'|'rock'|'snow'|'none',material?}) returns an ID string and paints the road unless surface:'none'. Surface and route material IDs are 'compacted-earth'|'garden-stone'|'asphalt'|'concrete'|'brick-paver'|'cobblestone'|'gravel'|'mud'; choose one for constructed roads; omit material for snow. api.bridge({waterId,assetId?,crossingCenter,direction,dimensions}) crosses the actual water boundary; center lies inside it and direction crosses opposite banks. api.spawn([x,z],yawDegrees?) marks the player start.
-- Observation: api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?:[minX,minZ,maxX,maxZ],maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
-- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,${airborne ? `top?:'level',materialId?,support?:'solid'|'deck'}) gives a level top. For a gallery choose support:'deck',position:[x,topY,z]. Prefer shaped terrain to slabs outdoors.` : `top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?,assetId?}) links levels (auto ≤28°). Stairs, ramps, decks and platforms are slots: pass assetId of a library asset (tagged slot:stairs, slot:ramp, slot:deck or slot:platform, authored rising toward +Z) to skin one; the program stretches it over the slot, otherwise the first tagged library asset or a plain procedural shape is used.`} api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis. api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects onto a flat api.place/api.placeBetween top in metres. count is requested stacks, not guaranteed items. Use the returned child IDs' length for actual count. Existing decor consumes space. Prefer clear tops and reserve other suitable hosts for overflow.
+- Observation: ${airborne ? 'For large facilities compare a few sites with api.environmentSample([x,z],{footprint:[width,depth],rotationY}). insideBounds covers the rotated footprint. heightRange is max minus min height for 9 samples in metres, null if out of bounds. Prefer level sites with open doorways. Align rows of seats with their shelter or activity edge. ' : ''}api.environmentSample([x,z],{waterId?,guideIds?,region?}) returns height, slope (degrees: 0 flat, 30 steep) and waterDistance (0 inside water). With waterId: water:{inside,surfaceHeight,depth}, for submersion and floating assets. api.sampleProbabilityField({bounds?:[minX,minZ,maxX,maxZ],maxPoints?,candidates?,minDistance?,seed?,region?,cluster?:{strength?,scale?,seed?},marks?:[{id,minDistance?,maxPoints?,cluster?}]},(point,index)=>weight) returns [x,z] points; omit bounds for the map. Use bounded candidates and nonnegative weights; cluster strength is 0..1. Marks are categories, not exclusions or route IDs; only use them with a callback returning {[markId]:weight}. maxPoints is a ceiling; place enough points for the requested density.
+- Assets and placement: api.requireAsset({key,name,prompt,dimensions:[width,height,depth],role:'structure'|'environment',variants?:number|string[]}); variants is a count or an array of variation descriptions. api.asset(key,index?) resolves a declared family; api.place({assetId?,name?,position:[x,z]|[x,y,z],rotationY?,facing?,dimensions?,terrain?,role?}) returns an object reference. api.foundation({under?:[objectReference],position?:[x,z]|[x,y,z],shape?:'rounded-rectangle'|'capsule'|'polygon'|'path',points?:[[dx,dz],...] offsets from position,width?,depth?,${airborne ? `top?:'level',materialId?,support?:'solid'|'deck'}) gives a level top. For a gallery choose support:'deck',position:[x,topY,z]. Prefer shaped terrain to slabs outdoors.` : `top?:'level'|'slope'|'steps',stepHeight?,stepCount?,maxThickness?,materialId?,support?:'solid'|'deck'}) gives a walkable top. support:'deck' is a raised walk-under slab; needs position:[x,topY,z]; api.ramp({from:[x,z]|[x,y,z],to,width?,stairs?,materialId?,assetId?}) links levels (auto ≤28°). Stairs, ramps, decks and platforms are slots: pass assetId of a library asset (tagged slot:stairs, slot:ramp, slot:deck or slot:platform, authored rising toward +Z) to skin one; the program stretches it over the slot, otherwise the first tagged library asset or a plain procedural shape is used.`} ${airborne ? '' : `api.placeBetween({assetId?,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x'|'z',elevation?,terrain?,frontTarget?:[x,z]}) joins structural modules between endpoints; frontTarget chooses which side faces the target while preserving the span axis.`} api.dress({hostId,items:[{assetId,dimensions?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) packs small objects onto a flat api.place top in metres. count is requested stacks, not guaranteed items. Use the returned child IDs' length for actual count. Existing decor consumes space. Prefer clear tops and reserve other suitable hosts for overflow.
 
 Use one object for surface, e.g. api.surface({id:'court',surface:'paving',region:{kind:'circle',center:[0,0],radius:6}}). Water returns its ID: const stream = api.water('stream',{type:'river',points:[[-10,0],[10,0]],width:3}); reuse it as {waterId:stream}. Keep display names separate from IDs.
 ${CODE_ASSET_PROMPT_CONTRACT}
@@ -7173,7 +7197,7 @@ Use api. on every WorldForge call and emit at least one placement or requested r
 This is one standalone parameterized room. Its size is user-owned and must not be changed by Code.
 Room floor-center=${JSON.stringify(room.position)}, size=[width=${room.size[0]},height=${room.size[1]},depth=${room.size[2]}], wallThickness=${room.wallThickness}.
 Existing openings=${JSON.stringify(room.openings)}.
-${indoorFootprintContract(room, requestMode, initialRoom)}Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.
+${indoorFootprintContract(room, requestMode, initialRoom)}${initialRoom ? '房间外壳、墙纸、地毯由房间工具统一提供。requireAsset 只描述物件本身、结构、开口和自带陈列。直接写需要建出的部分，省略整间房的排除清单。' : 'Do not generate a whole room, floor, ceiling, wall shell, terrain, outdoor ground, sky, road, river, forest, garden, building exterior, Render Scheme or separate wallpaper or rug meshes.'}
 ${airborne && requestMode === 'generate' ? 'Pick a room kit with api.roomFinishes({look:"ID"}). The tool fits runners into actual seating aisles and rugs under complete lounges. Optional wall and floor keys take any kit ID independently. Keep the four walls consistent. If the user explicitly specified finishes or lighting, use {surfaces,rugs:[]} instead, with {recipe,materialId} for north, south, east, west, floor and ceiling.' : 'When generating a room call api.roomFinishes({surfaces,rugs:[]}) once. Each surface is {recipe,materialId}. Use tile.stone or tile.ceramic for stone floors. A solid prop swatch is unsuitable for an entire floor or wall. Select the actual material IDs from the catalogue for this activity, not a universal finish. Match the quieter wall finish to the dominant furniture and staircase. A hospital needs washable pale surfaces, a heritage workshop a matte mineral or timber backdrop. Keep motifs and accent colours for a single focal wall. Surface keys are north, south, east, west, floor and ceiling.'} Optional rugs use {id,materialId,shape:'rectangle'|'round'|'runner',center:[x,z],size:[w,d]} in normalized room coordinates. Centres range from -1 to 1 (0 is room centre); sizes are fractions of room width and depth. Rugs are textiles only, never extra wood or stone floors. Omit unmatched materialId. On refinement only change finishes when requested.
 Indoor objects use fixed Y positions relative to the room floor; never use terrain-following placement.
 
@@ -7190,9 +7214,7 @@ Every model uses local Y+ up, local Z+ front/forward, and local X+ right.
 api.place({assetId?,name?,position?,rotationY?,facing?,scale?,size?,dimensions?,roomOpeningId?,role:'functional'|'decor'}) places one object. dimensions is the intended world [width,height,depth] and is fitted to the generated model's actual visual bounds.
 api.attach({assetId?,name?,parentId,kind:'supported'|'mounted',side?,offset?,anchorY?:'bottom'|'center'|'top',contact?,scale?,rotationY?,role:'functional'|'decor'}) attaches a child to an earlier api.place/api.attach return value or an existing object ID. supported uses local [x,z] offset on a surface; mounted requires side north|south|east|west and uses local [horizontal,vertical] offset relative to anchorY.
 ${airborne?'Use where:"beside" for ground companions. Otherwise ':''}api.dress({hostId,items:[{assetId,dimensions?:[w,h,d],name?,stack?:1-4,rotationY?}],count?,gap?,edge?,groupId?}) fills the top of one table, counter, crate or cabinet (an api.place/api.attach return value) with up to 24 small objects packed in world metres without overlap; stack piles the same item vertically (books, plates, boxes). It returns every child ID. Prefer it over hand-written attach offsets for tabletop clutter; dimensions default to the item's requireAsset dimensions.
-${initialRoom ? (/拼接|跨接|沿折线|连廊|连续柜台|placeBetween|join(?:ed)? (?:bays|panels)|span between/i.test(intent)
-  ? "Join modular sections with api.placeBetween({assetId,start:[x,z],end:[x,z],dimensions:[width,height,depth],spanAxis:'x',terrain:false})."
-  : '') : 'api.placeBetween remains available for connected counters, shelves, railings, partitions or bench rows.'}
+${initialRoom ? '' : 'api.placeBetween remains available for connected counters, shelves, railings, partitions or bench rows.'}
 api.requireAsset({key,name,prompt,tags?,variants?:number|string[],dimensions,role:'functional'|'decor',optional?}) declares assets; api.asset(key,index?) binds them. Use a count for unspecified variations, or a nonempty array of individual variation descriptions. Functional families are core room content; only restrained decor may be optional.
 The hard user-selected range is ${minNewAssets}-${maxNewAssets} distinct requireAsset families, regardless of variants per family. ${buildAdvice} Variants still cost separate model generation calls, so add them only for visible diversity. Each name is one short 2-8 character Simplified Chinese noun. Every declared variant must be placed.
 Use existing reusable IDs exactly as listed; never invent an asset ID. Do not generate assets already available and suitable for reuse.

@@ -81,7 +81,8 @@ export function stationBudget(
   laterDemand?: number,
   explicitCount = false,
   upperDecks?: [number,number][][],
-  focus?: FloorBox
+  focus?: FloorBox,
+  arc = false
 ) {
   if (!requested) return 0;
   const room = map.sceneMode === 'indoor',
@@ -118,14 +119,28 @@ export function stationBudget(
   const agreed = room && explicitCount && row?.signature && row.series && laterDemand===undefined &&
     zone.cover >= .10 && zone.target[1]>=4 && map.room && Math.abs(zone.y-map.room.position[1])<=.5;
   const measured = agreed && footprintClass(row.dimensions[0],row.dimensions[2]);
-  const primary = measured==='medium' && !existing && !previous && requested===zone.target[1];
+  // A bank with room for two pairs can be the main activity even if a
+  // few of the district's medium items are allocated to secondary uses.
+  const primary = measured==='medium' && !existing && !previous &&
+    requested>=4 && requested<=zone.target[1];
   const storage = measured==='small' && pattern==='wall' && existing===zone.target[1] && previous===existing;
   // An explicit group around a physical landmark already has a shared
   // footprint target. Halving the allowance before charging the landmark
   // often leaves zero for the very first companion, even on an open floor.
   const surround = room && focus && !row && explicitCount && pattern === 'island' && !previous &&
     zone.target[1] >= requested && planBounds(zone, focus) > 0;
-  const maxCover = surround ? Math.min(.28,zone.cover) : row ? Math.min(.28, zone.cover + (primary||storage ? .05 : 0)) : room
+  // With a shared focal point, several seat designs form one bank.
+  // Count their footprints even when none is marked as the signature.
+  const bank = room && arc && explicitCount && !row && pattern==='aisle' && candidates.length>1 &&
+    candidates.every(s=>s.role==='seat' && !s.fixed && !s.hosts && !s.backing && !s.companion &&
+      !s.portalOnly && !s.signature && !s.series && s.dimensions[0]*s.dimensions[2]<25);
+  // Once the main bank exists, perimeter cabinets cost their own
+  // footprint, not another free-standing bay plus the bank's aisles.
+  const fitted = room && explicitCount && pattern==='wall' && !row && previous>0 &&
+    !decks && zone.cover>=.15 && candidates.length>0 && candidates.every(c=>
+      c.role==='screen' && !c.portalOnly && !c.companion && !c.backing &&
+      c.dimensions[1]>=1.4 && c.dimensions[0]*c.dimensions[2]<4);
+  const maxCover = surround || bank || fitted ? Math.min(.28,zone.cover) : row ? Math.min(.28, zone.cover + (primary||storage ? .05 : 0)) : room
     ? Math.min(0.157, Math.max(0.115, zone.cover * 0.52))
     : Math.min(0.26, Math.max(0.17, zone.cover * (series ? 1.08 : 0.9)));
   // A building and its fitted foundation share one position on the same floor.
@@ -138,6 +153,10 @@ export function stationBudget(
   }
   const cost = [...usage.values()].reduce((a,b)=>a+b,0);
   const areaLeft = usable * maxCover - cost;
+  if (bank || fitted) {
+    const area = Math.max(...candidates.map(s=>s.dimensions[0]*s.dimensions[2]));
+    return Math.max(0, Math.min(requested, Math.floor(areaLeft/Math.max(1.6,area))));
+  }
   if (row) {
     // Shared aisles. Charge the actual repeated module plus its paired seat
     // instead of averaging it with fallback inventory or counting empty bays.

@@ -72,7 +72,7 @@ export function activityPlan(indoor: boolean) {
   const common = [
     'idea 概括场所为什么这样组织。根据活动关系选择构图。并行活动可有多个活动中心，各有能认区的轮廓；有先后顺序就沿交接面展开；共同观看才围绕同一目标。入口可以先露出一部分，转角再见全貌。选一处近路暴露与绕行掩护的抉择。',
     '区名写“活动·主要设施 + 内含物”。用宽面大件界定空间，桌椅配套，商铺共壳。看哪里自然能混入玩家，如同伴之间、矮墙转角、棚下、树丛边或器具旁。留出相似轮廓旁的空档，别全靠柜格、桌面。按用途选3–5款能混搭的独立道具。尊重明确数量和限制。',
-    '确有观众才预留座区。短台或互相观看可用扇形围合，宽讲台适合直排，分散交流用面向各自同伴的小组。大型观众区多排多列，参考净宽26–32米、深15–18米，短排模块16–24组，中间留过道。按场地缩放，弧形留额外进深。',
+    '确有观众才预留座区。短台或互相观看可用扇形围合，宽讲台适合直排，分散交流用面向各自同伴的小组。大型观众区多排多列，参考净宽26–32米、深15–18米，短排模块16–24组，中间留过道。按场地缩放。扇形先为完整弧排留深度，把穿行线放到排间或后沿。',
     '先按净面积估算设施。按实际宽×深分小<4㎡、中4至不足25㎡、大≥25㎡，小件含配套，中件允许上下浮动20%。地基与坡梯不计。footprintBudget 给出全图面积和中件典型占地。若有明确数量，把整组分配到可摆区域，核对分区净地、单元数量与覆盖是否相容。若没有明确总数，密度是参考。每组中件边留一个玩家变身后能站下、能转身的空位，过渡处留出反应距离。',
     'furnishing 给出候选[名称,宽,高,深]，mediumCandidates 是实测中件，uprightCandidates 是窄立面，availableModels 为其他候选。artistSizes 只补充美术指定的[名称,建议档,推荐宽,高,深]。库存缺什么，先用新建名额补本图特色建筑、生产装置和环境组，不跨题材凑数。'
   ];
@@ -94,7 +94,7 @@ export function activityTools(theme: string, indoor: boolean) {
   return [
     common,
     'api.compose 沿面成组。先画街面，再让沿街设施引用同一个 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',
-    '需要连续阵列的同类单元用 {zone,pattern:"field",items:[可重复单元ID,变体ID],count:数量}，只用标了 repeatable 的单元，每排同款、排间换款留通道。田畦、候车长椅、连续展架等优先用完整模块。货物随载体用 sets:[{host,goods:[物品ID]}]，避免给空架与内容物分别占地。车辆、工具车、售卖点不混入阵列。',
+    '需要连续阵列的同类单元用 {zone,pattern:"field",items:[可重复单元ID,变体ID],count:数量}，只用标了 repeatable 的单元，每排同款、排间换款留通道。田畦等用完整单元。成套家具用 island 或 aisle，棚下长椅用 island 配 series 和 signature，正面朝候用空间。货物随载体用 sets:[{host,goods:[物品ID]}]，避免给空架与内容物分别占地。车辆、工具车、售卖点不混入阵列。',
     '林缘用 {zone,pattern:"grove",along:"路径、河道或活动道ID",items:[单树ID,另一树ID,矮岩ID],count:6}，无需逐株给坐标。沿线只指一条，避免重名。树用独立树干，树冠宽约2–3米，净干约1米，不带共用底板。树丛和成排作物可标 repeatable。',
     /滑雪|雪道|雪场|ski\b|snowboard/i.test(theme) ? '主坡先分宽缓与技术道。各条活动道声明不同的 id 和 ski。沿道用 grove 分片布置覆雪松，旗门只用 api.gates，索道和补给站单独布置，不在滑行面刷硬边条带。' : '',
     '室外无大件的繁忙区可参考中件比例38–45%。先看每区实际占地。设施与留白交替，少画地面贴片，沿用途改变材质。路线可以 surface:"none"，仅给真实道路铺面。朝向单位 rotationY 用弧度，api.spawn 的 yaw 用度数，0朝-Z，90朝-X。'
@@ -106,9 +106,9 @@ export const moduleGuide = [
   '先做地形、必要地标和可落脚的高低活动面，区域中心与路线端点预留给玩家，不能摆地标。放组团之前每条路线调用 api.connect({id})。按策划区中心自动串联起点、必经区、终点，返回ID，默认宽1.6米。可加 width 或室外 surface。需精确对齐桥面、转角、观察点时改用 api.route({id,points:[[x,z],...],width:1.6,surface:"none"})，通过所有必经区，快慢线共享实际起终点，cut从watch起。不要重复画线。门口、落点和视点前后留净空。',
   '一次编排多个活动区（有夹层时先按区标高铺板） api.compose([{zone:"区ID",pattern,items:[主体资产ID,...],companions:[座椅或矮箱ID,...],count:主体数},...])。给 zone 和 items 或 sets。返回已放主体与配套物ID数组，可能为空。一批内交齐每个活动的备选。只在区内挑位置和朝向，可省次件，缺口不硬填。不要用一堆手写坐标覆盖已成组的地方。',
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
-  '观众组用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:模块数}。按可用宽深与实际排座尺寸定模块数，每条连座算一组，过道单独留宽。短台围观、互见时加 arc:true 排扇形，宽台直排，散坐交流用围桌组。目标在座区外。多排多列，前方+Z，过半空座留给变身。两边各有目标就分组指定 face。',
+  '观众组用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:模块数}。按可用宽深与实际排座尺寸定模块数，每条连座算一组。混排用 items 列同用途款式，共用 face 与过道。短台围观、互见时加 arc:true 排扇形，宽台直排，散坐交流用围桌组。目标在座区外。多排多列，前方+Z，过半空座留给变身。两边各有目标就分组指定 face。',
   '按活动选择 pattern。并排工位 aisle，围桌交流或独立组 island，靠墙收纳 wall，不规则群落 yard。仅在需要交付货物、接待顾客的交接面用 stall 配 face:客区ID，backs 在工作面后。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。组侧可用能挡视线的实心柜背、短屏风或器械形成转角空位。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
-  '先挑库存。stocked 自带陈列，合题就把它作为工作区的 host 或 backs，陈列面朝活动区并留能接近的通道，勿前后紧贴挡住后排。重复同款，工具换内饰并加少量小物。新陈列柜写明多格分散的成组常用品，手边留一块空位；仅题面要求时才把大部分格子留空。',
+  'api.assetSpace(库存ID) 可读模型本地范围与承载面。缺几何时按约定尺寸留位。stocked 自带陈列，合题就把它作为工作区的 host 或 backs，陈列面朝活动区并留能接近的通道，勿前后紧贴挡住后排。同款柜由工具变化疏密。新柜按用途选疏密，高格立放高物，常用物有聚有散，留完整可混入的格位。',
   '家具定稿后声明小物 api.nest([{host:[桌ID,柜台ID],at:"top",items:[托盘ID,工具包ID,杯ID]},{host:连座ID,at:"seat",items:[随身物甲ID,随身物乙ID,随身物丙ID]}])。host 是款式ID或放置返回值，可用 zone 限区。同区全选用 {zone:"作业区ID",at:"under",items:[货筐ID,工具箱ID]}。成片同款主体共享同一候选池，给3–5款用途相容、轮廓不同的配件，兼顾大小。只给一款会稀疏点缀；无需逐件指定位置或重复ID。sets 的 goods:[商品ID,...] 可代替台面 nest。工具会成簇陈列，也会空出一端和部分同款。',
   '新载体 tags 加 carry-top 台面、carry-seat 座面、carry-inside 内槽或 carry-under 棚下，给对应 at 留真实水平面。可穿行建筑即使是地标也加 carry-under，给内部活动留出真实净空。用 compose 安排内部工位，under 配陈列，留中间过人。小装饰可 decor:true。车顶不放杂物。',
   '题面有成群站立的角色时，用单个或两三只一组的短模型，标 role-screen 和 standing-crowd，series:true 配 aisle 或 yard。工具会保留队形、略微错开站姿。有合适的头饰时角色另加 carry-head，留出扁平头顶并调用 api.nest({host:角色ID,at:"head",items:[配饰甲ID,配饰乙ID,配饰丙ID]})，工具只给部分角色佩戴。座椅和固定队列不标 standing-crowd。'

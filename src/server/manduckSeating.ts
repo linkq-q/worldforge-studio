@@ -209,7 +209,9 @@ export function fanBlock(
     {bend:1, minPairs:1, turns:[0,.25,-.25,.5,-.5,.75,-.75,1,-1]},
     {bend:.3, minPairs:1, turns:[0,.5,-.5]},
     // A narrow first pair may consume the only radius where a full row fits.
-    {bend:.3, minPairs:2, turns:[0]}
+    {bend:.3, minPairs:2, turns:[0]},
+    // In a broad, shallow hall the outer pair otherwise hits the cross aisle.
+    {bend:.1, minPairs:3, turns:[0]}
   ];
   search: for (const {bend,turns,minPairs} of profiles) for (const turn of turns) {
     const tapered=bend<1;

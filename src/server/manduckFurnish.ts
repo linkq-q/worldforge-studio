@@ -272,6 +272,12 @@ function solveZone(
 ) {
   const output: Site[] = [], backs: Site[] = [];
   const street = pattern === 'street';
+  // A named bench module is furniture, even when a plan requests "field"
+  // for its rows. Use the existing shelter/working-front solver, not the
+  // one-crop-per-row allocator. Leave mixed and agricultural rows alone.
+  if (pattern==='field' && checks?.cadence && checks.explicitCount && map.sceneMode==='outdoor' &&
+      !checks.face && candidates.length===1 && candidates[0].series && candidates[0].role==='seat' &&
+      candidates[0].dimensions[0]>=1.6) pattern='island';
   const rowsOnly = pattern === 'field';
   const grove = pattern === 'grove';
   if (grove && !checks?.grove) {
@@ -389,7 +395,8 @@ function solveZone(
   const compact = map.sceneMode==='outdoor' && checks?.limitRepeats && zone.target[0] && (items.length || measuredRun) && !shallowRow
     ? fronts.filter(c=>{
       const [w,h,d]=c.dimensions;
-      return !items.includes(c) && w*d>=1.5 && w*d<4 && h>=.65 && Math.min(w,d)>=.55 &&
+      const uprightMarker=measuredRun && c.signature && c.role==='screen' && h>=1.8 && w>=.9;
+      return !items.includes(c) && w*d>=(uprightMarker ? .65 : 1.5) && w*d<4 && h>=.65 && Math.min(w,d)>=.55 &&
         (c.role==='host' || h>=1.4 && c.role==='screen');
     }) : [];
   items.push(...compact);
@@ -968,10 +975,12 @@ function solveZone(
         pattern==='aisle' && !lead && !sides.length && !shelves.length && pool.length>1 &&
         pool.every(s=>s.role==='seat' && !s.fixed && !s.hosts && !s.series && !large.includes(s))) {
       const size=(i:number)=>Math.max(...pool.map(s=>s.dimensions[i]));
+      // For a measured bank, stationBudget already charged the largest module.
+      // Do not cap the actual mixed seats again at the early medium estimate.
       const capacity=Math.min(64, requested, zone.target[0]+Math.max(0,mediumCap-existing));
       const picked:Furnishing[]=[];
       const bank=fanBlock(zone,[size(0),size(1),size(2)],capacity,target,legal,(bodies,work)=>{
-        const left={small:zone.target[0], medium:Math.max(0,mediumCap-existing), large:0};
+        const left={small:zone.target[0], medium:capacity, large:0};
         const stock=(s:Furnishing)=>footprintClass(s.dimensions[0],s.dimensions[2]);
         const count=new Map<string,number>();
         const used=(s:Furnishing)=>count.get(s.assetId)??0;

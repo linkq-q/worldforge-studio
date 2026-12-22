@@ -4,7 +4,7 @@ import type { FurnishInput } from './manduckFurnish';
  * Facing seats share an axis even when older scripts offered a mixed list.
  * Other families opt in per group. A flat roof alone is never a signal. */
 export function repeatedFront(input:FurnishInput, role:string, label:string, tags:string[]) {
-  if (input.series===false || (input.around && !input.series) || input.pattern==='field' || input.pattern==='grove' ||
+  if (input.series===false || (input.around && !input.series) || (input.pattern==='field' && !(role==='seat' && input.series===true)) || input.pattern==='grove' ||
       !['host','seat','screen'].includes(role)) return false;
   // A bank of fitted storage draws on its measured footprint, even after
   // loose floor stations have used up the room's generic group allowance.

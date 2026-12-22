@@ -20,6 +20,30 @@ function unit(id: string, name: string, w: number, h: number, d: number, tags: s
     colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 1, fallbackUsed: false }
   };
 }
+it('allows explicit long seat runs in multiple outdoor areas and keeps real aisles',()=>{
+  const size:[number,number,number]=[60,14,60];
+  const m=createEmptyMap('码头','test',size,'voxel','outdoor',size);
+  const bench=unit('strip','三联座',3.55,1.12,1.24,['role-seat','carry-seat','repeatable']);
+  const levelDesign=JSON.stringify({idea:'两处候场',zones:[
+    ['a','集合区',[-14,0,24,18],0,[24,10,1],26],['b','等候区',[14,0,24,18],0,[24,10,1],26]],
+    watch:[0,0,0],routes:[['one','fast','a','b'],['two','hide','b','a']]});
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.compose(['a','b'].map(zone=>({zone,pattern:'field',series:true,signature:'strip',items:['strip'],count:8})))
+  }`,m,[bench],{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',manduckIntent:'码头',levelDesign});
+  const seats=applyMapOperations({...m,assets:[bench]},operations).objects.filter(o=>o.assetId==='strip');
+  for(const dir of [1,-1]) {
+    const bank=seats.filter(o=>o.transform.position[0]*dir>0);
+    expect(bank.length).toBeGreaterThan(4);
+    expect(bank.length).toBeLessThanOrEqual(8);
+    // Opposite sides of an aisle can face each other on the same axis.
+    for(const a of bank) {
+      expect(Math.sin(a.transform.rotation[1]-bank[0].transform.rotation[1])).toBeCloseTo(0);
+      for(const b of bank) if(a!==b)
+        expect(Math.hypot(a.transform.position[0]-b.transform.position[0],a.transform.position[2]-b.transform.position[2])).toBeGreaterThan(1.24);
+    }
+  }
+});
+
 const stock = [
   unit('trunk', '空收纳箱', 1.8, 1.4, 1.5, ['role-host','carry-inside']),
   unit('tool', '带轮工具斗', 1.1, 1.0, 2.15, ['role-prop','no-carry','cart']),
@@ -559,7 +583,7 @@ it('only admits a complete supported arc with its work strips, regardless of sta
   expect(fanBlock(zone,[2,1,1],3,target,clear,()=>true)).toBeUndefined();
 });
 
-it('keeps small and medium seating modules in one curved bank across a protected crossing', () => {
+it.each([10,16])('fits a requested %i mixed seats in a curved bank across a protected crossing', (count) => {
   const size: [number, number, number] = [60,13.5,28.32];
   const map = createEmptyMap('合奏厅','spec',size,'voxel','indoor',size);
   const levelDesign=JSON.stringify({
@@ -577,13 +601,14 @@ it('keeps small and medium seating modules in one curved bank across a protected
   const {operations}=executeMapCodePlan(`function plan(api){
     api.route({id:"rush",points:[[-24,0],[0,.16],[24,0]],width:2.05,surface:"none"});
     api.route({id:"cut",points:[[0,8.5],[0,.16],[24,0]],width:1.8,surface:"none"});
-    api.compose([{zone:"band",pattern:"aisle",face:"stage",arc:true,items:["first","second","third","fourth"],count:10}]);
+    api.compose([{zone:"band",pattern:"aisle",face:"stage",arc:true,items:["first","second","third","fourth"],count:${count}}]);
   }`, map,modules,{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',
     manduckIntent:'排练',levelDesign,spatialPolicy:'diagnose'});
   const seats = applyMapOperations({...map,assets:modules},operations).objects;
   expect(new Set(seats.map(o=>o.assetId))).toEqual(new Set(modules.map(m=>m.id)));
-  expect(seats.length).toBeGreaterThanOrEqual(8);
-  expect(seats.length).toBeLessThanOrEqual(10);
+  expect(seats.length).toBeGreaterThanOrEqual(count===16 ? 12 : 8);
+  expect(seats.length).toBeLessThanOrEqual(count);
+  if(count===16) expect(Math.max(...seats.map(s=>s.transform.position[0]))).toBeGreaterThan(11);
   for(const seat of seats){
     const [x,,z]=seat.transform.position, yaw=seat.transform.rotation[1];
     expect(Math.sin(yaw)).toBeCloseTo(-x/Math.hypot(x,12.53-z),3);
