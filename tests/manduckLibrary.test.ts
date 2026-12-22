@@ -40,7 +40,11 @@ describe('read-only scene library', () => {
       }
     }
     expect([...unknown]).toEqual([]);
-    expect(finishes.size).toBeGreaterThanOrEqual(548);
+    // The second review kept the original surfaces on some approved shapes.
+    // Check the chosen inventory, so a bulk rebake cannot silently undo the votes.
+    expect(finishes.size).toBe(221);
+    expect(createHash('sha256').update([...finishes].sort().join('\n')).digest('hex')).toBe(
+      'dd344370ab8f236facaa52d4b90812d92d488640040f31bef2b3170b08cc22b0');
     expect(pool).toHaveLength(603);
     for(const a of pool){
       expect(provenance[a.id]).toBeDefined();
