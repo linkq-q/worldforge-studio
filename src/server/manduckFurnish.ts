@@ -392,10 +392,17 @@ function solveZone(
   if (!items.length && stations.length) items = stations.splice(0);
   // Compact worktops can break a run of bulky displays. A measured series
   // can also use its own small carrier even with no larger alternative.
+  // A low carrier and its explicitly assigned partner are one station.
+  // Do not lower the minimum size for unpaired props or freestanding clutter.
+  const lowSet = measuredRun && map.sceneMode==='outdoor' && checks?.limitRepeats &&
+    (pattern==='island' || pattern==='yard') && zone.target[0]>=2 && fronts[0].role==='host' &&
+    sides.some(s=>s.hosts?.includes(fronts[0].assetId) && s.role!=='detail' && (s.remaining??1)>0)
+    ? fronts[0] : undefined;
   const compact = map.sceneMode==='outdoor' && checks?.limitRepeats && zone.target[0] && (items.length || measuredRun) && !shallowRow
     ? fronts.filter(c=>{
       const [w,h,d]=c.dimensions;
       const uprightMarker=measuredRun && c.signature && c.role==='screen' && h>=1.8 && w>=.9;
+      if (c===lowSet && w*d>=.65 && w*d<4 && h>=.32 && Math.min(w,d)>=.5 && Math.max(w,d)>=.85) return true;
       return !items.includes(c) && w*d>=(uprightMarker ? .65 : 1.5) && w*d<4 && h>=.65 && Math.min(w,d)>=.55 &&
         (c.role==='host' || h>=1.4 && c.role==='screen');
     }) : [];
@@ -1219,14 +1226,14 @@ function solveZone(
               .filter(s=>approaches.every(a=>outside(s.box,a)) && (!shelf || outside(s.box,shelf.box)) &&
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
             let slots = slotsAt(seatGroup && d>w ? yaw+Math.PI/2 : yaw);
-            if (!slots.length && reserve===undefined && (!island || plannedRoom || directed)) slots = slotsAt(yaw+Math.PI/2);
-            if (seatGroup && !slots.length) continue;
+            if (!slots.length && reserve===undefined && (!island || plannedRoom || directed || item===lowSet)) slots = slotsAt(yaw+Math.PI/2);
+            if ((seatGroup || item===lowSet) && !slots.length) continue;
             const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
             if (paired && !slots.some(c=>c.item.role==='seat')) continue;
             const bodies = shelf ? [host,shelf.box] : [host];
             const commit=()=>{
               if (!admit([...bodies,...slots.map(s=>s.box)],approaches)) {
-                if (paired || seatGroup || !slots.length || !admit(bodies,approaches)) return false;
+                if (paired || seatGroup || item===lowSet || !slots.length || !admit(bodies,approaches)) return false;
                 slots.length=0;
               }
               add(item,host,yaw);

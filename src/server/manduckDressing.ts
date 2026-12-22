@@ -1,6 +1,7 @@
 import type { MapAsset, DetailPlacement } from '../shared/map';
 import type { DressingPlan } from '../shared/mapDressing';
 import { assetSpatialRole } from '../shared/mapAssetMetadata';
+import { inspectModelSpace } from '../shared/modelBounds';
 import { vehicle } from './manduckActivity';
 
 type Source = { name: string; tags?: string[]; libraryMetadata?: MapAsset['libraryMetadata'] };
@@ -23,6 +24,35 @@ export interface NestRequest {
 }
 
 const contacts:Slot[] = ['mount','hang','suspend'];
+
+// The model writes the entire program before assetSpace() runs. Offer one
+// concrete, exposed surface now. The placement solver still checks the actual
+// child, opening, neighbours, standing height and shared approaches later.
+export function contactHint(asset:MapAsset):string|undefined {
+  const tags=[...asset.tags??[],...asset.libraryMetadata?.tags??[]];
+  const roof=tags.includes('carry-under');
+  if ((!roof && !tags.includes('role-screen')) || tags.some(t=>
+      ['no-carry','wall-mounted','door','place-wall','place-ceiling','carry-head'].includes(t)) || vehicle(asset.name)) return;
+  const {parts,localBounds:b}=inspectModelSpace(asset.modelJson);
+  if (!b) return;
+  const scale=asset.libraryMetadata?.recommendedScale??1;
+  let hint:string|undefined, best=0;
+  for (const p of parts) {
+    if (!p.flatBoxTop || !p.nodeId || !/^[a-zA-Z0-9_.-]{1,48}$/.test(p.nodeId)) continue;
+    const [w,h,d]=p.max.map((v,i)=>(v-p.min[i])*scale);
+    if (w<.8 || (roof ? d<.8 || (p.min[1]-b.min[1])*scale<2.55 :
+        h<.85 || d>.42 || (b.max[2]-p.max[2])*scale>.15)) continue;
+    const area=w*(roof?d:h);
+    if (area<=best) continue;
+    const x=(p.min[0]+p.max[0])/2,y=(p.min[1]+p.max[1])/2,z=(p.min[2]+p.max[2])/2;
+    if (parts.some(q=>q!==p && q.min[0]<x+.3/scale && q.max[0]>x-.3/scale && (roof ?
+        q.min[2]<z+.3/scale && q.max[2]>z-.3/scale && q.min[1]<p.min[1]-.001 && q.max[1]>p.min[1]-.6/scale :
+        q.min[1]<y+.3/scale && q.max[1]>y-.3/scale && q.max[2]>p.max[2]+.001))) continue;
+    best=area;
+    hint=(roof?'suspend:':'hang:')+p.nodeId;
+  }
+  return hint;
+}
 const slots: Slot[] = ['top', 'seat', 'inside', 'under', 'head', ...contacts];
 
 export function carrierModelHint(tags: readonly string[]) {

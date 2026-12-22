@@ -18,7 +18,7 @@ import { displayReserve } from '../src/shared/displayReserve';
 import { fillSurfaces, shuffleDressing, isAutomaticDetail, type DressingPlan } from '../src/shared/mapDressing';
 import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { seatingBlock } from '../src/server/manduckSeating';
-import { bindDressing } from '../src/server/manduckDressing';
+import { bindDressing, contactHint } from '../src/server/manduckDressing';
 
 function asset(id: string, parts: number[][], tags: string[] = []): MapAsset {
   return {
@@ -39,6 +39,16 @@ function asset(id: string, parts: number[][], tags: string[] = []): MapAsset {
     colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 1, fallbackUsed: false }
   };
 }
+it('advertises actual exposed parts in the layout catalogue, without implying support on blocked bays or tiny trim',()=>{
+  const canopy=asset('shelter',[[0,0,-1,.25,3,.25],[0,3,0,4,.3,4]],['role-host','carry-under']);
+  expect(contactHint(canopy)).toBe('suspend:part1');
+  const panel=asset('frame',[[0,0,-.4,2,2,.2]],['role-screen']);
+  expect(contactHint(panel)).toBe('hang:part0');
+  expect(contactHint({...panel,tags:['role-screen','no-carry']})).toBeUndefined();
+  const solid=asset('blocked',[[0,0,0,4,3,4],[0,3,0,4,.3,4]],['role-host','carry-under']);
+  expect(contactHint(solid)).toBeUndefined();
+  expect(contactHint(asset('post',[[0,0,0,.1,4,.1]],['role-screen']))).toBeUndefined();
+});
 const assets = [
   asset(
     'work',

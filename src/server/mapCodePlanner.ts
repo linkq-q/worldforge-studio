@@ -46,7 +46,7 @@ import { alignAutomaticEndpoints, explicitEndpoints } from './manduckEndpoint';
 import { normalizeFinishChoice, roomLookBrief, type RoomFinishChoice } from '../shared/roomFinishLibrary';
 import { manduckIndoorLighting, manduckRoomFinish } from './manduckRoomFinish';
 import { manduckRugs } from './manduckRugs';
-import { bindDressing, carrierModelHint, type NestRequest } from './manduckDressing';
+import { bindDressing, carrierModelHint, contactHint, type NestRequest } from './manduckDressing';
 import { hangingSites, type HangingRequest } from './manduckHanging';
 import { fillSurfaces } from '../shared/mapDressing';
 import { counterOpening, furnishDisplays } from './manduckDisplays';
@@ -1144,7 +1144,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '先从目录按用途、实测尺寸组套。通用设施、门窗、灯具和小物优先用现有款，名称和颜色不必逐字相同。新建数是上限，只有关键功能或轮廓缺失才 requireAsset，够用时为零。整个区可重复合用的工作台、摊壳或座组。主色跨区呼应，组间有留白。',
-      '第二段用 api.nest。主体可统一，附着物要有区别。按活动组合库存和主题新件，选几款形状有别、放在一起很自然的物品。陈列里要有中件和相近的空位，避免整片只放小摆饰。用户明确限制题材时服从。',
+      '第二段用 api.nest。按当地活动选轮廓不同的用品，既要有陈列也要留同类空位。用到多种载体时，给玩家不同高度和方向的藏法。目录 hang:节点 表示立面可贴薄件，suspend:节点 表示棚下可吊挂，适合就传 at 和 part（冒号后的节点ID）。no-carry 只当物件，不在其上陈列。用户明确限制题材时服从。',
       indoorRoom ? '按用途选光源。适合自然采光时，在主要活动侧面用 api.opening 声明一组真实高窗，避开夹层和标牌。封闭或夜间场所靠灯具组织明暗，夹层下的工作区用局部灯。进门沿第一段快线看，前景和远景分别能认出什么活动？用设施、侧光或开口表现。墙面可留白。只在相应工位需要指引、照明或展示时用 api.hang({zone:"区ID",assetId:墙挂资产ID})，可加 wall 和 count（1–3）。用 wall-mounted 薄模型，正面+Z，自动避开门窗。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
@@ -6702,7 +6702,9 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       const {sizeClass,dimensions} = assetPlacementSize(asset);
       const actual = footprintClass(dimensions[0],dimensions[2]);
       const tags = withAssetSlots(asset, [...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])])
-        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted|stocked$)/.test(t));
+        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted|no-carry$|stocked$)/.test(t));
+      const hint=pools && sceneEntry(asset) && contactHint(asset);
+      if (hint) tags.push(hint);
       return JSON.stringify([byId.get(asset.id) ?? asset.id,asset.name,...dimensions.map(contextNumber),
         actual[0].toUpperCase(),sizeClass[0].toUpperCase(),Math.round(assetVisualDetail(asset).detail*3),...[...new Set(['role-'+assetSpatialRole(asset),...tags])]]);
     }
@@ -6717,7 +6719,9 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       for(const asset of list){
         const {dimensions}=assetPlacementSize(asset);
         const tags=[...new Set([...asset.tags??[],...asset.libraryMetadata?.tags??[]])].filter(t=>!t.startsWith('use-')&&!t.startsWith('role-')&&
-          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted|stocked$)/.test(t)));
+          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted|no-carry$|stocked$)/.test(t)));
+        const hint=sceneEntry(asset) && contactHint(asset);
+        if (hint) tags.push(hint);
         rows.push(JSON.stringify([byId.get(asset.id)??asset.id,asset.name,...dimensions.map(contextNumber),
           Math.round(assetVisualDetail(asset).detail*3),...tags]));
       }

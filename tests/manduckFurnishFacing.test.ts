@@ -13,6 +13,23 @@ const seat: Furnishing = {assetId:'seat',companion:true,role:'seat',hosts:['coun
 const back: Furnishing = {assetId:'locker',backing:true,role:'screen',hosts:['counter'],dimensions:[2.6,2,.8]};
 type Point = [number,number];
 
+it('keeps an explicit low outdoor carrier with its partner and does not turn loose props into stations',()=>{
+  const m=createEmptyMap('庭院','test',[36,8,26],'voxel','outdoor');
+  const base:Furnishing={...desk,dimensions:[1.6,.48,1.36],signature:true,series:true};
+  const partner:Furnishing={...seat,role:'prop',dimensions:[.8,.96,.9]};
+  const run=(parts:Furnishing[])=>furnishOutdoorZone(m,zone,parts,[],'island',4,0,[-16,0],0,
+    undefined,undefined,{explicitCount:true,limitRepeats:true,cadence:true});
+  const sites=run([base,partner]);
+  const fronts=sites.filter(s=>!s.companion);
+  expect(fronts).toHaveLength(4);
+  for(const h of fronts) expect(sites.some(s=>s.companion &&
+    Math.hypot(h.position[0]-s.position[0],h.position[1]-s.position[1])<2)).toBe(true);
+  expect(run([base])).toHaveLength(0);
+  expect(run([{...base,role:'prop'},partner])).toHaveLength(0);
+  expect(run([base,{...partner,hosts:['other']}])).toHaveLength(0);
+  expect(run([base,{...partner,remaining:0}])).toHaveLength(0);
+});
+
 function solve(pattern:FurnishInput['pattern'],face:Point|undefined,items=[desk],outdoor=false,count=9) {
   const room:[number,number,number]=pattern==='wall'?[28,8,20]:[36,8,26];
   const mode=outdoor?'outdoor':'indoor';
