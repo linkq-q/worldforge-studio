@@ -41,6 +41,14 @@ function boundary(a: ManduckZone, b: ManduckZone, edge: Link['edge']): Span | un
   }
 }
 
+// The adjacent customer area can be offset enough that its centre would
+// turn a whole service row sideways. Use the normal of the common edge.
+export function serviceTarget(a:ManduckZone,b:ManduckZone):Point {
+  const edge=boundary(a,b,'open');
+  if (!edge || edge.gap>2) return [b.x,b.z];
+  return edge.alongX ? [a.x,b.z] : [b.x,a.z];
+}
+
 /** Work on copies. Neither implicit route anchors nor authored centres move. */
 export function compileManduckSpace(plan:ManduckPlan, mode:EditableMap['sceneMode']): ManduckSpace {
   const zones = new Map(plan.zones.map(z => [z.id,{...z}]));

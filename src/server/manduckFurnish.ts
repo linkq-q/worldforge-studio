@@ -1109,6 +1109,21 @@ function solveZone(
       // the first row only fits against an outer wall. Probe the centre and
       // four sides of a possible central spawn, with the same access tests.
       const rows:StationRow[] = [];
+      if (service && coarse && series && Math.abs(service.toward)>=V &&
+          lanes.some(l=>l.line.some((p,i)=>i>0 && crossesFloorBox(zone.x,zone.z,width/2,depth/2,l.line[i-1],p)))) {
+        // A diagonal crossing often cuts every slot of a centre-aligned grid.
+        // Slide the row along its frontage before opening another row behind it.
+        const span=U-lead.dimensions[0]/2-.35;
+        if (span>0) {
+          const columns:number[]=[];
+          const step=Math.max(.5,span/18);
+          for(let u=span;u>.01;u-=step) columns.push(-u,u);
+          columns.push(0);
+          const front=V-rowDepth/2-1.45;
+          if (front>0) for(const recess of [0,.75,1.5])
+            rows.push({v:-service.sign*(front-recess),columns});
+        }
+      }
       if (coarse) for (const bay of bays) {
         const spanX = bay.dx >= bay.dz;
         const u = spanX ? bay.x-zone.x : bay.z-zone.z, v = spanX ? bay.z-zone.z : bay.x-zone.x;
@@ -1230,7 +1245,7 @@ function solveZone(
               }
               // Align occupied frontages into legible short runs. Keep each
               // row's profile close to the original primary where possible.
-              const aligned = corridor && output.some(({position:[x,z],rotationY})=>Math.abs(rotationY-yaw)<.01 &&
+              const aligned = (corridor || service) && output.some(({position:[x,z],rotationY})=>Math.abs(rotationY-yaw)<.01 &&
                 Math.abs(axis ? z-host.z : x-host.x)<.24 && Math.abs(axis ? x-host.x : z-host.z)<pitch*1.3);
               const sameScale = lead && item.role===lead.role &&
                 Math.abs(h-lead.dimensions[1])<.55 && d>=.8*lead.dimensions[2];
@@ -1244,7 +1259,9 @@ function solveZone(
                 ? 4 + (aligned ? 4 : 0) + usageOf(item)*1.25 : 0;
               const serving=service && Math.abs(service.toward)>=V
                 ? -Math.abs(v+service.sign*(V-d/2-1.45))*1.65 + (shelf ? 3 : 0) : 0;
-              const score=mass + grouping + surround + rhythm + serving +
+              const continues = service && series && output.some(({position:[x,z],rotationY})=>
+                Math.abs(rotationY-yaw)<.01 && Math.abs(axis ? z-host.z : x-host.x)<.08);
+              const score=mass + grouping + surround + rhythm + serving + (continues ? 5 : 0) +
                 frontage(host,h) + gap*.43 - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
               proposals.push({score,commit});
               if (proposals.length>=80) break search;

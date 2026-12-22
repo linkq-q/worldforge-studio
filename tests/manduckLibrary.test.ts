@@ -8,7 +8,8 @@ import { getMandalaMaterial } from '../src/shared/mandalaMaterials';
 import { assetKit } from '../src/shared/mapAssetMetadata';
 import { matchStructureKit, structureKits } from '../src/shared/structureKit';
 import { MapStore } from '../src/server/mapStore';
-import { fitsStockRequest, libraryIndex, selectSceneAssets } from '../src/server/manduckSelection';
+import { fitsStockRequest, libraryIndex, planningInventory, selectSceneAssets } from '../src/server/manduckSelection';
+import { manduckProps } from '../src/server/manduckProps';
 import { buildMapCodePlannerSystemPrompt, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { createEmptyMap } from '../src/shared/map';
 import { carrierModelHint } from '../src/server/manduckDressing';
@@ -16,6 +17,15 @@ import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('shows relevant measured furniture before generic props, leaving the complete palette for layout',()=>{
+    const pool=[...manduckProps(true),...assets];
+    const samples=planningInventory(pool,true,'自习和阅读，靠窗放波浪阅读桌');
+    expect(samples.some(a=>a.name==='波浪阅读桌')).toBe(true);
+    expect(samples.some(a=>['鸡窝','水井','红胶马桶搋'].includes(a.name))).toBe(false);
+    expect(samples.length).toBeLessThanOrEqual(12);
+    expect(planningInventory(pool,true,'清洁剂与红胶马桶搋').some(a=>a.name==='红胶马桶搋')).toBe(true);
+    expect(selectSceneAssets(pool,true,'自习').some(a=>a.name==='红胶马桶搋')).toBe(true);
+  });
   it('includes approved scene pieces and can look them up by exact name in each use class',()=>{
     const pool=assets.filter(a=>a.tags?.includes('curated12'));
     const archive = readFileSync(new URL('../assets/manduck/curated12.json.gz', import.meta.url));

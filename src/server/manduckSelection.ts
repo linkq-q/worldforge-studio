@@ -96,16 +96,30 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='
 /** Keep the planning examples small, but include real footprints from
  * the selected library. Do not let four colourways spend four slots. */
 export function planningInventory(assets: readonly MapAsset[], indoor:boolean, intent:string) {
-  const common=assets.filter(a=>!sceneEntry(a));
+  // The complete prop tray is available to layout. In the concept pass,
+  // show measured examples from the most relevant use families instead.
+  const common=assets.filter(a=>!sceneEntry(a) &&
+    (!a.id.endsWith('-stock-v1') || affinity(a.name,intent)>0));
+  const uses=new Map<string,number>();
+  for (const a of assets) {
+    if (!sceneEntry(a) || assetKit(a) || (indoor && exterior(a)) || (!indoor && insideBuilding(a))) continue;
+    const score=affinity(title(a),intent);
+    if (score) uses.set(family(a),Math.max(uses.get(family(a))??0,score));
+  }
+  const stock=[...uses].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,4).map(([k])=>k);
+  if (!indoor && !stock.includes('architecture')) stock.push('architecture');
   const examples:MapAsset[]=[];
-  const measured = selectSceneAssets(assets,indoor,intent,indoor ? undefined : '{"stock":["architecture"]}')
+  const measured = selectSceneAssets(assets,indoor,intent,JSON.stringify({stock}))
     .flatMap(a=>{
       if (!sceneEntry(a) || isBuildingModule(a) || a.tags?.includes('wall-mounted') ||
           a.tags?.includes('door') || a.tags?.includes('place-wall')) return [];
       const [w,h,d]=assetPlacementSize(a).dimensions;
       const kind=footprintClass(w,d);
       if (h<.6 || (kind==='small' && (h<1.55 || w*d<1))) return [];
-      return [{a,kind,match:affinity(title(a),intent)}];
+      const hit=affinity(title(a),intent);
+      const relevant=stock.includes(family(a));
+      if (!hit && !relevant && (stock.length || a.tags?.some(t=>t==='place-soil'||t==='place-water'))) return [];
+      return [{a,kind,match:hit*2+Number(relevant)+Number(assetSpatialRole(a)==='host')}];
     }).sort((a,b)=>b.match-a.match);
   for (const kind of ['large','medium','small']) {
     const n=kind==='medium'?5:kind==='large'?3:2;

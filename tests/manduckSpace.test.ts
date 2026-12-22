@@ -3,7 +3,7 @@ import { buildModelColliderPlan } from '../src/shared/modelBounds';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
 import { createEmptyMap, type MapAsset } from '../src/shared/map';
 import type { ManduckPlan, ManduckZone } from '../src/shared/manduckPlan';
-import { compileManduckSpace, openingsFor, preserveRoomAccess } from '../src/server/manduckSpace';
+import { compileManduckSpace, openingsFor, preserveRoomAccess, serviceTarget } from '../src/server/manduckSpace';
 import { furnishZone, type FloorBox, type Furnishing } from '../src/server/manduckFurnish';
 
 const box: Furnishing = {assetId:'case', dimensions:[2.2,2.1,.85],role:'screen'};
@@ -14,6 +14,24 @@ const plan = (a=left,b=right,edge:'open'|'door'|'screen'='door') => ({
   idea:'分拣',zones:[a,b],routes:[],watch:[-8,0,-5],ignoredRoutes:[],links:[{a:a.id,b:b.id,edge}]
 } satisfies ManduckPlan);
 const indoor = () => createEmptyMap('分拣厅','test',[24,6,16],'voxel','indoor',[24,6,16]);
+
+it('opens a service row across the shared edge even when the next hall has an offset centre',()=>{
+  const a={...left,x:16,z:-7,width:28,depth:14}, b={...right,x:-2,z:7,width:32,depth:14};
+  const face=serviceTarget(a,b);
+  expect(face).toEqual([16,7]);
+  expect(serviceTarget(b,a)).toEqual([-2,-7]);
+  expect(serviceTarget({...a,x:7,z:16,width:14,depth:28},{...b,x:-7,z:-2,width:14,depth:32})).toEqual([-7,16]);
+  for(const target of [{...b,x:-20},{...b,y:4},{...b,z:11}]) {
+    expect(serviceTarget(a,target)).toEqual([target.x,target.z]);
+  }
+  const m=createEmptyMap('厅','service',[60,12,28],'voxel','indoor',[60,12,28]);
+  const space=compileManduckSpace(plan(a,b,'open'),'indoor');
+  const sites=furnishZone(m,a,[{...table,dimensions:[5.8,3.8,2.45],signature:true,series:true}],[],
+    'stall',3,0,[-12,-5],0,undefined,undefined,{explicitCount:true,space,face,physical:[],limitRepeats:true,cadence:true});
+  expect(sites).toHaveLength(3);
+  expect(sites.every(s=>Math.cos(s.rotationY)>.99)).toBe(true);
+  expect(new Set(sites.map(s=>s.position[1])).size).toBe(1);
+});
 
 it('reserves a shared crossing and pairs actual cabinets on its flanks, never inventing a door asset',()=>{
   const m = indoor(), space = compileManduckSpace(plan(),'indoor');

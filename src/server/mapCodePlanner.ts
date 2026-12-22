@@ -61,7 +61,7 @@ import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
 import { libraryIndex, planningInventory, fitsStockRequest, sceneEntry, selectSceneAssets } from './manduckSelection';
 import { galleryGuide, galleryPlate, type GalleryRequest } from './manduckGallery';
-import { compileManduckSpace } from './manduckSpace';
+import { compileManduckSpace, serviceTarget } from './manduckSpace';
 import { targetPlayers } from '../shared/manduckCapacity';
 import { normalizeUniqueObjects, uniqueObjectsPrompt } from '../shared/manduckUnique';
 import { enforceUniqueObjects } from './manduckUniqueObjects';
@@ -1143,7 +1143,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       indoorRoom ? '围合已有独立主体时给 around:同区地标返回值。同一目标的不同方阵放进一次 compose。面向同伴的小组按桌椅配套，勿当成摊位或观众。' : '',
       indoorRoom ? 'Keep one material family on connected gallery surfaces. Face each activity in a short run towards its own working area. Keep key displays and their partners close. Reserve new models for characteristic groups; avoid generic or unrelated substitutes, e.g. a hospital trolley in a dining hall.' :
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
-      '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
+      '先从目录按用途、实测尺寸组套。通用设施、门窗、灯具和小物优先用现有款，名称和颜色不必逐字相同。新建数是上限，只有关键功能或轮廓缺失才 requireAsset，够用时为零。整个区可重复合用的工作台、摊壳或座组。主色跨区呼应，组间有留白。',
       '第二段用 api.nest。主体可统一，附着物要有区别。按活动组合库存和主题新件，选几款形状有别、放在一起很自然的物品。陈列里要有中件和相近的空位，避免整片只放小摆饰。用户明确限制题材时服从。',
       indoorRoom ? '按用途选光源。适合自然采光时，在主要活动侧面用 api.opening 声明一组真实高窗，避开夹层和标牌。封闭或夜间场所靠灯具组织明暗，夹层下的工作区用局部灯。进门沿第一段快线看，前景和远景分别能认出什么活动？用设施、侧光或开口表现。墙面可留白。只在相应工位需要指引、照明或展示时用 api.hang({zone:"区ID",assetId:墙挂资产ID})，可加 wall 和 count（1–3）。用 wall-mounted 薄模型，正面+Z，自动避开门窗。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
@@ -4238,7 +4238,8 @@ function executeMapCodePlanInternal(
       } else if (faceId) {
         const target=spatialPlan.zones.find(z=>z.id===faceId && z.id!==zone.id);
         const feature=placements.find(p=>p.referenceId===faceId && !p.attachment);
-        if (target) face=[target.x,target.z];
+        if (target) face=input.pattern==='stall' && isManduckDraft && !options.preserveHeading
+          ? serviceTarget(zone,target) : [target.x,target.z];
         else if (absent.has(faceId)) {
           face=absent.get(faceId);
           if (face) reportIssue({key:'missing-focus:'+faceId, code:'asset.unplaced',repaired:false,
