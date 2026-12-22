@@ -4,6 +4,7 @@ import { assetFootprintRadius, assetSizeClass } from '../shared/mapAssetMetadata
 import { buildModelColliderPlan, inspectModelSpace } from '../shared/modelBounds';
 import type { Vec3 } from '../shared/protocol';
 import { arrangeShelfStock } from './manduckShelves';
+import { finishStockNodes } from './manduckStockFinish';
 import { generateModel, type ModelApiOptions } from './modelApi';
 
 export interface LibrarySpec {
@@ -21,7 +22,7 @@ export function libraryAssetBrief(spec: LibrarySpec) {
     || !size.every(n => Number.isFinite(n) && n > 0)) throw Error('invalid_library_spec');
   return [
     name + '。宽×高×深约 ' + size.join('×') + ' 米。' + prompt,
-    '单件体素地图资产，按题目分色，正背面完整。按实际材料分组，木、布、金属只写 base，不指定贴图或变体。',
+    '单件体素地图资产，按题目分色，正背面完整。按实际材料分组，木、布、金属写 base，并给部件取名，入库时按部件配材质。大面用拼接、框芯、收边交代做法，小件优先清楚轮廓。',
     slot === 'inside' ? '按物品的真实摆法分配层板净高。高格以立放的高件、成组器具或自然叠放为主，矮件集中在矮格。柜内保留可见的背板和局部空位，连续层板前沿可接近。' :
       slot === 'top' ? '台面有在用的物品，留一块可从前侧接近的连续平面。' : '',
     slot !== 'plain' && size[0] >= 2.5 && size[2] >= 1.22
@@ -37,7 +38,9 @@ export function packLibraryModel(spec: LibrarySpec, source: unknown): AssetLibra
   if (!Array.isArray(model?.nodes) || !model.nodes.length) throw Error('missing_library_geometry');
   const nodes = model.nodes.map(({ id, name, parent, description, transform, tags, mesh, label, with: link }) =>
     ({ id, name, parent, description, transform, tags, mesh, label, with: link }));
-  const modelJson = { name: spec.name, type: model.type, format: model.format, nodes };
+  const modelJson = { name: spec.name, type: model.type, format: model.format,
+    nodes: finishStockNodes(nodes, Math.max(...spec.size),
+      spec.use==='architecture' && !/充气|纸|帐篷|气膜/.test(spec.name)) };
   if (/https?:\/\/|file:\/|[a-zA-Z]:[\\\/]|apiKey|credentials|authorization|(?:^|[^a-z])sk-[A-Za-z0-9_-]{10}/i.test(JSON.stringify(modelJson)))
     throw Error('unexpected_library_data');
   const { localBounds } = inspectModelSpace(modelJson);

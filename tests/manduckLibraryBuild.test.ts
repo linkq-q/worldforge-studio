@@ -15,6 +15,26 @@ const raw = {format:2, name:'fixture', _aiCode:'never publish', _promptSystem:'p
     {id:'stock_1',transform:{pos:[0,0,0]}},
     {id:'detail',parent:'stock_1',transform:{pos:[1.5,1.5,0]},mesh:{type:'box',params:{width:.5,height:1,depth:.5},color:0xde9c47}}
   ]};
+
+test('binds physical finishes to the right library parts without flattening paint or changing player materials',()=>{
+  const make=(id:string,base:string,color:number,material={})=>({
+    id,tags:[{tag:'base',value:base}],transform:{pos:[0,.3,0]},
+    mesh:{type:'box',params:{width:1,height:.55,depth:1},color,material}
+  });
+  const source={...raw,nodes:[...raw.nodes,make('cloth','fabric',0x5070a0),make('latch','metal',0xd8a039),
+    make('manual','wood',0x232323,{materialId:'mandala-alchemy-wood-dark'}),
+    make('glass','glass',0x40c6fa,{opacity:.35})]};
+  const original=structuredClone(source);
+  const result=packLibraryModel(spec,source).assets[0].modelJson as {nodes: Array<{id:string;mesh?:{color:number;material?:Record<string,unknown>}} >};
+  const part=(id:string)=>result.nodes.find(n=>n.id===id)!.mesh!;
+  expect(part('base').material).toMatchObject({stockFinish:'timber',materialId:'mandala-alchemy-gallery-timber'});
+  expect(part('base').color).toBe(0x115577);
+  expect(part('cloth').material).toMatchObject({stockFinish:'linen',materialId:'mandala-alchemy-fabric-blue'});
+  expect(part('latch').material).toMatchObject({stockFinish:'enamel',materialId:'mandala-alchemy-gold'});
+  expect(part('manual').material).toEqual({materialId:'mandala-alchemy-wood-dark'});
+  expect(part('glass').material).toEqual({opacity:.35});
+  expect(source).toEqual(original);
+});
 function fake() {
   return vi.fn(async (_url: string|URL|Request, _init?: RequestInit) => new Response(
     'event: result\ndata: '+JSON.stringify({stage:'result',done:true,modelJson:raw})+'\n\n'

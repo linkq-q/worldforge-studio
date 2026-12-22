@@ -14,6 +14,24 @@ const finishes = {
       roughnessFactor = clamp(roughnessFactor-.09*wfEdge,.4,.75);
       diffuseColor.rgb *= 1.+.045*wfEdge;`
   },
+  tile: {
+    roughness: .81, metalness: .01, radius: .021, roll: .42,
+    shade: `
+      vec2 wfUv = wfPoint / wfTimberMeters;
+      float wfRelief = wfTimberReady ? texture2D(wfTimberMap,wfUv).g / max(.02,wfTimberTint.g) - 1. : 0.;
+      // Four staggered courses in the farm swatch. Keep the mortar legible
+      // when mipmaps have averaged the narrow bevel into the face colour.
+      vec2 wfBrick = wfUv*4.;
+      wfBrick.x += .5*(1.-mod(floor(wfBrick.y),2.));
+      vec2 wfCell = fract(wfBrick);
+      vec2 wfGap = min(wfCell,1.-wfCell)*wfTimberMeters*.25;
+      vec2 wfLip = (1.-smoothstep(vec2(.004),vec2(.032)+wfAA*.52,wfGap))
+        *(1.-smoothstep(vec2(.026),vec2(.138),wfAA))*smoothstep(.12,.44,wfNarrow);
+      vec2 wfEdgeNormal = sign(wfCell-.5)*wfLip;
+      normal=normalize(normal+.32*(wfU/wfSize.x*wfEdgeNormal.x+wfV/wfSize.y*wfEdgeNormal.y));
+      diffuseColor.rgb*=1.+clamp(wfRelief,-.28,.2)*.36-.19*max(wfLip.x,wfLip.y);
+      roughnessFactor=clamp(.8-.12*wfRelief-.10*wfEdge,.57,.95);`
+  },
   timber: {
     roughness: .71, metalness: .01, radius: .036, roll: .62,
     shade: `
@@ -42,13 +60,13 @@ const finishes = {
       bool wfTinted=wfTimberTint.r>0.;
       float wfLevel=wfTinted ? max(.015,wfTimberTint.r) : .201;
       float wfFibres=wfTimberReady ? clamp(sqrt(textureGrad(wfTimberMap,wfGrainUv,wfDgX,wfDgY).r/wfLevel)-1.,-.38,.38) : 0.;
-      if (wfTinted) diffuseColor.rgb=mix(diffuseColor.rgb,wfTimberTint,.8);
+      if (wfTinted) diffuseColor.rgb=mix(diffuseColor.rgb,wfTimberTint,wfTintMix);
       float wfCut=clamp(wfNarrow/.24,.16,1.);
-      diffuseColor.rgb *= 1.+wfFibres*wfCut*.145+.04*wfEdge-.25*wfBead;
+      diffuseColor.rgb *= 1.+wfFibres*wfCut*wfGrainStrength+.04*wfEdge-.25*wfBead;
       vec3 wfT=cross(wfPy,normal), wfB=cross(normal,wfPx);
       float wfA=dot(wfPx,wfT);
       vec3 wfSlope=(wfT*dFdx(wfFibres)+wfB*dFdy(wfFibres))*sign(wfA)/max(abs(wfA),.000001);
-      normal=normalize(normal+wfBoardNormal-clamp(wfSlope*.005,vec3(-.11),vec3(.11))*wfCut);
+      normal=normalize(normal+wfBoardNormal-clamp(wfSlope*wfReliefDepth,vec3(-.11),vec3(.11))*wfCut);
       roughnessFactor=clamp(roughnessFactor-.13*wfEdge+.12*wfBead+wfFibres*.16,.5,.88);`
   },
   enamel: {
@@ -66,20 +84,26 @@ const finishes = {
       vec2 wfThread = wfPoint * 62.;
       vec2 wfFade = 1.0-smoothstep(vec2(.12),vec2(.48),fwidth(wfThread));
       vec2 wfWeave = sin(wfThread*6.283185)*wfFade;
+      diffuseColor.rgb = mix(diffuseColor.rgb,wfDye.rgb,wfDye.a);
       diffuseColor.rgb *= .99+.026*(wfWeave.x+wfWeave.y);
       normal = normalize(normal + .035*(wfU/wfSize.x*wfWeave.x+wfV/wfSize.y*wfWeave.y));`
   }
 };
 
-export function applyVoxelFinish(material: THREE.Material, name: unknown, materialId?: unknown) {
+export function applyVoxelFinish(material: THREE.Material, name: unknown, materialId?: unknown, preservePaint=false) {
   if (!(material instanceof THREE.MeshStandardMaterial) ||
-      (name !== 'paint' && name !== 'timber' && name !== 'enamel' && name !== 'linen')) return;
+      (name !== 'paint' && name !== 'timber' && name !== 'enamel' && name !== 'linen' && name !== 'tile')) return;
   const look = finishes[name];
-  const swatch=name==='timber' ? getMandalaMaterial(materialId) : undefined;
+  const selected=getMandalaMaterial(materialId);
+  const swatch=name==='timber' || name==='tile' ? selected : undefined;
   const timber=swatch ?? grain;
-  const tile=name==='timber' ? acquireAuthoredTile(material,timber.id) : undefined;
+  const tile=name==='timber'||name==='tile' ? acquireAuthoredTile(material,timber.id) : undefined;
   material.metalness = look.metalness;
   material.roughness = look.roughness;
+  if (preservePaint && selected && name==='enamel') {
+    material.roughness=selected.roughness??look.roughness;
+    material.metalness=selected.metalness??look.metalness;
+  }
   addMaterialShaderPatch(material, 'wf-voxel-finish', shader => {
     const vary = '#include <common>\nvarying vec2 wfFaceUv;';
     shader.vertexShader = shader.vertexShader.replace('#include <common>', vary)
@@ -89,8 +113,16 @@ export function applyVoxelFinish(material: THREE.Material, name: unknown, materi
       shader.uniforms.wfTimberReady=tile.ready;
       shader.uniforms.wfTimberMeters={value:new THREE.Vector2(...timber.tileMeters)};
       shader.uniforms.wfTimberTint={value:swatch?.method==='平铺转译' ? new THREE.Color(swatch.colors[0]) : new THREE.Color(0,0,0)};
+      shader.uniforms.wfTintMix={value:preservePaint ? .09 : .8};
+      shader.uniforms.wfGrainStrength={value:preservePaint ? .63 : .145};
+      shader.uniforms.wfReliefDepth={value:preservePaint ? .024 : .005};
     }
-    const uniforms=tile ? '\nuniform sampler2D wfTimberMap; uniform bool wfTimberReady; uniform vec2 wfTimberMeters; uniform vec3 wfTimberTint;' : '';
+    let uniforms=tile ? '\nuniform sampler2D wfTimberMap; uniform bool wfTimberReady; uniform vec2 wfTimberMeters; uniform vec3 wfTimberTint; uniform float wfTintMix,wfGrainStrength,wfReliefDepth;' : '';
+    if (name==='linen') {
+      const dye=preservePaint && selected ? new THREE.Color(selected.colors[0]) : undefined;
+      shader.uniforms.wfDye={value:dye ? new THREE.Vector4(dye.r,dye.g,dye.b,.08) : new THREE.Vector4(0,0,0,0)};
+      uniforms+='\nuniform vec4 wfDye;';
+    }
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', vary+uniforms)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       vec2 wfDx=dFdx(wfFaceUv),wfDy=dFdy(wfFaceUv);
@@ -111,5 +143,5 @@ export function applyVoxelFinish(material: THREE.Material, name: unknown, materi
         normal=normalize(normal+(wfU/wfSize.x*wfBevel.x+wfV/wfSize.y*wfBevel.y)*${look.roll});
         ${look.shade}
       }`);
-  }, {order:810,cacheKey:()=> 'wf-voxel-'+name});
+  }, {order:810,cacheKey:()=> 'wf-voxel-'+name+(preservePaint?'-stock':'')});
 }

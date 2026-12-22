@@ -3,6 +3,42 @@ import { applyVoxelFinish } from '../src/client/voxelFinish';
 import { expect, it } from 'vitest';
 import type { MapAsset } from '../src/shared/map';
 import { buildMapPrimitiveBatches } from '../src/client/mapPrimitiveBatching';
+import { finishStockNodes } from '../src/server/manduckStockFinish';
+
+it('keeps painted stock separate from solid swatches and shades the farm roof at its physical scale',async()=>{
+  const scene=new THREE.Scene(), modelsRoot=new THREE.Group();
+  scene.add(modelsRoot);
+  const nodes=finishStockNodes(['屋面','顶灯','木架','铁架','布帘'].map((label,i)=>({
+    id:'m'+i,label,mesh:{type:'box',color:0x36767a,params:{width:4,height:.18,depth:2}}
+  })),4,true);
+  const asset={id:'stand',name:'货亭',modelJson:{nodes}} as unknown as MapAsset;
+  const batch=await buildMapPrimitiveBatches([{asset,objectId:'local',objectGroup:new THREE.Group(),assetTags:[]}],
+    {scene,modelsRoot,materialTagPolicy:{disabled:[]}});
+  try {
+    const materials=batch.getBatchMeshes().flatMap(mesh=>(mesh as THREE.Mesh).material)
+      .filter(m=>m.userData.worldforgeBaseMaterialTagRecipe?.stockFinish);
+    expect(materials.map(m=>m.userData.worldforgeBaseMaterialTagRecipe.voxelFinish).sort())
+      .toEqual(['enamel','linen','tile','timber']);
+    for (const m of materials) {
+      const shader={...THREE.ShaderLib.standard,uniforms:{} as Record<string,{value:unknown}>};
+      m.onBeforeCompile(shader as Parameters<typeof m.onBeforeCompile>[0],{} as THREE.WebGLRenderer);
+      expect(shader.fragmentShader).not.toContain('wfFinishColor');
+      const recipe=m.userData.worldforgeBaseMaterialTagRecipe;
+      if(recipe.voxelFinish==='tile'){
+        expect(recipe.materialId).toBe('mandala-farm-stone');
+        expect(shader.fragmentShader).toContain('wfEdgeNormal');
+      }
+      if(recipe.voxelFinish==='timber'){
+        expect(shader.uniforms.wfTintMix.value).toBeLessThan(.2);
+        expect(shader.fragmentShader).toContain('wfBoardNormal');
+      }
+      if(recipe.voxelFinish==='linen'){
+        expect((shader.uniforms.wfDye.value as THREE.Vector4).w).toBeGreaterThan(0);
+        expect(shader.fragmentShader).toContain('wfWeave');
+      }
+    }
+  } finally {batch.dispose()}
+});
 
 it('uses the painted workshop finish on plain timber without sharing it with manual, catalog or species-specific parts', async () => {
   const scene = new THREE.Scene(), modelsRoot = new THREE.Group();

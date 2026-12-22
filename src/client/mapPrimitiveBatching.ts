@@ -164,10 +164,11 @@ export async function buildMapPrimitiveBatches(
     onBatchMaterialReady: (material, source, baseRecipe, mesh) => {
       applyCoplanarDepthLayer(material, source);
       applyBaseRecipe(material, baseRecipe, mesh, effectRuntime, surfaceBindings);
-      if (baseRecipe?.voxelFinish!=='timber') applyAuthoredMaterial(material, baseRecipe?.materialId);
-      applyVoxelFinish(material, baseRecipe?.voxelFinish, baseRecipe?.materialId);
+      if (!baseRecipe?.stockFinish && baseRecipe?.voxelFinish!=='timber') applyAuthoredMaterial(material, baseRecipe?.materialId);
+      applyVoxelFinish(material, baseRecipe?.voxelFinish, baseRecipe?.materialId, !!baseRecipe?.stockFinish);
       if (baseRecipe?.windowTrim) material.userData.daylightTrim=true;
-      const finish=getMandalaMaterial(baseRecipe?.paintedMetal);
+      const finish=getMandalaMaterial(baseRecipe?.stockFinish && baseRecipe.voxelFinish==='enamel'
+        ? baseRecipe.materialId : baseRecipe?.paintedMetal);
       if (finish && material instanceof THREE.MeshStandardMaterial && !material.envMap) {
         material.metalness=finish.metalness ?? material.metalness;
         material.roughness=finish.roughness ?? material.roughness;
@@ -455,6 +456,17 @@ async function prepareTemplate(
       part.materialTagBaseRecipe = { ...recipe, key: `${recipe.key ?? 'default'}:window-trim`, windowTrim:true };
     }
     const finish = getMandalaMaterial(part.mesh?.material.materialId);
+    const stock=mat?.stockFinish;
+    if (!litWindow && part.mesh?.type==='box' && !part.materialTagRequiresRuntimeStandalone &&
+        (stock==='paint'||stock==='timber'||stock==='linen'||stock==='enamel'||stock==='tile')) {
+      const recipe=part.materialTagBaseRecipe ?? {};
+      const base=stock==='timber'?'wood':stock==='linen'?'fabric':'metal';
+      part.materialTagBaseRecipe={...recipe,stockFinish:true,materialId:finish?.id,
+        key:`${recipe.key??'default'}:stock-${stock}:${finish?.id??''}`};
+      if (stock==='paint'||stock==='tile') part.materialTagBaseRecipe.voxelFinish=stock;
+      else useVoxelFinish(part,[{tag:'base',value:base}]);
+      continue;
+    }
     if (finish) {
       const recipe = part.materialTagBaseRecipe ?? {};
       part.materialTagBaseRecipe = part.paintedMetal

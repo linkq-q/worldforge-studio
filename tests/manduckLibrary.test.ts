@@ -4,6 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { inspectModelSpace, modelSideRailBoxes } from '../src/shared/modelBounds';
 import { describe, it, expect } from 'vitest';
 import { MANDUCK_SCENE_LIBRARY } from '../src/shared/manduckLibrary';
+import { getMandalaMaterial } from '../src/shared/mandalaMaterials';
 import { assetKit } from '../src/shared/mapAssetMetadata';
 import { matchStructureKit, structureKits } from '../src/shared/structureKit';
 import { MapStore } from '../src/server/mapStore';
@@ -28,6 +29,18 @@ describe('read-only scene library', () => {
       'e81f99a38e3c93f1a85605b5e560130628a80f5dd41d7dc17f02bb6e10117243');
     const ids = new Set(assets.map(a => a.id));
     expect(Object.keys(provenance).filter(id => !ids.has(id))).toEqual([]);
+    const finishes=new Set<string>(), unknown=new Set<string>();
+    for (const a of assets.filter(a => Object.hasOwn(provenance,a.id))) {
+      const nodes=(a.modelJson as {nodes:{mesh?:{material?:{stockFinish?:string;materialId?:string}}}[]}).nodes;
+      for (const n of nodes) {
+        const coat=n.mesh?.material;
+        if (!coat?.stockFinish || coat.stockFinish==='paint') continue;
+        if (!getMandalaMaterial(coat.materialId)) unknown.add(a.id);
+        finishes.add(a.id);
+      }
+    }
+    expect([...unknown]).toEqual([]);
+    expect(finishes.size).toBeGreaterThanOrEqual(548);
     expect(pool).toHaveLength(603);
     for(const a of pool){
       expect(provenance[a.id]).toBeDefined();
