@@ -49,7 +49,7 @@ import { manduckRugs } from './manduckRugs';
 import { bindDressing, carrierModelHint, type NestRequest } from './manduckDressing';
 import { hangingSites, type HangingRequest } from './manduckHanging';
 import { fillSurfaces } from '../shared/mapDressing';
-import { furnishDisplays } from './manduckDisplays';
+import { counterOpening, furnishDisplays } from './manduckDisplays';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
@@ -4128,7 +4128,9 @@ function executeMapCodePlanInternal(
           Math.max(equipment ? 6.5 : 0,furnishingGap(label,tags,role,profile?.detail??0,companion || backing));
         const neighbors=spacing ? placements.filter(p=>p.assetId===assetId && !p.attachment &&
           (p.heightMode==='terrain'||Math.abs(p.position[1]-zone.y)<1.6)).map((p):Point2=>[p.position[0],p.position[2]]) : undefined;
-        return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, series,signature:owner===zone.id || series, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
+        const displayOffset = isManduckDraft && !backing && !companion && asset
+          ? counterOpening(asset,scale) : undefined;
+        return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, series, displayOffset, signature:owner===zone.id || series, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
           standing:series && role==='screen' && (tags.includes('carry-head') || tags.includes('standing-crowd')),
           repeatable, detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
           role}];

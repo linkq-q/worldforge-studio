@@ -68,6 +68,8 @@ export interface Furnishing {
   repeatable?: boolean;
   series?: boolean;
   standing?: boolean;
+  /** Centre of the reserved display slot along the model's local X, in metres. */
+  displayOffset?: number;
   trunk?: GroveTrunk;
   role?: string;
   fixed?: boolean;
@@ -663,7 +665,7 @@ function solveZone(
   };
   // Try opposing companion slots on the same axis. Since neither member crosses the
   // host or the free flank, the whole group can be tested before reserving any part.
-  const sideSlots = (host:FloorBox, hostId:string, yaw:number, count:number, front?:number) => {
+  const sideSlots = (host:FloorBox, hostId:string, yaw:number, count:number, front?:number, opening?:number) => {
     const slots: {item:Furnishing; box:FloorBox; angle:number}[] = [];
     if (!sides.length) return slots;
     const horizontal = Math.abs(Math.sin(yaw)) > Math.SQRT1_2;
@@ -692,8 +694,18 @@ function solveZone(
         const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
         const dx = (w*c + d*s)/2, dz = (w*s + d*c)/2;
         if (horizontal ? dz > host.dz : dx > host.dx) continue;
-        const x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
-        const z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
+        let x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
+        let z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
+        if (opening!==undefined && item.role==='seat') {
+          // A chair facing the solid back cannot serve this counter.
+          if (sign!==direction) continue;
+          const half = horizontal ? dz : dx;
+          const shift = Math.max(0,half+.6-Math.abs(opening));
+          if (shift+half > (horizontal ? host.dz : host.dx)) continue;
+          const offset = opening<0 ? shift : -shift;
+          if (horizontal) z-=direction*offset;
+          else x+=direction*offset;
+        }
         // The first side is still tentative and isn't in the occupied list yet.
         if (item.spacing && slots.some(p => p.item.assetId === item.assetId &&
             Math.hypot(p.box.x - x, p.box.z - z) < item.spacing!)) continue;
@@ -1165,21 +1177,25 @@ function solveZone(
                 break;
               }
             }
+            const chairs = sides.some(c=>c.role==='seat' && compatible(c,item.assetId));
+            const reserve = chairs ? item.displayOffset : undefined;
             if (!work) {
-              const front = at(u,v-sign*(d/2+.62),directed ? w : Math.min(1.6,w),1.2);
+              // Local +X runs in opposite row directions for the two axes.
+              // Keep the opening on the same level as the work station.
+              const faceU = reserve===undefined || directed ? u : u+(axis ? -sign : sign)*reserve;
+              const front = at(faceU,v-sign*(d/2+.62),directed ? w : reserve===undefined ? Math.min(1.6,w) : 1.1,1.2);
               const ends = [1,-1].map(end=>at(u+end*(w/2+.62),v,1.2,Math.min(d,1.6)));
-              const chairs = plannedRoom && sides.some(c=>c.role==='seat' && compatible(c,item.assetId));
-              const endFirst = (island || chairs) && !(seatGroup && d>w);
-              work = (directed || around ? [front] : endFirst ? [...ends,front] : [front,...ends]).find(usable);
+              const endFirst = (island || plannedRoom && chairs) && !(seatGroup && d>w);
+              work = (directed || around || reserve!==undefined ? [front] : endFirst ? [...ends,front] : [front,...ends]).find(usable);
             }
             if (!work) continue;
             const outside = (a:FloorBox,b:FloorBox) => Math.abs(a.x-b.x)>=a.dx+b.dx || Math.abs(a.z-b.z)>=a.dz+b.dz;
             const approaches=shelf && entry ? [work,entry] : [work];
-            const slotsAt = (angle:number) => sideSlots(host,item.assetId,angle,2,yaw)
+            const slotsAt = (angle:number) => sideSlots(host,item.assetId,angle,2,yaw,reserve)
               .filter(s=>approaches.every(a=>outside(s.box,a)) && (!shelf || outside(s.box,shelf.box)) &&
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
             let slots = slotsAt(seatGroup && d>w ? yaw+Math.PI/2 : yaw);
-            if (!slots.length && (!island || plannedRoom || directed)) slots = slotsAt(yaw+Math.PI/2);
+            if (!slots.length && reserve===undefined && (!island || plannedRoom || directed)) slots = slotsAt(yaw+Math.PI/2);
             if (seatGroup && !slots.length) continue;
             const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
             if (paired && !slots.some(c=>c.item.role==='seat')) continue;

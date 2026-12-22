@@ -134,3 +134,46 @@ it('treats a stocked bench and its side table as a station, without promoting lo
   expect(sit([stool,side])).toHaveLength(0);
   expect(sit([items[0],lounger,side]).every(t=>t.assetId!=='lounger')).toBe(true);
 });
+
+it('keeps the working side of a closed-back counter usable in rotated rows',()=>{
+  const map=setting();
+  const counter:Furnishing={assetId:'meter',role:'host',dimensions:[4.6,2,2.1],displayOffset:1.15};
+  const chair:Furnishing={assetId:'chair',role:'seat',companion:true,dimensions:[.76,.95,.72],hosts:[counter.assetId]};
+  for (const [width,depth,offset] of [[36,18,1.15],[18,34,-.35],[36,18,.35],[18,34,0]]) {
+    counter.displayOffset=offset;
+    const work:FloorBox[]=[];
+    const occupied:FloorBox[]=[];
+    const sites=furnishZone({...map,guides:[]},{...zone,width,depth},[counter,chair],occupied,
+      'island',4,0,undefined,0,b=>work.push(b),undefined,{explicitCount:true,cadence:true,limitRepeats:true});
+    const counters=sites.filter(s=>s.assetId===counter.assetId);
+    expect(counters).toHaveLength(4);
+    expect(sites.filter(s=>s.assetId===chair.assetId).length).toBeGreaterThanOrEqual(4);
+    for (const {position:[x,z],rotationY:yaw} of counters) {
+      const c=Math.cos(yaw),s=Math.sin(yaw);
+      const u=x+c*offset+s*1.65, v=z-s*offset+c*1.65;
+      expect(work.some(b=>Math.abs(u-b.x)+.45<=b.dx && Math.abs(v-b.z)+.45<=b.dz)).toBe(true);
+      expect(occupied.some(b=>Math.abs(u-b.x)<.45+b.dx && Math.abs(v-b.z)<.45+b.dz)).toBe(false);
+      const chairs=sites.filter(s=>s.companion).map(chair=>{
+        const dx=chair.position[0]-x, dz=chair.position[1]-z;
+        return {lateral:c*dx-s*dz,forward:s*dx+c*dz};
+      }).filter(p=>Math.abs(p.lateral)<2.3 && Math.abs(p.forward)<2.25);
+      expect(chairs).toHaveLength(1);
+      expect(chairs[0].forward).toBeGreaterThan(1.05);
+    }
+  }
+});
+
+it('keeps a self-service stall and its loose supplies independent of the seated work strip',()=>{
+  const map=setting();
+  const props:Furnishing={assetId:'crate',role:'prop',companion:true,dimensions:[.86,.62,.55]};
+  const run=(displayOffset?:number)=>{
+    const work:FloorBox[]=[];
+    const table:Furnishing={assetId:'stall',role:'host',dimensions:[4.7,2.12,2.1],displayOffset};
+    const sites=furnishZone(map,zone,[table,props],[],'yard',3,0,undefined,0,
+      b=>work.push(b),undefined,{explicitCount:true,cadence:true,limitRepeats:true});
+    return {work,sites};
+  };
+  const loose=run();
+  expect(loose.sites.some(s=>s.assetId==='crate')).toBe(true);
+  expect(run(.95)).toEqual(loose);
+});

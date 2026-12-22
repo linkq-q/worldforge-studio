@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fitsStockRequest } from '../src/server/manduckSelection';
-import { furnishDisplays } from '../src/server/manduckDisplays';
+import { counterOpening, furnishDisplays } from '../src/server/manduckDisplays';
 import { createEmptyMap, createMapObject, normalizeMap } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { isAutomaticDetail, shuffleDressing } from '../src/shared/mapDressing';
@@ -66,6 +66,23 @@ it('loads four distinct built-in arrangements by saved ID without buying models 
   const again = await shelves(741,'防水图书馆，只有书怕水。');
   expect(again.objects.map(o=>[o.assetId,o.transform])).toEqual(map.objects.map(o=>[o.assetId,o.transform]));
 },30000);
+
+it('only demands a front approach for stock with a real back across the worktop',()=>{
+  const make=(width:number,height:number,y:number,z:number)=>({
+    transform:{pos:[0,y,z]},mesh:{type:'box',params:{width,height,depth:.1}}
+  });
+  const base=manduckSceneLibrary().find(a=>a.tags?.includes('stocked')&&a.tags.includes('carry-top'))!;
+  const stock=(width:number,y=.9)=>({...base,modelJson:{nodes:[
+    {id:'top',transform:{pos:[0,.45,0]},mesh:{type:'box',params:{width:4,height:.9,depth:2}}},
+    {id:'back',...make(width,1,y+.5,-.95)}
+  ]}});
+  expect(counterOpening(stock(4),1)).toBeCloseTo(-1.5);
+  expect(counterOpening(stock(4),.75)).toBeCloseTo(-1);
+  expect(counterOpening(stock(4),.36)).toBeUndefined();
+  expect(counterOpening(stock(.3),1)).toBeUndefined();
+  expect(counterOpening(stock(4,2),1)).toBeUndefined();
+  expect(counterOpening({...stock(4),tags:['carry-top']},1)).toBeUndefined();
+});
 
 it('checks the final display size when explicit dimensions compensate for model scale',()=>{
   const base=manduckSceneLibrary().find(a=>a.tags?.includes('stocked')&&a.tags.includes('use-classroom'))!;

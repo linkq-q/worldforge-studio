@@ -4,6 +4,19 @@ import { displayReserve } from '../shared/displayReserve';
 import { inspectModelSpace } from '../shared/modelBounds';
 import { bundledDisplaySet } from './manduckLibrary';
 
+// A flat worktop can be used from either side. If a fixed back spans
+// most of the desk from the surface up, the usable opening faces +Z.
+export function counterOpening(asset: MapAsset, scale: number) {
+  if (!asset.tags?.includes('stocked') || !asset.tags.includes('carry-top')) return;
+  const g=inspectModelSpace(asset.modelJson);
+  const gap=displayReserve(g,[scale,scale,scale],'top');
+  if (!gap || !g.localBounds) return;
+  const width=g.localBounds.max[0]-g.localBounds.min[0];
+  const closed=g.parts.some(p=>p.max[2]<=0 && p.max[0]-p.min[0]>=width*.5 &&
+    (p.min[1]-gap.min[1])*scale<=.05 && (p.max[1]-gap.min[1])*scale>=.5);
+  if (closed) return (gap.min[0]+gap.max[0])*.5*scale;
+}
+
 // Pick a reviewed fixed arrangement only after the furniture has its final
 // location. A library handle always designates the whole matching set.
 // Only the chosen asset IDs and any real child objects go into the save.
