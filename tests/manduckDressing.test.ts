@@ -505,6 +505,110 @@ it('decorates a fixed outdoor work surface without unlocking or moving it', () =
   expect(next.some((o, i) => o !== m.objects[i])).toBe(true);
 });
 
+it('gives an item offered at just one counter a fair slot before shared goods use the space', () => {
+  const m=hall('nook',5);
+  const narrow=asset('nook',[[0,0,0,.95,1,.85]],['carry-top']);
+  const goods=[asset('kit',[[0,0,0,.68,.65,.55]]), asset('cup',[[0,0,0,.22,.32,.2]])];
+  m.assets=[narrow,...goods];
+  const only={...plan(m,'top',['cup','kit']),hosts:['station0']};
+  const common={...plan(m,'top',['cup']),hosts:m.objects.slice(1).map(o=>o.id)};
+  for(let i=0;i<12;i++){
+    const picks=fillSurfaces(m,[only,common],i,5);
+    expect(picks.filter(o=>o.assetId==='kit').map(o=>o.parentId)).toEqual(['station0']);
+    expect(picks.some(o=>o.assetId==='cup' && o.parentId!=='station0')).toBe(true);
+  }
+});
+
+it('keeps a small counter light with its device without cloning lamps across display surfaces', () => {
+  const m=hall('slab',6);
+  const source=asset('device',[[0,0,0,.83,1.12,.65]],['role-prop','place-surface']);
+  source.light={kind:'point',color:'#ffd58a',intensity:1.9,range:3.5,offset:[0,.8,0]};
+  m.assets=[asset('slab',[[0,0,0,2.8,1,1.7]],['carry-top']),source];
+  const settings=JSON.stringify(m.lighting);
+  const trial=()=>fillSurfaces(m,[plan(m,'top',['device'])],9,6);
+  const kids=trial();
+  expect(kids).toHaveLength(1);
+  expect(kids[0].light).toBeUndefined();
+  expect(kids[0].dressing?.at).toEqual('top');
+  expect(JSON.stringify(m.lighting)).toEqual(settings);
+  m.objects.push(kids[0]);
+  expect(trial()).toEqual([]);
+  m.objects.pop();
+  source.light.kind='spot';
+  expect(trial()).toEqual([]);
+  source.light.kind='point';
+  source.light.range=15;
+  expect(trial()).toEqual([]);
+  source.light.range=3.5;
+  source.tags=['role-prop'];
+  expect(trial()).toEqual([]);
+});
+
+it('admits long or thin tabletop goods at their true dimensions only on a real matching surface', () => {
+  const m=hall('slab');
+  const test=(w:number,h:number,d:number,top=3.6,tags=['role-prop','place-surface'])=>{
+    m.assets=[asset('slab',[[0,0,0,top,1,1.7]],['carry-top']),asset('sample',[[0,0,0,w,h,d]],tags)];
+    return fillSurfaces(m,[plan(m,'top',['sample'])],8,1);
+  };
+  expect(test(1.6,.4,.55)[0]?.transform.scale).toEqual([1,1,1]);
+  expect(test(.44,.016,.48)[0]?.transform.position[1]).toBeCloseTo(1);
+  expect(test(.44,.005,.48)).toEqual([]);
+  expect(test(1.8,.4,.55,1.35)).toEqual([]);
+  expect(test(1.6,.4,.55,3.6,[])).toEqual([]);
+  expect(test(2.3,.4,.55)).toEqual([]);
+  expect(test(1.65,.4,1.4)).toEqual([]);
+});
+
+it('uses only the shared level strip of unequal boards, never their bounding rectangle', () => {
+  const m=hall('oval');
+  const trial=(middle:number,gap=0,step=0)=>{
+    m.assets=[asset('oval',[
+      [-.26-gap,0,0,.25,.6,1.2],[0,0,.15,.25,.6+step,middle],[.26+gap,0,0,.25,.6,1.8]
+    ],['carry-top']),asset('pot',[[0,0,0,.67,.71,.63]])];
+    return fillSurfaces(m,[plan(m,'top',['pot'])],33,1);
+  };
+  const [child]=trial(1.45);
+  expect(child?.transform.position[1]).toBeCloseTo(.6);
+  expect(Math.abs(child.transform.position[2])+.315).toBeLessThan(.601);
+  expect(trial(.51)).toEqual([]);
+  expect(trial(1.45,.11)).toEqual([]);
+  expect(trial(1.45,0,.07)).toEqual([]);
+});
+
+it('offers a real side gap next to built-in stock before abandoning an open display', () => {
+  const m=hall('counter');
+  const trial=(wide:number)=>{
+    m.assets=[asset('counter',[[0,0,0,2.16,1,1.18],[0,1,0,wide,1.8,1.18]],['carry-top']),
+      asset('jar',[[0,0,0,.66,.44,.56]])];
+    return fillSurfaces(m,[plan(m,'top',['jar'])],5,1);
+  };
+  const [kid]=trial(.67);
+  expect(kid?.transform.position[1]).toBeCloseTo(1);
+  expect(Math.abs(kid.transform.position[0])).toBeGreaterThan(.61);
+  expect(Math.abs(kid.transform.position[0])).toBeLessThan(.8);
+  expect(trial(1.26).filter(o=>o.transform.position[1]<1.1)).toEqual([]);
+});
+
+it('fits a modestly oversized accessory to an actual bare crown, never resizes a huge prop as a hat', () => {
+  const m=hall('actor',5);
+  const actor=asset('actor',[[0,0,0,.43,1.3,.31],[0,1.3,0,.36,.43,.33]],['carry-head']);
+  const trial=(w:number)=>{
+    m.assets=[actor,asset('cap',[[0,0,0,w,.24,.58]])];
+    return fillSurfaces(m,[plan(m,'head',['cap'])],27,5);
+  };
+  const hats=trial(.61);
+  expect(hats.length).toBeGreaterThan(0);
+  expect(hats.length).toBeLessThan(5);
+  for(const child of hats){
+    const scale=child.transform.scale[0];
+    expect(scale).toBeGreaterThanOrEqual(.7);
+    expect(scale*.58).toBeLessThanOrEqual(.33*1.48);
+    expect(child.transform.scale).toEqual([scale,scale,scale]);
+    expect(child.transform.position[1]).toBeCloseTo(1.73);
+  }
+  expect(trial(1.2)).toEqual([]);
+});
+
 it('uses adjacent load-bearing slats without bridging a deep gap or faking a seat back', () => {
   const trial = (gap: number) => {
     const m = hall('slats');

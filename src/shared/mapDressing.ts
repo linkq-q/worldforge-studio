@@ -93,16 +93,17 @@ function recessed(g: Geometry, site: Site, fourSides = false, floor?: Aabb) {
   return false;
 }
 
-// Merge only adjacent, level planks with matching ends. Do not reduce
-// unrelated surfaces, e.g. two armrests around a deep hole, to one box.
-function joinedBoards(parts: Geometry['parts'], scale: Vec3, child: Vec3) {
+// Merge only adjacent level boards. On a curved worktop, keep only the
+// strip shared by all slats in a run, never the outer bounding rectangle.
+function joinedBoards(parts: Geometry['parts'], scale: Vec3, child: Vec3, clipEnds = false) {
   const joined: Aabb[] = [];
   for (const axis of [0, 2] as const) {
     const along = 2 - axis;
     const runs = new Map<string, Aabb[]>();
     for (const p of parts) {
       if (!p.flatBoxTop || (p.max[along] - p.min[along]) * scale[along] < child[along] + 0.02) continue;
-      const key = [p.min[along], p.max[along], p.max[1]].map((n) => n.toFixed(4)).join(',');
+      const key = clipEnds ? p.max[1].toFixed(4) :
+        [p.min[along], p.max[along], p.max[1]].map((n) => n.toFixed(4)).join(',');
       const group = runs.get(key) ?? [];
       group.push(p);
       runs.set(key, group);
@@ -117,10 +118,17 @@ function joinedBoards(parts: Geometry['parts'], scale: Vec3, child: Vec3) {
           run = p;
           continue;
         }
+        const lo = Math.max(run.min[along], p.min[along]), hi = Math.min(run.max[along], p.max[along]);
+        if ((hi-lo)*scale[along] < child[along]+.02) {
+          run = p;
+          continue;
+        }
         if (joined.at(-1) !== run) {
           run = { min: [...run.min], max: [...run.max] };
           joined.push(run);
         }
+        run.min[along] = lo;
+        run.max[along] = hi;
         run.max[axis] = p.max[axis];
       }
     }
@@ -212,13 +220,16 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
   // Inspect each real flat patch, not the top of the whole host. Free shelves
   // below a sign, separate seat pads and recess floors remain distinct.
   const surfaces = g.parts.filter((p) => p.flatBoxTop);
-  const options = [...surfaces, ...joinedBoards(surfaces, world.scale, child)].filter((p) => {
+  const fits = (p:Aabb) => {
     if (width(p) * sx < w + 0.02 || depth(p) * sz < d + 0.02) return false;
     const y = p.max[1] * sy;
     if (at === 'seat') return y >= 0.23 && y <= 1.12 && (y <= 0.72 || y < height(bounds) * sy - 0.08);
     if (at === 'inside') return y > 0.015 && y < height(bounds) * sy - 0.05;
     return y >= (lowDeck ? 0.2 : 0.28) && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
-  });
+  };
+  const options = [...surfaces, ...joinedBoards(surfaces, world.scale, child)].filter(fits);
+  if (!options.length && lowDeck && at==='top')
+    options.push(...joinedBoards(surfaces, world.scale, child, true).filter(fits));
   const score = (p: Aabb) => {
     const y = p.max[1] * sy,
       area = width(p) * sx * depth(p) * sz;
@@ -250,7 +261,7 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
       ],
       draw
     );
-    if (stocked && (at === 'top' || at === 'inside')) {
+    if ((stocked && (at === 'top' || at === 'inside')) || (lowDeck && !start && at==='top')) {
       // Full-width boards may already carry objects precisely at the usual
       // samples. Try gaps just beside those objects before giving up.
       const front = Math.max(0, v-.035/sz);
@@ -302,6 +313,7 @@ function solver(map: EditableMap, seed: number) {
   };
   const mix = detailDistribution(map, worlds, assets, geometry);
   const reserves = new Map<string, Aabb | undefined>();
+  const litGoods = new Set(map.objects.filter(o=>o.visible && o.assetId && assets.get(o.assetId)?.light).map(o=>o.assetId));
   function place(host: MapObject, item: MapAsset, info: Omit<DetailPlacement, 'stamp'>, old?: MapObject) {
     const model = host.assetId && assets.get(host.assetId),
       world = worlds.get(host.id);
@@ -325,13 +337,21 @@ function solver(map: EditableMap, seed: number) {
       !g.localBounds ||
       !b ||
       !g.parts.length ||
-      item.light ||
       item.libraryMetadata?.landmark ||
       [...(item.tags ?? []), ...(item.libraryMetadata?.tags ?? [])].some((t) =>
         ['wall-mounted', 'role-structure', 'role-anchor', 'role-terrain'].includes(t)
       )
     )
       return;
+    const tabletop = (info.at==='top' || info.at==='inside') &&
+      (item.tags?.includes('place-surface') || item.libraryMetadata?.tags?.includes('place-surface'));
+    if (item.light) {
+      // Keep the source attached to a portable device. A repeated display
+      // must not turn one light into a bank of room fixtures.
+      const light = item.light;
+      if (!tabletop || light.kind!=='point' || light.intensity>3 || light.range>5 ||
+          (!old && litGoods.has(item.id))) return;
+    }
     const [sx, sy, sz] = world.scale,
       [ox, oy, oz] = world.position;
     const cos = Math.cos(world.rotation[1]),
@@ -358,6 +378,9 @@ function solver(map: EditableMap, seed: number) {
         .78 / height(b), 4 * scale
       )));
       if (fit > scale && Number.isFinite(fit)) sizes.unshift(fit);
+      // A modest brim overhang is fine. Try the author's size first and
+      // only fit the accessory, never the actor or a hand-placed object.
+      else if (fit >= .7*scale && fit < scale) sizes.push(fit);
     }
     const lowDeck =
       info.at === 'top' && !!(model.tags?.includes('carry-top') || model.libraryMetadata?.tags?.includes('carry-top'));
@@ -376,7 +399,12 @@ function solver(map: EditableMap, seed: number) {
         const w = (turn ? depth(b) : width(b)) * size,
           d = (turn ? width(b) : depth(b)) * size,
           h = height(b) * size;
-        if (Math.max(w, d, h) > (info.at === 'under' ? 1.95 : 1.5) || w * d > 2.2 || Math.min(w, h, d) < 0.02) continue;
+        // A long horizontal instrument and a flat plate can be valid goods.
+        // Keep the area, height and full support tests for both.
+        const maxSpan = info.at === 'under' || tabletop ? 1.95 : 1.5;
+        const thin = tabletop && Math.min(w,d)>=.1;
+        if (Math.max(w,d)>maxSpan || h>(info.at==='under' ? 1.95 : 1.5) || w*d>2.2 ||
+            Math.min(w,d)<.02 || h<(thin ? .015 : .02)) continue;
         const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
           dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
         const candidates = crowns ? headSites(crowns, w, d, world.scale, draw)
@@ -469,6 +497,7 @@ function solver(map: EditableMap, seed: number) {
             size: [1, 1, 1]
           };
           child.dressing = { ...info, stamp: detailStamp(child) };
+          if (item.light) litGoods.add(item.id);
           mix.remember(child, [x, y, z]);
           placed.push(s);
           contents.set(host.id, placed);
@@ -572,12 +601,25 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
     return { order, items, info, active, areas, shelves, accessory:plan.accessory, finished: 0, recess: plan.recess && plan.at === 'top' };
   });
+  // A shared assortment can go on many counters. Give an equally ranked
+  // piece with just one permitted host first refusal on that host.
+  const soleHost = new Map<string, string | null>();
+  for (const { items, order } of groups) {
+    if (!order.length) continue;
+    for (const id of items) {
+      const previous = soleHost.get(id);
+      soleHost.set(id, order.length===1 && (previous===undefined || previous===order[0]) ? order[0] : null);
+    }
+  }
   type Display = { host: MapObject; group: (typeof groups)[number]; placed: Set<string>; max: number; count: number };
   const displays: Display[] = [];
   const add = (display: Display, surface = display.group.info) => {
     const { host, group, placed } = display;
+    const priority = (id:string) => Number(!display.count && (surface.at==='top' || surface.at==='inside') &&
+      soleHost.get(id) === host.id);
     const offered = shuffle(group.items, draw)
-      .map(id => ({id, cost:mix.cost(host.id, id)})).filter(o=>Number.isFinite(o.cost)).sort((a,b) => a.cost - b.cost);
+      .map(id => ({id, cost:mix.cost(host.id, id)})).filter(o=>Number.isFinite(o.cost))
+      .sort((a,b) => a.cost - b.cost || priority(b.id) - priority(a.id));
     for (const {id:itemId} of offered) {
       if (placed.has(itemId)) continue;
       const item = assets.get(itemId);
