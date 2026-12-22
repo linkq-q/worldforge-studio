@@ -165,20 +165,21 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       // Exterior door leaves are placeable inserts. Treating every structure
       // as a kit hid the game's closed doors even in rooms with openings.
       const entrance = indoor && tags.includes('door') && tags.includes('interior');
+      const windowInsert = indoor && tags.includes('interior') && tags.includes('inset') && tags.includes('window');
       if (
-        (exterior(a) ? indoor : role === 'structure' && !entrance) ||
+        (exterior(a) ? indoor : role === 'structure' && !entrance && !windowInsert) ||
         role === 'terrain' ||
         (tags.includes('place-ceiling') && !indoor) ||
         (!indoor && (tags.includes('place-wall') || insideBuilding(a)))
       )
         return [];
-      const label = entrance ? a.name : title(a),
+      const label = entrance || windowInsert ? a.name : title(a),
         match = affinity(label, brief),
         k = choices.indexOf(group);
       // A venue tag alone is too broad for a named act or other unique subject.
       if (tags.includes('subject-specific') && !match) return [];
       const portable =
-        entrance ||
+        entrance || windowInsert ||
         role === 'host' ||
         role === 'seat' ||
         role === 'screen' ||
@@ -189,9 +190,9 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       if (k < 0 && !match && (!portable || stocked || exterior(a))) return [];
       if (indoor && tags.some((t) => t === 'place-soil' || t === 'place-water') && match === 0) return [];
       // Keep a neutral closed leaf available when the brief gives no style.
-      const entryScore = entrance ? (tags.includes('entrance') ? 9 : 8) : 0;
+      const entryScore = entrance ? (tags.includes('entrance') ? 9 : 8) : windowInsert ? 9 : 0;
       const score = entryScore + match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (stocked ? 2 : portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
-      return [{ a, role, label, group, score, match, entrance }];
+      return [{ a, role, label, group, score, match, entrance, windowInsert }];
     })
     .sort((a, b) => b.score - a.score ||
       // When no name matched, keep broadly reusable tools and furnishings
@@ -200,11 +201,11 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
   const counts = new Map<string, number>(),
     labels = new Set<string>();
   const selected: MapAsset[] = [];
-  for (const { a, role, label, group, match, entrance } of ranked) {
+  for (const { a, role, label, group, match, entrance, windowInsert } of ranked) {
     if (labels.has(label)) continue;
-    const key = entrance ? 'entry' : group + '.' + role;
+    const key = entrance ? 'entry' : windowInsert ? 'window' : group + '.' + role;
     const count = counts.get(key) ?? 0;
-    const budget = entrance ? 3 : match >= 3 ? 10 : role === 'detail' ? 8 : role === 'anchor' ? 4 : 6;
+    const budget = entrance ? 3 : windowInsert ? 2 : match >= 3 ? 10 : role === 'detail' ? 8 : role === 'anchor' ? 4 : 6;
     if (count >= budget) continue;
     counts.set(key, count + 1);
     labels.add(label);

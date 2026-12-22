@@ -1147,6 +1147,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       '第二段用 api.nest。按当地活动选轮廓不同的用品，既要有陈列也要留同类空位。用到多种载体时，给玩家不同高度和方向的藏法。目录 hang:节点 表示立面可贴薄件，suspend:节点 表示棚下可吊挂，适合就传 at 和 part（冒号后的节点ID）。no-carry 只当物件，不在其上陈列。用户明确限制题材时服从。',
       indoorRoom ? '按用途选光源。适合自然采光时，在主要活动侧面用 api.opening 声明一组真实高窗，避开夹层和标牌。封闭或夜间场所靠灯具组织明暗，夹层下的工作区用局部灯。进门沿第一段快线看，前景和远景分别能认出什么活动？用设施、侧光或开口表现。墙面可留白。只在相应工位需要指引、照明或展示时用 api.hang({zone:"区ID",assetId:墙挂资产ID})，可加 wall 和 count（1–3）。用 wall-mounted 薄模型，正面+Z，自动避开门窗。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
+      indoorRoom ? '采光窗优先从库存的 window + inset 选款，按该款实测宽高开洞，api.place 传 roomOpeningId。只有缺少必要类型时才建新窗。' : '',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
       indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the fly-in openings and the undercroft usable. Design JSON:\n' + levelDesign : ''
     ].filter(Boolean).join('\n') : '',
@@ -6702,7 +6703,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       const {sizeClass,dimensions} = assetPlacementSize(asset);
       const actual = footprintClass(dimensions[0],dimensions[2]);
       const tags = withAssetSlots(asset, [...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])])
-        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted|no-carry$|stocked$)/.test(t));
+        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted|window$|inset$|no-carry$|stocked$)/.test(t));
       const hint=pools && sceneEntry(asset) && contactHint(asset);
       if (hint) tags.push(hint);
       return JSON.stringify([byId.get(asset.id) ?? asset.id,asset.name,...dimensions.map(contextNumber),
@@ -6719,7 +6720,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       for(const asset of list){
         const {dimensions}=assetPlacementSize(asset);
         const tags=[...new Set([...asset.tags??[],...asset.libraryMetadata?.tags??[]])].filter(t=>!t.startsWith('use-')&&!t.startsWith('role-')&&
-          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted|no-carry$|stocked$)/.test(t)));
+          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted|window$|inset$|no-carry$|stocked$)/.test(t)));
         const hint=sceneEntry(asset) && contactHint(asset);
         if (hint) tags.push(hint);
         rows.push(JSON.stringify([byId.get(asset.id)??asset.id,asset.name,...dimensions.map(contextNumber),

@@ -17,6 +17,13 @@ import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('always offers measured indoor window inserts as well as an entrance before opening sizes are chosen',()=>{
+    const list=selectSceneAssets(assets,true,'午饭时间的邻里餐厅','{"stock":["food","public","lounge","workshop","washroom"]}');
+    const windows=list.filter(a=>a.tags?.includes('inset') && a.tags.includes('window'));
+    expect(windows.length).toBeGreaterThanOrEqual(2);
+    expect(windows.every(a=>a.tags?.includes('interior'))).toBe(true);
+    expect(list.filter(a=>!assetKit(a)).length).toBeLessThanOrEqual(72);
+  });
   it('makes everyday stock available at its measured size without publishing source prompts',()=>{
     const extra=assets.filter(a=>a.tags?.includes('everyday14'));
     expect(extra.map(a=>a.name)).toEqual(expect.arrayContaining(['杏木卡座','晾画架','贯通冲洗拱门']));
