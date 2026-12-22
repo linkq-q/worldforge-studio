@@ -4,6 +4,27 @@ import { applyMapOperations } from '../src/shared/mapOperations';
 import { manduckTerrainBrief } from '../src/server/manduckTerrain';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
 
+it('cuts a visible channel when the draft water and its bed would quantize to one terrace',()=>{
+  const m=createEmptyMap('野营','camp',[60,16,60]);
+  m.terrain.style='terrace';
+  const draft=(intent:string,carve=true,depth=.34)=>executeMapCodePlan(`function plan(api){
+    api.water("creek",{type:"river",points:[[-30,0],[0,0],[30,0]],width:7,level:.39,depth:${depth},carveTerrain:${carve}});
+  }`,m,[],{scope:'scene',promptMode:'main',manduckIntent:intent,mode:'final',
+    levelDesign:JSON.stringify({idea:'河边小路',zones:[['a','北岸',[0,-15,56,22],.5,[4,4,0],16],['b','南岸',[0,15,56,22],.5,[4,4,0],16]],
+      watch:[0,.5,13],routes:[['fast','fast','a','b'],['hide','hide','a','b']]}),
+    legacyApis:false,requestMode:'generate',spatialPolicy:'diagnose'});
+  const first=draft('河畔营地');
+  const map=applyMapOperations(m,first.operations);
+  for(const x of [-21,0,21]) expect(sampleTerrainHeight(map,x,0)).toBeLessThan(.39);
+  expect(sampleTerrainHeight(map,0,9)).toBe(.5);
+  expect(map.waterBodies[0].level).toBe(.39);
+  expect(first.diagnostics?.some(d=>d.repaired && d.message.includes('河床'))).toBe(true);
+  for (const [test,depth] of [[draft('水深0.34米'),.34],[draft('营地',false),.34],[draft('营地',true,1.6),1.6]] as const)
+    expect(applyMapOperations(m,test.operations).waterBodies[0].depth).toBe(depth);
+  delete m.terrain.style;
+  expect(applyMapOperations(m,draft('营地').operations).waterBodies[0].depth).toBe(.34);
+});
+
 it('honours a flat brief with level zones before a mistaken integer-height shelf can lose the whole layout',()=>{
   const m=createEmptyMap('操场','sports',[60,16,60]);
   m.terrain.style='terrace';

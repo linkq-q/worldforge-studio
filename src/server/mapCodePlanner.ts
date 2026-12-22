@@ -9,7 +9,7 @@ import { isBuildingModule, sharedLimit, sharedUses, varietyBudget } from '../sha
 import { structureKitBrief } from '../shared/structureKit';
 import vm from 'node:vm';
 import { getMandalaMaterial, mapMaterialInstruction, materialCatalogBrief } from '../shared/mandalaMaterials';
-import { isTerraceTerrain } from '../shared/terrainTerrace';
+import { isTerraceTerrain, TERRACE_STEP, terraceLevelHeight } from '../shared/terrainTerrace';
 import { gradeOutdoorFlights } from '../shared/mapRampGrading';
 import { pointInPolygon } from '../shared/mapLayout';
 import { normalizeInteriorArtDirection, type InteriorArtDirectionInput } from '../shared/interiorArtDirection';
@@ -2124,6 +2124,7 @@ function executeMapCodePlanInternal(
     && requestMode === 'generate' && !options.legacyApis;
   let activity:ReturnType<typeof activityGround>;
   const isManduckDraft = modular && options.manduckIntent !== undefined;
+  const draftIntent = options.manduckIntent ?? '';
   // "wing-"+(-1) and "wing-"+1 used to paint over each other after slugging.
   const surfaceNames = new Map<string,string>();
   const usedSurfaces = new Set(map.visualSemantics.zones.map(z=>z.id));
@@ -3364,6 +3365,20 @@ function executeMapCodePlanInternal(
         requestedLevel, type === 'ocean' ? 0 : 0.02, Math.max(0.05, map.box.size[1] - 0.05)
       );
       const actualDepth = requestedDepth === undefined ? undefined : clampFinite(requestedDepth, 0.1, MAX_WATER_DEPTH);
+      // A terrace stores the integer level below its visible surface. A
+      // shallow cut can otherwise round straight back up over the water.
+      let basinDepth = requestedDepth;
+      if (isManduckDraft && type!=='ocean' && options.carveTerrain!==false &&
+          actualDepth!==undefined && actualDepth<=TERRACE_STEP/2 &&
+          isTerraceTerrain(currentEnvironmentMap()) && canShapeManduckGround(map,draftIntent) &&
+          !/(水深|深度|[河湖溪池].{0,8}深.{0,6}(米|厘米|m\b)|depth|deep\b)/i.test(draftIntent)) {
+        const levels = Array.isArray(options.levels) ? options.levels : [actualLevel ?? .2];
+        if (levels.some(y=>Number.isFinite(y) && terraceLevelHeight(Math.floor((y-actualDepth)/TERRACE_STEP))>=y)) {
+          basinDepth=TERRACE_STEP/2+.05;
+          reportIssue({key:'water:bed:'+id,code:'water.bounds-limited',repaired:true,
+            message:`水体 ${id} 的${type==='river'?'河床':'湖底'}会遮住水面，台地开挖深度由 ${requestedDepth} 调至 ${basinDepth} 米，保留水位与轮廓。`});
+        }
+      }
       if ((actualLevel !== undefined && Math.abs(actualLevel - requestedLevel!) > 0.01)
         || (actualDepth !== undefined && Math.abs(actualDepth - requestedDepth!) > 0.01)) {
         reportIssue({
@@ -3387,7 +3402,7 @@ function executeMapCodePlanInternal(
           bankHeight: optionalFinite(options.bankHeight),
           bankWidth: optionalFinite(options.bankWidth),
           level: requestedLevel,
-          depth: requestedDepth,
+          depth: basinDepth,
           shorelineSmoothness: optionalFinite(options.shorelineSmoothness),
           shorelineIrregularity: optionalFinite(options.shorelineIrregularity),
           shorelineProfile: optionalString(options.shorelineProfile) as MapWaterBody['shorelineProfile'],
