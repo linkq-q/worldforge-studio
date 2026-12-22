@@ -181,6 +181,12 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan, fromR
     const outward = map.sceneMode === 'outdoor' &&
       outside(x - Math.sin(originalYaw) * 5, z - Math.cos(originalYaw) * 5);
     const inward = Math.atan2(x, z);
+    // At a blocked automatic entrance a clear view back to the door can win
+    // on depth alone. Compare direction in room proportions, so the long
+    // side of a narrow hall cannot dominate. At its centre this vanishes.
+    const room = fromRoute && map.sceneMode === 'indoor' ? map.room : undefined;
+    const rx = room ? 2 * (x - room.position[0]) / room.size[0] : 0;
+    const rz = room ? 2 * (z - room.position[2]) / room.size[2] : 0;
     // At a counter the way out can be almost parallel to its edge.
     const minDepth = wall ? original.depth + 1 : Math.max(6, original.depth * .8);
     for (let tick = 1; tick < 48; tick++) {
@@ -190,7 +196,9 @@ export function reviewManduckArrival(map: EditableMap, plan?: ManduckPlan, fromR
       // Favour a small turn once the safe, open view is established.
       const direction = outward ? 3 * Math.cos(view.yaw - inward) :
         -Math.abs(turn) * .45 - Math.max(0, Math.abs(turn) - 6) * 1.5;
+      const intoHall = rx * Math.sin(view.yaw) + rz * Math.cos(view.yaw);
       const score = view.depth * .25 + view.walk * .3 + Number(view.landmark) * 2 + Number(view.route) + direction
+        + 2 * intoHall
         - view.foreground * 4 - view.middle * 5
         - Math.max(0, Math.min(original.walk, 4.5) - view.walk) * .85 - Number(view.offshore) * 2;
       if (score > best) { selected = view; best = score; }

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createEmptyMap, createMapObject, type EditableMap } from '../src/shared/map';
 import { reviewManduckArrival } from '../src/server/manduckArrival';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
@@ -113,6 +113,19 @@ it('自动入口面朝场外时优先看见场内，不能只转到能沿围墙�
   expect(r.selected.walk).toBeGreaterThanOrEqual(3);
   expect(r.selected.blocked).toBe(0);
   expect(reviewManduckArrival({...map, spawnYaw: r.yaw})!.changed).toBe(false);
+});
+
+it.each([-1,1])('自动入场被侧柜堵住时，两个安全方向中优先看向厅内，门侧 %i',side=>{
+  const room=createEmptyMap('仓库','door',[54,12,28],'voxel','indoor',[54,12,28]);
+  room.spawnPoints=[[-20,0,side*7]];
+  room.spawnYaw=-Math.PI/2;
+  wall(room,-17.2,side*5.5,1.9,3.6,5.2);
+  wall(room,-20,0,4,3,1.4);
+  wall(room,-24,-side,2,1.5,2);
+  const turn=reviewManduckArrival(room,undefined,true)!;
+  expect(turn.severe).toBe(true);
+  expect(turn.selected.walk).toBeGreaterThanOrEqual(3);
+  expect(side*Math.cos(turn.yaw)).toBeGreaterThan(.45);
 });
 
 it('两侧都开阔时优先沿入口动线，矮柜挡住后换另一侧', () => {
@@ -289,4 +302,47 @@ it('视线刚好从货垛侧边穿过，但中央大面积受阻且走不开时�
   expect(r.changed).toBe(true);
   expect(r.selected.foreground).toBeLessThan(r.original.foreground);
   expect(r.selected.walk).toBeGreaterThanOrEqual(3);
+});
+
+// A repaired plan can describe the entrance even if its original layout
+// script never received the zone tools. It must not invent a walkable guide.
+describe('有入口和门，布局缺少连线', () => {
+  function build({enabled=true,pin=false,spawn=false,old=false,blocked=false,wall='south',floor=0,manual=false}={}) {
+    const room=createEmptyMap('换乘厅','ticket',[36,10,24],'voxel','indoor',[36,10,24]);
+    if(old) room.spawnPoints=[[5,0,3]];
+    const levelDesign=JSON.stringify({idea:'从寄存经过候车去检票',zones:[
+      ['a','寄存',[-6,8,10,8],floor,[0,0,0],12],
+      ['b','候车',[8,8,12,8],0,[0,0,0],14],
+      ['c','检票',[8,-7,12,8],0,[0,0,0],14]
+    ],routes:[['r','fast','a','c',['b']],['h','hide','a','c',[]]],watch:[6,0,-7]});
+    const script=`function plan(api){
+      api.opening({id:"entry",kind:"door",wall:"${wall}",offset:-6,width:3,height:3});
+      api.foundation({support:"deck",position:[-6,1,${blocked?8:-7}],width:6,depth:5,top:"level"});
+      ${spawn?'api.spawn([4,0],90);':''}
+      ${manual?'api.route({id:"h",points:[[-3,5],[7,5],[7,2]]});':''}
+    }`;
+    const result=executeMapCodePlan(script,room,[],{mode:'final',promptMode:'main',scope:'scene',requestMode:'generate',
+      legacyApis:false,manduckIntent:'车站',automaticEndpoints:enabled,preserveHeading:pin,levelDesign,spatialPolicy:'diagnose'});
+    return {map:applyMapOperations(room,result.operations),notes:JSON.stringify(result.diagnostics)};
+  }
+
+  it('采用快线实际入口区，朝向第一个途经区并如实保留缺线提示',()=>{
+    const {map,notes}=build();
+    expect(map.spawnPoints[0]).toEqual([-6,0,8]);
+    expect(map.spawnYaw).toBeCloseTo(-Math.PI/2);
+    expect(map.guides).toHaveLength(0);
+    expect(notes).toContain('未画快线');
+  });
+  it('保留自选点、已有地图、朝向限制和显式导线',()=>{
+    expect(build({enabled:false}).map.spawnPoints[0]).toEqual([0,0,0]);
+    expect(build({pin:true}).map.spawnPoints[0]).toEqual([0,0,0]);
+    expect(build({spawn:true}).map.spawnPoints[0]).toEqual([4,0,0]);
+    expect(build({old:true}).map.spawnPoints[0]).toEqual([5,0,3]);
+    expect(build({manual:true}).map.spawnPoints[0]).toEqual([0,0,0]);
+  });
+  it('不借用别区的门，不在高处或被占用的入口落脚',()=>{
+    expect(build({wall:'north'}).map.spawnPoints[0]).toEqual([0,0,0]);
+    expect(build({floor:4}).map.spawnPoints[0]).toEqual([0,0,0]);
+    expect(build({blocked:true}).map.spawnPoints[0]).toEqual([0,0,0]);
+  });
 });

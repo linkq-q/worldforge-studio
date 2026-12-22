@@ -85,6 +85,26 @@ it.each(['indoor', 'outdoor'] as const)(
   }
 );
 
+it('keeps activity landmarks and optional wall dressing without a repeated focal wall recipe', async()=>{
+  const { calls, options }=setup();
+  const map=createEmptyMap('修车厂','yard',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  const plan=JSON.stringify({idea:'检修与试跑错开',zones:[
+    ['front','拆件',[-14,0,28,26],0,[4,4,1],16],['back','试车',[14,0,28,26],0,[2,4,1],12]
+  ],routes:[['r','fast','front','back',[]],['s','hide','front','back',[]]],watch:[0,0,5]});
+  const capture:typeof fetch=async(url,init)=>{
+    const res=await options.fetchImpl(url,init);
+    return calls.length===1 ? Response.json({ok:true,content:plan}) : res;
+  };
+  await runMapAgent('两道工序的修车厂',map,[],{...options,fetchImpl:capture,codeRevisionMode:'first-pass'});
+  expect(calls).toHaveLength(2);
+  const layout=calls[1].messages.map(m=>m.content).join('');
+  expect(layout).toContain('api.hang(');
+  expect(layout).toContain('wall-mounted');
+  expect(layout).not.toMatch(/主墙的1\/4|宽幅挂件|api\.hang\(\{[^}]*count:\d/);
+  expect(layout).toContain('第一段快线');
+  expect(layout).toContain('可留白');
+});
+
 it.each(['generic', 'manduck'] as const)(
   'allows %s independently of first-pass without building an extra perimeter',
   async (gameplayProfile) => {

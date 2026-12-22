@@ -1011,7 +1011,7 @@ async function generateMapCodeInner(
   const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。低桌、空座和开放格可混入道具，另用有实心遮挡的柜背、货堆或摊背断视，约 1 米宽高，侧后留人能站和绕行的空位。'+
     (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
     '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
-    (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。主墙与相邻区呼应。先让玩家看到活动和摆设，招牌只在有实际指引作用的地方出现，避免每个入口都正对大字标题。' : '');
+    (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。有主墙时呼应邻近工位，招牌贴合服务位置。除非点题需要，用空间里的活动认出场所，避免给场景挂大字标题。' : '');
   const intentText = prompt+' '+(options.focusPrompt ?? '');
   if (manduck) mark('策划',availableAssets);
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom,intentText) : [];
@@ -1136,7 +1136,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         'Build the signature activity first. Alternate cover and pauses near active corridors. Pair work surfaces with matching seats. Use a varied subset of tools or supplies and keep some sides clear. Decorate only selected focal tables. Do not fill a site with repeated busy equipment or unrelated stock. For a track, show connected sloped features, lips and landing zones along a continuous run.',
       '优先实测尺寸。用 api.stock 选配套，主题主色在每个区用大色块呼应。单个工作台、一体摊壳、排座可以作为某区的绝大多数主体。组内有细节变化，组间有留白。',
       '第二段用 api.nest。主体可统一，附着物要有区别。按活动组合库存和主题新件，选几款形状有别、放在一起很自然的物品。陈列里要有中件和相近的空位，避免整片只放小摆饰。用户明确限制题材时服从。',
-      indoorRoom ? '按用途选光源。适合自然采光时，在主要活动侧面用 api.opening 声明一组真实高窗，避开夹层和标牌。封闭或夜间场所靠灯具组织明暗，夹层下的工作区用局部灯。墙饰标明入口和各自功能。优先 api.hang({zone:"区ID",assetId:墙挂资产ID,count:2})，可加 wall:"north" 等。只用标 wall-mounted 的薄模型，正面+Z。自动避门窗，在本区实墙挂1–3件。主墙有大片空白时，做一件远看能认的宽幅挂件（宽约主墙的1/4，高约墙高的1/4，深≤0.6米）。不要挡住眼高的视线。' : '',
+      indoorRoom ? '按用途选光源。适合自然采光时，在主要活动侧面用 api.opening 声明一组真实高窗，避开夹层和标牌。封闭或夜间场所靠灯具组织明暗，夹层下的工作区用局部灯。进门沿第一段快线看，前景和远景分别能认出什么活动？用设施、侧光或开口表现。墙面可留白。只在相应工位需要指引、照明或展示时用 api.hang({zone:"区ID",assetId:墙挂资产ID})，可加 wall 和 count（1–3）。用 wall-mounted 薄模型，正面+Z，自动避开门窗。' : '',
       '按功能决定需多少款。入口与主场之间的座区、成套工位、街铺都可同款成片。不必让一个区里每件物品都不同。',
       designCards(indoorRoom ? 'indoor':'outdoor','layout',designPlan.zones.some(z=>z.y!==designPlan.zones[0].y)),
       indoorRoom ? 'Indoor guides never paint terrain. Lay out the walkable level and door openings first. Use the actual floor level for groups. Keep the fly-in openings and the undercroft usable. Design JSON:\n' + levelDesign : ''
@@ -5778,6 +5778,21 @@ function executeMapCodePlanInternal(
       } else {
         reportIssue({key:'start',code:'code.route-unresolved',message:'快线起点不在入口或缺少站姿空间，保留原出生点。',repaired:false});
       }
+    } else if (!spawnRequest && !candidate.guides.length && start && fast && isManduckDraft &&
+        options.automaticEndpoints && !options.preserveHeading && Math.abs(start.y-y)<.1 &&
+        !map.objects.length && map.spawnYaw===0 && map.spawnPoints.length===1 && map.spawnPoints[0].every(v=>v===0)) {
+      // A recovered plan can postdate the layout script. Only trust an implicit
+      // arrival corroborated by a real ground-floor door in the same zone.
+      const door = roomOpenings.some(d => d.kind==='door' && d.bottom<.1 && d.height>=MANDUCK_STANDING.height && d.width>=2*MANDUCK_STANDING.radius &&
+        zoneAt([start],roomOpeningPlacement(indoorRoom,roomOpenings,d.id)));
+      const next = spatialPlan.zones.find(z=>z.id===(fast.via?.[0] ?? fast.to));
+      const usable = door && next && Math.hypot(start.x-next.x,start.z-next.z)>.1 &&
+        isSpawnPositionSafe(candidate,start.x,start.z,y);
+      if (usable) operations.push({type:'reference.set',point:[start.x,y,start.z],
+        yaw:Math.atan2(start.x-next.x,start.z-next.z)});
+      reportIssue({key:'start',code:'code.route-unresolved',repaired:false,
+        message:'布局未画快线。'+(usable ? '按同区门洞和策划入口从「'+start.name+'」出发，未补画导线。' :
+          '未能确认同区门洞和可站入口，保留原出生点。')});
     }
   }
   // Use the resolved reference point, including a retained origin if a
