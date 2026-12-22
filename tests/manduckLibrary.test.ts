@@ -4,7 +4,7 @@ import { MANDUCK_SCENE_LIBRARY } from '../src/shared/manduckLibrary';
 import { assetKit } from '../src/shared/mapAssetMetadata';
 import { matchStructureKit, structureKits } from '../src/shared/structureKit';
 import { MapStore } from '../src/server/mapStore';
-import { libraryIndex, selectSceneAssets } from '../src/server/manduckSelection';
+import { fitsStockRequest, libraryIndex, selectSceneAssets } from '../src/server/manduckSelection';
 import { buildMapCodePlannerSystemPrompt, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { createEmptyMap } from '../src/shared/map';
 import { carrierModelHint } from '../src/server/manduckDressing';
@@ -84,6 +84,33 @@ describe('read-only scene library', () => {
       expect(part?.tags,label).toContain(role);
       expect(part!.colliderPlan.boxes.length).toBeGreaterThan(0);
       expect(generic.some(a=>a.id===part!.id)).toBe(false);
+    }
+  });
+
+  it('offers the reviewed portable props at their commissioned sizes with bounded geometry and local light',()=>{
+    const unrelated=selectSceneAssets(assets,true,'档案修复室');
+    const reviewed:[string,number[],boolean][]=[
+      ['玻璃爆谷机',[.92,1.18,.71],true],['矿灯',[.58,.92,.58],true],
+      ['积木桥原型',[1.54,.82,.68],false],['检修长号',[1.55,.52,.55],false],
+      ['陶壶炭炉',[.68,.73,.64],false],['麦秆帽',[.61,.24,.58],false],
+      ['红釉汤盅',[.66,.46,.55],false],['黑胶唱片',[.49,.055,.49],false]
+    ];
+    for (const [name,size,lit] of reviewed){
+      const hits=selectSceneAssets(assets,true,name).filter(a=>a.tags?.includes('subject-specific') && a.name===name);
+      expect(hits.map(h=>h.name),name).toEqual([name]);
+      const entry=hits[0];
+      expect(fitsStockRequest(entry,name,size),name).toBe(true);
+      expect(fitsStockRequest(entry,name,size.map(n=>n*1.3))).toBeFalsy();
+      expect(entry.tags).toEqual(expect.arrayContaining(['place-surface','finish-voxel','no-carry']));
+      expect(entry.tags).not.toContain('use-architecture');
+      expect(entry.prompt).toBe('');
+      expect(unrelated).not.toContain(entry);
+      expect(entry.colliderPlan.boxes.length).toBeGreaterThan(0);
+      const count=inspectModelSpace(entry.modelJson).parts.length;
+      expect(count).toBeGreaterThan(8);
+      expect(count).toBeLessThan(100);
+      if(lit) expect(entry.light).toEqual(expect.objectContaining({kind:'point'}));
+      else expect(entry.light).toBeUndefined();
     }
   });
 
