@@ -2232,7 +2232,8 @@ function composeWorldTransform(parent: WorldTransform, object: MapObject): World
   };
 }
 
-function localWorldTransform(object: MapObject): WorldTransform {
+/** Final transform of an unparented object, including its requested size. */
+export function localWorldTransform(object: MapObject): WorldTransform {
   return {
     position: [...object.transform.position],
     rotation: [...object.transform.rotation],

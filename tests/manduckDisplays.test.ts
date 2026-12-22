@@ -4,6 +4,7 @@ import { it, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fitsStockRequest } from '../src/server/manduckSelection';
 import { furnishDisplays } from '../src/server/manduckDisplays';
 import { createEmptyMap, createMapObject, normalizeMap } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
@@ -65,6 +66,21 @@ it('loads four distinct built-in arrangements by saved ID without buying models 
   const again = await shelves(741,'防水图书馆，只有书怕水。');
   expect(again.objects.map(o=>[o.assetId,o.transform])).toEqual(map.objects.map(o=>[o.assetId,o.transform]));
 },30000);
+
+it('checks the final display size when explicit dimensions compensate for model scale',()=>{
+  const base=manduckSceneLibrary().find(a=>a.tags?.includes('stocked')&&a.tags.includes('use-classroom'))!;
+  const host=createMapObject('shelves',base.id);
+  const arrange=()=>furnishDisplays([host],new Map([[base.id,base]]),[],12,'室内图书馆');
+  const standard=arrange();
+  expect(standard.optional[0].hosts).toEqual([host.id]);
+  // The layout API represents a measured size with an inverse model scale.
+  host.transform.size=[4,2,2];
+  host.transform.scale=[.25,.5,.5];
+  expect(arrange().optional).toEqual(standard.optional);
+  host.transform.scale=[1,1,1];
+  host.transform.size=[1,.18,.1];
+  expect(arrange().optional).toEqual([]);
+});
 
 it('leaves a deliberately empty surface clear of optional accessories', async()=>{
   const map = await shelves(912,'社区图书馆，禁止添加额外小物');
@@ -165,11 +181,43 @@ it('redraws extras on their original display when the sampled neighbour has a di
   }
 },15000);
 
+it('reuses the workshop cubbies at the requested size and keeps a reachable bay clear in every edition',()=>{
+  const cabinets=manduckSceneLibrary().filter(a=>a.name==='零件格柜');
+  expect(cabinets).toHaveLength(1);
+  const base=cabinets[0];
+  expect(base.tags).toEqual(expect.arrayContaining(['use-workshop','carry-inside','stocked','subject-specific']));
+  expect(fitsStockRequest(base,base.name,[4.35,2.85,1.52])).toBe(true);
+  const kit=bundledDisplaySet(base.id)!;
+  const editions=[base,...kit.versions];
+  const signatures=new Set<string>();
+  for (const a of editions) {
+    const g=inspectModelSpace(a.modelJson);
+    expect(displayReserve(g,[1,1,1],'inside')?.min[1]).toBeCloseTo(.15,2);
+    const gap={min:[-.5,.16,-.28],max:[.5,1.16,.76]};
+    for (const box of [...g.parts,...a.colliderPlan!.boxes]) {
+      expect(box.min.some((v,i)=>v>=gap.max[i] || box.max[i]<=gap.min[i]),a.name).toBe(true);
+    }
+    const insides=g.parts.filter(p=>p.min[2]>-.58 && p.max[2]<.72 && p.min[1]>.14 && p.max[1]<2.71);
+    expect(insides.length).toBeGreaterThan(16);
+    signatures.add(JSON.stringify(insides.map(p=>[p.min,p.max]).sort()));
+  }
+  expect(signatures.size).toBe(4);
+  const row=editions.map((_,i)=>{
+    const obj=createMapObject('parts',base.id);
+    obj.id='cabinet-'+i;
+    obj.transform.position=[i*5,0,0];
+    return obj;
+  });
+  const plan=furnishDisplays(row,new Map([[base.id,base]]),[],42,'工坊里的分拣区');
+  expect(new Set(plan.swaps.map(s=>s.to)).size).toBe(3);
+  expect(plan.optional[0].hosts).toHaveLength(4);
+});
+
 it('keeps older frames and variants resolvable while the planner only sees upgraded frames',()=>{
   const stock=JSON.parse(gunzipSync(readFileSync(new URL('../assets/manduck/displays-v1.json.gz',import.meta.url))).toString()).assets;
   const old=JSON.parse(gunzipSync(readFileSync(new URL('../assets/manduck/display-sets-v1.json.gz',import.meta.url))).toString()).sets;
   const current=manduckSceneLibrary().filter(t=>t.tags?.includes('stocked'));
-  expect(current).toHaveLength(stock.length);
+  expect(current).toHaveLength(Object.keys(old).length);
   for (const a of stock) {
     const next=current.find(t=>t.name===a.name)!;
     expect(next).toBeDefined();

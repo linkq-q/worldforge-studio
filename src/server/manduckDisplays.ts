@@ -1,4 +1,4 @@
-import type { MapAsset, MapObject } from '../shared/map';
+import { localWorldTransform, type MapAsset, type MapObject } from '../shared/map';
 import type { DressingPlan } from '../shared/mapDressing';
 import { displayReserve } from '../shared/displayReserve';
 import { inspectModelSpace } from '../shared/modelBounds';
@@ -47,9 +47,12 @@ export function furnishDisplays(
       const o = [...remaining].reduce((a,b)=>near(prev,b)<near(prev,a)?b:a);
       remaining.delete(o);
       prev = o;
+      // Hosts are root objects. Measured placements use inverse model scale
+      // together with a requested size, just as rendering and dressing do.
+      const {scale}=localWorldTransform(o);
       const open = choices.flatMap((a,i)=>{
         if (i && (identical || objects.some(child=>child.parentId===o.id))) return [];
-        if (!displayReserve(geometry[i],o.transform.scale,at)) return [];
+        if (!displayReserve(geometry[i],scale,at)) return [];
         const used = history.get(a.id) ?? [];
         const distance = Math.min(...used.map(other=>near(o,other)));
         return [{a,used,distance,order:(i+(seed>>>0))%choices.length}];
