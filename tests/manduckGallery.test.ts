@@ -4,7 +4,7 @@ import {applyMapOperations} from '../src/shared/mapOperations';
 import {pointInPolygon} from '../src/shared/mapLayout';
 import {polygonArea,roomContainsPoint} from '../src/shared/roomOutline';
 import {executeMapCodePlan} from '../src/server/mapCodePlanner';
-import {indoorStudy} from '../src/server/manduckBrief';
+import {indoorStudy,siteStudy,planCards} from '../src/server/manduckBrief';
 import {galleryPlate,galleryGuide} from '../src/server/manduckGallery';
 import type {ManduckPlan,ManduckZone} from '../src/shared/manduckPlan';
 
@@ -83,6 +83,16 @@ it('exposes the declarative helper on the indoor Manduck first pass and emits on
   expect(decks[0].foundation).toMatchObject({shape:'polygon',posts:'none',top:'level'});
   expect(decks[0].foundation!.points).toHaveLength(8);
   expect(()=>executeMapCodePlan(code,map,[],{...options,manduckIntent:undefined})).toThrow();
+});
+
+it('gives a blank site one repeatable activity study and defers to an authored plan',()=>{
+  const studies=[0,1,2,3].map(i=>siteStudy(i,'社区公园'));
+  expect(new Set(studies).size).toBe(4);
+  expect(studies[1]).toBe(siteStudy(1,'社区公园'));
+  for(const prompt of ['正门在西侧','中心对称','从东向西的长街','南北向步道','指定布局']) expect(siteStudy(3,prompt)).toBe('');
+  expect(planCards(true,'家庭餐馆')).toContain('I04 ');
+  expect(planCards(true,'家庭餐馆')).not.toContain('I07 ');
+  expect(planCards(true,'二楼有阅览室')).toContain('I07 ');
 });
 
 it('offers one compact spatial study for a large blank hall, and leaves explicit form choices alone',()=>{

@@ -12,6 +12,12 @@ export function designCards(mode: 'indoor'|'outdoor', stage: 'plan'|'layout', ve
   return knowledge.cards.filter(c => ids.includes(c.id)).map(c => c.id+' '+c.advice).join('\n');
 }
 
+export const upperIntent = /二[楼层]|两[层楼]|[2２][楼层]|楼上|上层|高台|夹层|挑台|挑廊|看台|露台|阳台|阁楼|廊桥|mezzanine|balcony|upper floor|two[- ]stor|2nd floor/i;
+
+export function planCards(indoor:boolean, prompt:string) {
+  return designCards(indoor ? 'indoor' : 'outdoor','plan',upperIntent.test(prompt));
+}
+
 // A prompt for the concept pass, not a prescribed plan. One spatial
 // relationship at a time keeps the model's attention on the actual activity.
 export function indoorStudy(room:MapRoom,seed:number,prompt:string) {
@@ -25,7 +31,20 @@ export function indoorStudy(room:MapRoom,seed:number,prompt:string) {
   ];
   const key=(seed ^ (seed >>> 7) ^ (seed >>> 17)) >>> 0;
   const side=['东北','西南','东南','西北'][(key>>>2)%4];
-  return '本次构图灵感，服从用户意图和场景用途，冲突时舍弃。先从'+side+'侧设想入场，首眼借近处设施框出另一处活动。'+ideas[key%ideas.length];
+  return '构图灵感，服从题面与用途。先从'+side+'侧设想入场，首眼借近处设施框出另一处活动。'+ideas[key%ideas.length]+
+    '用一套设施的实际进深、排数和过道估算厅深，浅服务带让出空间给深主厅，邻厅的转角可错开。';
+}
+
+export function siteStudy(seed:number,prompt:string) {
+  if (/布局|入口|[东西南北正]门|[东西南北][向侧]|东西向|西东向|南北|北南|中轴|对称|进门|出生|朝向|平面图|symmetr|entrance|spawn|layout|floor plan/i.test(prompt)) return '';
+  const ideas=[
+    '从一侧折入两处活动的共边，面向交接处组织前场，沿侧面深入后场。',
+    '跨场地看斜对角的两处活动，中途在共享设施旁转折。近处留一条侧路。',
+    '从东西向短街设想，两侧的服务带按用途一深一浅，街角展开一处主场。',
+    '先找两组相邻活动围出的局部回路。回路一侧借较宽设施遮挡，另一侧对着远处的活动。'
+  ];
+  return '构图灵感，服从题面与用途，冲突时舍弃。'+ideas[(seed ^ (seed>>>7) ^ (seed>>>17)) & 3]+
+    '按设施组合与操作空间定分区长宽，交接的边可局部共用，地块跟着活动转折。';
 }
 
 export const planShape = [

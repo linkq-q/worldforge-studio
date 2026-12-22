@@ -71,7 +71,7 @@ import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } f
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { manduckAccess, flightBrief } from './manduckMobility';
-import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planShape } from './manduckBrief';
+import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
 import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
 import { galleryRails } from './galleryRails';
@@ -1040,11 +1040,11 @@ async function generateMapCodeInner(
         planShape,
         party,
         shelf.length ? '库存目录stockIndex每行是用途键、款数和名称举例。占地另抽少量实测样本，未列出不代表缺货。可在策划 JSON 顶层加 stock 数组，选最多5个相关用途键，优先承载家具和配套小件。别为用库存改变主题，独特主角可新建。' : '',
-        indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : '',
+        indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : siteStudy(map.seed,intentText),
         flightBrief(!!indoorRoom,intentText),
         manduckTerrainBrief(map,prompt,'plan'),
         'variety 是库存与实装参考，不设种类下限。可大面积重复有用设施，靠各区的典型动作和设施轮廓认区。不要为凑款数突破预算。',
-        designCards(indoorRoom ? 'indoor':'outdoor','plan',size[1]>=6),
+        planCards(!!indoorRoom,intentText),
         activityPlan(!!indoorRoom)
       ].filter(Boolean).join('\n') },
       { role: 'user', content: JSON.stringify({
@@ -5359,7 +5359,7 @@ function executeMapCodePlanInternal(
   // Only omit an unused optional gallery. Never take away a route, an explicit
   // architectural choice, or a support that an actual placement depends on.
   if (galleries.size && spatialPlan && !options.preserveFinishes &&
-      !/二[楼层]|两[层楼]|[2２][楼层]|楼上|上层|高台|夹层|挑台|挑廊|看台|露台|阳台|阁楼|廊桥|mezzanine|balcony|upper floor|two[- ]stor|2nd floor/i.test(options.manduckIntent??'')) {
+      !upperIntent.test(options.manduckIntent??'')) {
     for (const [zone,ref] of galleries) {
       const deck=placements.find(p=>p.referenceId===ref);
       if (!deck?.foundation || spatialPlan.routes.some(r=>[r.from,r.to,...r.via??[]].includes(zone))) continue;
