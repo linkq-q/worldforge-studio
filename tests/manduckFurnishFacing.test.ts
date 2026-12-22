@@ -13,6 +13,21 @@ const seat: Furnishing = {assetId:'seat',companion:true,role:'seat',hosts:['coun
 const back: Furnishing = {assetId:'locker',backing:true,role:'screen',hosts:['counter'],dimensions:[2.6,2,.8]};
 type Point = [number,number];
 
+it.each([true,false])('fits paired seats by their occupied footprint, including a host narrower than a seat (outdoor %s)',outside=>{
+  const size:[number,number,number]=[36,8,26];
+  const m=createEmptyMap('休息区','test',size,'voxel',outside?'outdoor':'indoor',outside?undefined:size);
+  const space=compileManduckSpace({idea:'休息',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},m.sceneMode);
+  const side:Furnishing={...desk,series:true,signature:true,dimensions:outside?[.52,.47,.52]:[1.05,.57,.76]};
+  const chair:Furnishing={...seat,dimensions:outside?[.8,.86,2.1]:[2.6,.95,.75]};
+  const floor:FloorBox[]=[],work:FloorBox[]=[];
+  const sites=furnishZone(m,zone,[side,chair],floor,'island',3,0,[-16,0],0,w=>work.push(w),undefined,
+    {explicitCount:true,space,physical:[],limitRepeats:true,cadence:true});
+  expect(sites.filter(s=>s.assetId===side.assetId)).toHaveLength(3);
+  expect(sites.filter(s=>s.companion).length).toBeGreaterThanOrEqual(3);
+  for (const [i,b] of floor.entries()) for(const q of floor.slice(i+1).concat(work))
+    expect(Math.abs(b.x-q.x)>=b.dx+q.dx-.001 || Math.abs(b.z-q.z)>=b.dz+q.dz-.001).toBe(true);
+});
+
 it('keeps an explicit low outdoor carrier with its partner and does not turn loose props into stations',()=>{
   const m=createEmptyMap('庭院','test',[36,8,26],'voxel','outdoor');
   const base:Furnishing={...desk,dimensions:[1.6,.48,1.36],signature:true,series:true};

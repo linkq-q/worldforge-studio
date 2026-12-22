@@ -369,8 +369,19 @@ function solveZone(
   // designer's estimate for loose small objects is not a second row limit.
   const measuredRun = checks?.cadence && checks.explicitCount && !rowsOnly &&
     fronts.length === 1 && fronts[0].series && !large.includes(fronts[0]);
+  // Size an explicit seating set by both footprints. Its table may only
+  // support a drink while the companion takes almost all of the floor area.
+  const pairedTable = measuredRun && pattern==='island' && fronts[0].role==='host' &&
+    sides.some(c=>c.role==='seat' && c.hosts?.includes(fronts[0].assetId)) ? fronts[0] : undefined;
+  const sideTable = (item:Furnishing) => {
+    const [w,h,d]=item.dimensions;
+    return item===pairedTable && w*d>=.24 && w*d<4 && Math.min(w,d)>=.45 && h>=.32;
+  };
+  const longSeat = pairedTable && sides.find(c=>c.role==='seat' && c.hosts?.includes(pairedTable.assetId) &&
+    c.dimensions[2]>=1.65 && c.dimensions[2]>1.45*c.dimensions[0]);
   const stations = orderedRoom && (zone.target[0] || measuredRun) ? fronts.filter(item => {
     const [w,h,d] = item.dimensions;
+    if (sideTable(item) && !items.includes(item)) return true;
     if (items.includes(item) || w*d >= 4 || h < .55) return false;
     // A full-height locker can make a small workstation when the generated
     // design offered it as a host. Never promote loose boxes or accessories.
@@ -402,6 +413,7 @@ function solveZone(
     ? fronts.filter(c=>{
       const [w,h,d]=c.dimensions;
       const uprightMarker=measuredRun && c.signature && c.role==='screen' && h>=1.8 && w>=.9;
+      if (sideTable(c) && !items.includes(c)) return true;
       if (c===lowSet && w*d>=.65 && w*d<4 && h>=.32 && Math.min(w,d)>=.5 && Math.max(w,d)>=.85) return true;
       return !items.includes(c) && w*d>=(uprightMarker ? .65 : 1.5) && w*d<4 && h>=.65 && Math.min(w,d)>=.55 &&
         (c.role==='host' || h>=1.4 && c.role==='screen');
@@ -698,7 +710,10 @@ function solveZone(
             sides.length>1 && picked(item)>=Math.max(2,Math.ceil(limit/2))) continue;
         // Chairs face the worktop. A freestanding partner faces the aisle on
         // the same frontage, or outward when placed back to back.
-        let angle = inward;
+        const pairedSeat = pairedTable?.assetId===hostId && item.role==='seat' && item.hosts?.includes(hostId);
+        const parallel = pairedSeat && item===longSeat && front!==undefined;
+        if (parallel && Math.abs(Math.sin(yaw-front))<=Math.SQRT1_2) continue;
+        let angle = parallel ? front : inward;
         if (front!==undefined && item.role!=='seat') {
           const onEnd = Math.abs(Math.sin(yaw-front)) > Math.SQRT1_2;
           angle = onEnd ? front : horizontal ? sign*Math.PI/2 : sign>0 ? 0 : Math.PI;
@@ -707,7 +722,8 @@ function solveZone(
         const [w,h,d] = item.dimensions;
         const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
         const dx = (w*c + d*s)/2, dz = (w*s + d*c)/2;
-        if (horizontal ? dz > host.dz : dx > host.dx) continue;
+        const overhang = horizontal ? dz-host.dz : dx-host.dx;
+        if (!parallel && overhang > (pairedSeat ? .85 : 0)) continue;
         let x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
         let z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
         if (opening!==undefined && item.role==='seat') {
@@ -1209,15 +1225,17 @@ function solveZone(
               }
             }
             const chairs = sides.some(c=>c.role==='seat' && compatible(c,item.assetId));
+            const alongside = item===pairedTable && longSeat;
             const reserve = chairs ? item.displayOffset : undefined;
             if (!work) {
               // Local +X runs in opposite row directions for the two axes.
               // Keep the opening on the same level as the work station.
               const faceU = reserve===undefined || directed ? u : u+(axis ? -sign : sign)*reserve;
-              const front = at(faceU,v-sign*(d/2+.62),directed ? w : reserve===undefined ? Math.min(1.6,w) : 1.1,1.2);
+              const front = alongside ? at(faceU,v-sign*(Math.max(d,alongside.dimensions[2])/2+.62),1.1,1.2) :
+                at(faceU,v-sign*(d/2+.62),directed ? w : reserve===undefined ? Math.min(1.6,w) : 1.1,1.2);
               const ends = [1,-1].map(end=>at(u+end*(w/2+.62),v,1.2,Math.min(d,1.6)));
               const endFirst = (island || plannedRoom && chairs) && !(seatGroup && d>w);
-              work = (directed || around || reserve!==undefined ? [front] : endFirst ? [...ends,front] : [front,...ends]).find(usable);
+              work = (directed || around || alongside || reserve!==undefined ? [front] : endFirst ? [...ends,front] : [front,...ends]).find(usable);
             }
             if (!work) continue;
             const outside = (a:FloorBox,b:FloorBox) => Math.abs(a.x-b.x)>=a.dx+b.dx || Math.abs(a.z-b.z)>=a.dz+b.dz;
@@ -1225,7 +1243,7 @@ function solveZone(
             const slotsAt = (angle:number) => sideSlots(host,item.assetId,angle,2,yaw,reserve)
               .filter(s=>approaches.every(a=>outside(s.box,a)) && (!shelf || outside(s.box,shelf.box)) &&
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
-            let slots = slotsAt(seatGroup && d>w ? yaw+Math.PI/2 : yaw);
+            let slots = slotsAt(alongside || seatGroup && d>w ? yaw+Math.PI/2 : yaw);
             if (!slots.length && reserve===undefined && (!island || plannedRoom || directed || item===lowSet)) slots = slotsAt(yaw+Math.PI/2);
             if ((seatGroup || item===lowSet) && !slots.length) continue;
             const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
