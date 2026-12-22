@@ -2757,7 +2757,8 @@ describe('map code planner', () => {
   });
 
   it('combines Bezier sampling with deterministic noise masks', () => {
-    const map = createEmptyMap();
+    // A random map ID can produce a mask that rejects every sample.
+    const map = { ...createEmptyMap(), seed: 42 };
     const code = `
       function plan(api) {
         const points = api.sampleBezier([-18,-10], [-8,14], [8,-14], [18,10], 24);
@@ -2775,8 +2776,12 @@ describe('map code planner', () => {
       if (operation.type !== 'object.add') return operation;
       return { ...operation, object: { ...operation.object, id: undefined } };
     });
+    const placed = first.operations.filter(op => op.type === 'object.add');
+    expect(placed.length).toBeGreaterThan(0);
+    expect(placed.length).toBeLessThan(25);
     expect(spatialOperations(first)).toEqual(spatialOperations(second));
     expect(first.codePlan?.functions).toEqual(['noise2D', 'place', 'sampleBezier']);
+    expect(() => executeMapCodePlan(code, { ...map, seed: 202 })).toThrow('empty_map_code_plan');
   });
 
   it('accepts Bezier frame objects as placement points and tangents', () => {
