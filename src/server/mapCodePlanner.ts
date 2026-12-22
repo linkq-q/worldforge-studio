@@ -55,6 +55,7 @@ import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
 import { shelterFloor } from '../shared/manduckShelter';
+import { approachLanes } from '../shared/manduckEntrances';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
 import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
@@ -240,6 +241,12 @@ const DRY_LAND_ASSET = /\b(?:wall|gate|building|house|hall|tower|arcade|corridor
 const WATER_COMPATIBLE_ASSET = /\b(?:bridge|pier|dock|boat|ship|lotus|reed|water lily|aquatic|fish|fountain)\b|桥|桥台|码头|栈桥|船|舟|荷花|莲花|芦苇|水生|鱼|喷泉|湖心亭|水榭/i;
 const FLOATING_WATER_ASSET = /\b(?:boat|ship)\b|船|舟/i;
 const INDOOR_FORBIDDEN_CONTENT = /\b(?:whole|complete|entire)\s+(?:room|interior)\b|\broom\s+shell\b|\bfloor(?:ing)?\s+(?:finish|surface|plane|slab)\b|\bceiling\s+(?:finish|surface|plane|slab)\b|\bwall(?:paper|\s+(?:finish|surface|shell))\b|\b(?:carpet|rug)(?:\s+(?:finish|surface))?\b|\b(?:terrain|outdoor ground|building exterior)\b|整间房|整体房间|房间外壳|地板饰面|墙面饰面|天花饰面|墙纸|地毯|室外地形|建筑外立面/i;
+
+// Independent placement and material tags are not a request to build a
+// room finish (for example "use-wall finish-voxel" on a framed picture).
+function forbiddenIndoorContent(text:string) {
+  return INDOOR_FORBIDDEN_CONTENT.test(text.replace(/\b(?:use|place)-(?:wall|floor|ceiling)\b/gi, '|'));
+}
 
 // Validation only. Never rewrite what the artist or planner asked the model to make.
 function indoorPromptForCheck(prompt: string): string {
@@ -1009,7 +1016,7 @@ async function generateMapCodeInner(
       ))
     : [];
   const players=targetPlayers(options.playerCount);
-  const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。低桌、空座和开放格可混入道具，另用有实心遮挡的柜背、货堆或摊背断视，约 1 米宽高，侧后留人能站和绕行的空位。'+
+  const party=players+' 人局，按 1 猎 '+(players-1)+' 躲预估空间。根据活动选择能混入的物件、部位和空隙，如低桌、角色配件或棚内作业面，另用有实心遮挡的设施断视，约 1 米宽高，侧后留人能站和绕行的空位。'+
     (players>=12 ? '大局把这些掩体分散在至少三个活动区（按已有分区）。' : '')+
     '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
     (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。有主墙时呼应邻近工位，招牌贴合服务位置。除非点题需要，用空间里的活动认出场所，避免给场景挂大字标题。' : '');
@@ -1230,9 +1237,10 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
   if (layoutPreferences && options.revisionMode==='first-pass' && !assetRange.min && shelf.length) {
     // A finished prop may not have fit in the model's shortlist. Look at
     // permitted, vetted pieces only, after the script has named its needs.
-    const named=availableAssets.filter(a=>sceneEntry(a) && a.tags?.includes('subject-specific') &&
+    const named=availableAssets.filter(a=>sceneEntry(a) && (a.tags?.includes('subject-specific') || a.libraryMetadata?.sourceSpec) &&
       (code.includes(a.name) || (a.libraryMetadata?.sourceSpec && code.includes(a.libraryMetadata.sourceSpec.name))) &&
-      (indoorRoom || !a.tags.includes('place-wall')));
+      (indoorRoom ? !a.tags?.includes('exterior') :
+        !a.tags?.some(t=>t==='place-wall' || t==='place-ceiling' || t==='interior')));
     layoutPreferences.namedProps=named.map(a=>a.id);
     for(const item of named) if(!reusableAssets.some(a=>a.id===item.id)) reusableAssets.push(item);
   }
@@ -2294,6 +2302,7 @@ function executeMapCodePlanInternal(
   const nests:NestRequest[]=[];
   const hanging:HangingRequest[]=[];
   const stationCounts=new Map<string,number>();
+  const entrySpace = new Map<PlacementIntent, FloorBox[]>();
   const canopies = new Map<PlacementIntent, FloorBox[] | undefined>();
   // Cache once per change in the shell. Furniture may use the space below
   // the landing, but must not grow into either end of the stair.
@@ -2369,6 +2378,16 @@ function executeMapCodePlanInternal(
         deck: physicalOnly && deck ? { top:p.position[1], outline:deckPlacementOutline(p) } : undefined};
       const local = zone && spatialPlan && p.assetId && !p.foundation &&
         zoneAt(spatialPlan.zones,p.position,p.designGroupId)===zone;
+      if (!physicalOnly && isManduckDraft && !map.objects.length && !p.foundation && p.assetId &&
+          !p.contact && !p.cableRotation && width*depth>=12 && Math.min(width,depth)>=2 &&
+          (!zone || Math.abs(p.position[1]-zone.y)<1 || p.heightMode==='terrain')) {
+        const asset=assetById.get(p.assetId);
+        if (asset) {
+          if (!entrySpace.has(p)) entrySpace.set(p,approachLanes(asset,p.position,angle,p.scale.map((v,i)=>v*p.size[i]))
+            .map(({x,z,dx,dz})=>({x,z,dx,dz,access:true})));
+          occupied.push(...entrySpace.get(p)!);
+        }
+      }
       let structure: FloorBox[] | undefined;
       if (isManduckDraft && !indoorRoom && local && p.assetId && !p.contact && !p.cableRotation && !map.objects.length) {
         const model = assetById.get(p.assetId);
@@ -4011,13 +4030,13 @@ function executeMapCodePlanInternal(
         // selection before consuming any of the eight available choices.
         const items=[...new Set(req.items.slice(0,32).filter(id=>typeof id==='string'&&!!id).map(libraryId))].slice(0,8);
         if(req.host===undefined && typeof req.zone==='string' && req.zone && req.at){
-          nests.push({items,at:req.at,zone:req.zone,decor:req.decor===true});
+          nests.push({items,at:req.at,part:req.part,zone:req.zone,decor:req.decor===true});
           continue;
         }
         const hosts=Array.isArray(req.host)?req.host:[req.host];
         for(const host of hosts.slice(0,12)){
           if(typeof host!=='string'||!host||nests.length>=96)continue;
-          nests.push({host:libraryId(host),items,at:req.at,zone:typeof req.zone==='string'?req.zone:undefined,decor:req.decor===true});
+          nests.push({host:libraryId(host),items,at:req.at,part:req.part,zone:typeof req.zone==='string'?req.zone:undefined,decor:req.decor===true});
         }
       }
     },
@@ -5423,7 +5442,7 @@ function executeMapCodePlanInternal(
   if (indoorRoom && placements.some((placement) => {
     const prompt = placement.assetId && assetById.get(placement.assetId)?.prompt;
     const text = prompt ? placement.semantic.replace(prompt, () => indoorPromptForCheck(prompt)) : placement.semantic;
-    return INDOOR_FORBIDDEN_CONTENT.test(text);
+    return forbiddenIndoorContent(text);
   })) {
     throw new Error('indoor_map_code_forbidden_content');
   }
@@ -8027,7 +8046,7 @@ function normalizeCodeAssetRequirement(
   const name = cleanText(input.name, 42);
   const prompt = String(input.prompt ?? '').trim();
   if (!name || !prompt) throw new Error('invalid_map_code_asset_requirement');
-  if (sceneMode === 'indoor' && INDOOR_FORBIDDEN_CONTENT.test(`${name} ${indoorPromptForCheck(prompt)} ${(input.tags ?? []).join(' ')}`)) {
+  if (sceneMode === 'indoor' && forbiddenIndoorContent(`${name} ${indoorPromptForCheck(prompt)} ${(input.tags ?? []).join(' ')}`)) {
     throw new Error('indoor_map_code_forbidden_content');
   }
   const allowedRoles: readonly CodeAssetRole[] = sceneMode === 'indoor'

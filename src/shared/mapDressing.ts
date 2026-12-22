@@ -19,9 +19,11 @@ import { roomContainsPoint } from './roomOutline';
 import type { Vec3 } from './protocol';
 import { displayReserve } from './displayReserve';
 import { detailDistribution } from './detailDistribution';
+import { mapApproaches } from './manduckEntrances';
 import { shelterClearance } from './manduckShelter';
 
 export interface DressingPlan {
+  part?: string;
   /** Library-provided accessories supplement an already furnished display. */
   accessory?: boolean;
   hosts: string[];
@@ -186,6 +188,37 @@ function worktopSites(u: number, v: number, sign: number, draw: () => number) {
     .map(b => u >= v ? [a*sign,b] : [b,a*sign]));
 }
 
+// Named parts are in host-local metres. Keep the item upright on a real
+// face. A missing or sloping contact is never replaced by the whole AABB.
+function* partSites(g: Geometry, model: MapAsset, at: Surface, part: string | undefined,
+  [w,h,d]: Vec3, [sx,sy,sz]: Vec3, draw: () => number): Generator<Site> {
+  if (!part) return;
+  type Node = { id:string; parent?:string };
+  const nodes=(model.modelJson as {nodes?:Node[]})?.nodes;
+  if (!Array.isArray(nodes)) return;
+  // Generated groups can contain a completely different assembly, such
+  // as the next actor in a crowd. Only the named solid or its direct
+  // meshes define this socket, never a nested group's descendants.
+  const node=nodes.find(n=>n.id===part);
+  if (!node) return;
+  const direct=new Set(nodes.filter(n=>n.parent===part).map(n=>n.id));
+  const boxes=g.parts.filter(b=>b.flatBoxTop && b.nodeId && (b.nodeId===part || direct.has(b.nodeId)));
+  for (const b of shuffle(boxes,draw).slice(0,32)) {
+    const u=(width(b)*sx-w)/2;
+    const v=at==='hang' ? (height(b)*sy-h)/2 : (depth(b)*sz-d)/2;
+    if (Math.min(u,v)<-.0001) continue;
+    const x=(b.min[0]+b.max[0])/2, z=(b.min[2]+b.max[2])/2;
+    // A smaller supporting patch is already a precise socket. On a wide
+    // part the ends allow a pair to coexist with built-in decoration.
+    const side=draw()<.5 ? -1 : 1;
+    for (const offset of [0, .74*side, -.74*side]) {
+      const px=x+offset*u/sx;
+      if (at==='hang') yield {x:px,y:b.min[1]+v/sy,z:b.max[2]+d/(2*sz)};
+      else yield {x:px,y:at==='suspend'? b.min[1]-h/sy : b.max[1],z};
+    }
+  }
+}
+
 function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, lowDeck: boolean, start?: Site, stocked = false) {
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
@@ -296,6 +329,7 @@ function solver(map: EditableMap, seed: number) {
   const objects = new Map(map.objects.map((o) => [o.id, o]));
   const worlds = getObjectWorldTransforms(map);
   const blockers = new Map(getMapObjectVisualAabbs(map).map((b) => [b.objectId, b]));
+  const entries=mapApproaches(map,worlds);
   const fitsBelow = shelterClearance(map, blockers, assets, worlds);
   const frame = getMapBounds(map);
   const lanes = map.guides
@@ -365,6 +399,8 @@ function solver(map: EditableMap, seed: number) {
     const previous = old && worlds.get(old.id);
     if (old && !previous) return;
     const scale = previous?.scale[0] ?? natural;
+    const named = info.at==='mount' || info.at==='hang' || info.at==='suspend';
+    if (named && (!info.part || model.tags?.includes('wall-mounted') || model.libraryMetadata?.tags?.includes('wall-mounted'))) return;
     const crowns = info.at === 'head' ? headPatches(g, model, world.scale) : undefined;
     let sizes = !old && info.decor ? [scale, scale * 0.8, scale * 0.62] : [scale];
     if (crowns && !old && crowns.length) {
@@ -407,7 +443,8 @@ function solver(map: EditableMap, seed: number) {
             Math.min(w,d)<.02 || h<(thin ? .015 : .02)) continue;
         const dx = (Math.abs(cos) * w + Math.abs(sin) * d) / 2,
           dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
-        const candidates = crowns ? headSites(crowns, w, d, world.scale, draw)
+        const candidates = named ? partSites(g,model,info.at,info.part,[w,h,d],world.scale,draw)
+          : crowns ? headSites(crowns, w, d, world.scale, draw)
           : sites(g, info.at, [w, h, d], world, draw, lowDeck, placed[0], stocked);
         const spread =
           placed.length &&
@@ -430,7 +467,9 @@ function solver(map: EditableMap, seed: number) {
             continue;
           if (!mix.allows(host.id, item.id, x, y, z, old?.id)) continue;
           const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
-          if (info.at === 'under') {
+          if (info.at==='suspend' && y-ground<1.95) continue;
+          if (entries.some(a=>y<a.y+1.95 && y+h>a.y && Math.abs(x-a.x)<dx+a.dx && Math.abs(z-a.z)<dz+a.dz)) continue;
+          if (info.at === 'under' || (named && y-ground<1.95)) {
             const radius = Math.hypot(dx, dz);
             if (
               map.spawnPoints.some((p) => Math.abs(p[1] - y) < 1.8 && Math.hypot(x - p[0], z - p[2]) < radius + 1.1) ||
@@ -467,11 +506,11 @@ function solver(map: EditableMap, seed: number) {
             continue;
           const local: Aabb = {
             min: [s.x - w / 2 / sx, (y - oy + 0.003) / sy, s.z - d / 2 / sz],
-            max: [s.x + w / 2 / sx, (y - oy + h + 0.01) / sy, s.z + d / 2 / sz]
+            max: [s.x + w / 2 / sx, (y - oy + h + (info.at==='suspend' ? -.003 : .01)) / sy, s.z + d / 2 / sz]
           };
           if (reserved && intersects(local,reserved,.003)) continue;
           if (g.parts.some((p) => intersects(local, p))) continue;
-          const inset = info.decor && s.y > 0 ? Math.min(0.035, h * 0.08) : 0;
+          const inset = !named && info.decor && s.y > 0 ? Math.min(0.035, h * 0.08) : 0;
           const box: MapObjectAabb = {
             objectId: '',
             min: [x - dx, y - inset, z - dz],
@@ -569,7 +608,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
   // A repeated declaration offers more choices, not another fill pass.
   const unique = new Map<string, DressingPlan>();
   for (const plan of plans) {
-    const key = JSON.stringify([plan.at, !!plan.decor, !!plan.recess, [...new Set(plan.hosts)].sort()]);
+    const key = JSON.stringify([plan.at, plan.part, !!plan.decor, !!plan.recess, [...new Set(plan.hosts)].sort()]);
     const prev = unique.get(key);
     unique.set(key, prev ? { ...prev, items: [...prev.items, ...plan.items] } : plan);
   }
@@ -598,7 +637,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const ratio = (single ? .28 : plan.at === 'head' ? .36 : spacious ? .65 : .46) + .16 * draw();
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
-    const info = { at: plan.at, hosts, ...(plan.decor ? { decor: true as const } : {}) };
+    const info = { at: plan.at, ...(plan.part?{part:plan.part}:{}), hosts, ...(plan.decor ? { decor: true as const } : {}) };
     return { order, items, info, active, areas, shelves, accessory:plan.accessory, finished: 0, recess: plan.recess && plan.at === 'top' };
   });
   // A shared assortment can go on many counters. Give an equally ranked
@@ -684,7 +723,7 @@ export function shuffleDressing(map: EditableMap, seed: number) {
   const counts = new Map<string, number>();
   for (const o of map.objects) if (o.dressing && o.parentId) counts.set(o.parentId, (counts.get(o.parentId) ?? 0) + 1);
   const groups = new Map<string, { hosts: string[]; used: Set<string> }>();
-  const key = (d: DetailPlacement) => [d.at, ...d.hosts].join('|');
+  const key = (d: DetailPlacement) => JSON.stringify([d.at,d.part,...d.hosts]);
   for (const o of map.objects)
     if (o.dressing && o.parentId) {
       const k = key(o.dressing);

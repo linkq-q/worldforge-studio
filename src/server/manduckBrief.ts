@@ -108,8 +108,9 @@ export const moduleGuide = [
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[柜ID]}]。同材质同外形连用，配套椅只跟随对应桌。沿街同款摊位也这样做。不同设施则省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
   '观众组用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:模块数}。按可用宽深与实际排座尺寸定模块数，每条连座算一组。混排用 items 列同用途款式，共用 face 与过道。短台围观、互见时加 arc:true 排扇形，宽台直排，散坐交流用围桌组。目标在座区外。多排多列，前方+Z，过半空座留给变身。两边各有目标就分组指定 face。',
   '按活动选择 pattern。并排工位 aisle，围桌交流或独立组 island，靠墙收纳 wall，不规则群落 yard。仅在需要交付货物、接待顾客的交接面用 stall 配 face:客区ID，backs 在工作面后。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。组侧可用能挡视线的实心柜背、短屏风或器械形成转角空位。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
-  'api.assetSpace(库存ID) 可读模型本地范围与承载面。缺几何时按约定尺寸留位。stocked 自带陈列，合题就把它作为工作区的 host 或 backs，陈列面朝活动区并留能接近的通道，勿前后紧贴挡住后排。同款柜由工具变化疏密。新柜按用途选疏密，高格立放高物，常用物有聚有散，留完整可混入的格位。',
+  'api.assetSpace(库存ID) 可读模型本地范围与承载面。缺几何时按约定尺寸留位。按活动顺序组织设施，交接面相向，门前、上下客和操作侧连向通路。stocked 自带陈列，同款柜由工具变化疏密。按格高选竖放或叠放，留完整可混入的格位。',
   '家具定稿后声明小物 api.nest([{host:[桌ID,柜台ID],at:"top",items:[托盘ID,工具包ID,杯ID]},{host:连座ID,at:"seat",items:[随身物甲ID,随身物乙ID,随身物丙ID]}])。host 是款式ID或放置返回值，可用 zone 限区。同区全选用 {zone:"作业区ID",at:"under",items:[货筐ID,工具箱ID]}。成片同款主体共享同一候选池，给3–5款用途相容、轮廓不同的配件，兼顾大小。只给一款会稀疏点缀；无需逐件指定位置或重复ID。sets 的 goods:[商品ID,...] 可代替台面 nest。工具会成簇陈列，也会空出一端和部分同款。',
+  '不同活动选不同藏法。还能利用物体的局部，如动物背、器械托座、立面、悬梁。api.nest({host:主体ID,at:"mount",part:"节点ID",items:[配件ID]}) 在局部上承托；hang 贴在局部+Z面，suspend 挂在下方并留净高。库存用 api.assetSpace(id).parts 中实际 nodeId；新模型标 carry-mount、carry-hang 或 carry-suspend，省 part 用对应默认部位。配饰也可给单个角色，留部分同类空位。',
   '新载体 tags 加 carry-top 台面、carry-seat 座面、carry-inside 内槽或 carry-under 棚下，给对应 at 留真实水平面。可穿行建筑即使是地标也加 carry-under，给内部活动留出真实净空。用 compose 安排内部工位，under 配陈列，留中间过人。小装饰可 decor:true。车顶不放杂物。',
   '题面有成群站立的角色时，用单个或两三只一组的短模型，标 role-screen 和 standing-crowd，series:true 配 aisle 或 yard。工具会保留队形、略微错开站姿。有合适的头饰时角色另加 carry-head，留出扁平头顶并调用 api.nest({host:角色ID,at:"head",items:[配饰甲ID,配饰乙ID,配饰丙ID]})，工具只给部分角色佩戴。座椅和固定队列不标 standing-crowd。'
 ].join('\n');

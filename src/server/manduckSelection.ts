@@ -55,7 +55,10 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='
     const label = title(a);
     values.add(label);
     // Four windows must not hide every stage, counter and partition from the brief.
-    if (indoor && key==='architecture') {
+    if (indoor && key==='architecture' && assetSpatialRole(a)!=='prop' &&
+        (insideBuilding(a) || a.tags?.includes('place-structural'))) {
+      // Reserve the four examples for usable construction roles. Decorative
+      // scenery remains available by intent without displacing a real window.
       const use = [assetSpatialRole(a),a.tags?.find(t=>t.startsWith('place-')),a.tags?.includes('carry-top')].join('/');
       const prior=roomUses.get(use);
       if (!prior || label.length<prior.length || (label.length===prior.length && label<prior)) roomUses.set(use,label);
@@ -151,7 +154,7 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       if (
         (exterior(a) ? indoor : role === 'structure' && !entrance) ||
         role === 'terrain' ||
-        tags.includes('place-ceiling') ||
+        (tags.includes('place-ceiling') && !indoor) ||
         (!indoor && (tags.includes('place-wall') || insideBuilding(a)))
       )
         return [];
@@ -176,7 +179,10 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       const score = entryScore + match * 2 + (k < 0 ? 0 : 8 - k * 0.65) + (stocked ? 2 : portable ? 1 : 0) + (a.libraryMetadata?.priority ?? 0.5);
       return [{ a, role, label, group, score, match, entrance }];
     })
-    .sort((a, b) => b.score - a.score || a.a.id.localeCompare(b.a.id));
+    .sort((a, b) => b.score - a.score ||
+      // When no name matched, keep broadly reusable tools and furnishings
+      // ahead of very specific one-off variants. Never depend on pack order.
+      a.label.length - b.label.length || a.a.id.localeCompare(b.a.id));
   const counts = new Map<string, number>(),
     labels = new Set<string>();
   const selected: MapAsset[] = [];

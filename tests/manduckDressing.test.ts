@@ -106,6 +106,71 @@ function plan(
   return { hosts: map.objects.map((o) => o.id), items, at, decor };
 }
 const pose = (v: MapObject[]) => v.map((o) => [o.parentId, o.assetId, o.transform]);
+it('uses the requested part of a rotated model, keeps free copies, and preserves the attachment on save and shuffle',()=>{
+  const map=hall('fixture',6);
+  const fixture=asset('fixture',[[0,0,0,1,2,.48],[.65,2.05,0,1.1,.24,1],[0,3,0,2,.24,1.3]],['role-screen']);
+  map.assets=[...assets,fixture];
+  const hosts=map.objects.slice();
+  hosts.forEach(h=>h.transform.rotation[1]=Math.PI/2);
+  const target=(at:'mount'|'hang'|'suspend',part:string,items:string[])=>({...plan(map,at,items),part});
+  for (const [at,id,part,expected] of [
+    ['mount','a','part1',2.29],['hang','b','part0',.84],['suspend','a','part2',2.55]
+  ] as const){
+    const out=fillSurfaces(map,[target(at,part,[id])],51,12);
+    expect(out.length,at).toBeGreaterThan(0);
+    expect(out.length,at).toBeLessThan(hosts.length);
+    const saved=normalizeMap(JSON.parse(JSON.stringify({...map,objects:[...hosts,...out]})));
+    const redrawn=shuffleDressing(saved,17);
+    for(const result of [saved.objects,redrawn]){
+      expect(result.filter(o=>!o.parentId)).toEqual(saved.objects.filter(o=>!o.parentId));
+      for(const child of result.filter(o=>o.parentId)){
+        expect(child.dressing).toMatchObject({part,at});
+        expect(child.transform.position[1]).toBeCloseTo(expected,3);
+        if(at==='hang') expect(child.transform.position[2]).toBeCloseTo(.39,3);
+        if(at==='mount') expect(child.transform.position[0]).toBeGreaterThan(0);
+      }
+    }
+  }
+  expect(fillSurfaces(map,[target('mount','no-such-part',['b'])],51,10)).toHaveLength(0);
+  expect(fillSurfaces(map,[target('suspend','part1',['b'])],51,10)).toHaveLength(0);
+  expect(fillSurfaces(map,[target('hang','part1',['a'])],51,10)).toHaveLength(0);
+});
+
+it('limits a group socket to its own parts even when another assembly hangs below it in the node tree',()=>{
+  const map=hall('compound');
+  const obj=asset('compound',[[-1,.55,0,1.1,.1,1],[1,1.7,0,1.2,.14,1]]);
+  const tree=obj.modelJson as {nodes:{id:string,parent?:string}[]};
+  tree.nodes[0].parent='basket';
+  tree.nodes[1].parent='otherActor';
+  tree.nodes.push({id:'basket'},{id:'otherActor',parent:'basket'});
+  map.assets=[...assets,obj];
+  const request={...plan(map,'mount',['a']),part:'basket'};
+  for(let seed=1;seed<=12;seed++){
+    const result=fillSurfaces(map,[request],seed,3);
+    expect(result).toHaveLength(1);
+    expect(result[0].transform.position[0]).toBeLessThan(0);
+  }
+});
+
+it('binds a mount and a facade independently, without using walls or unmarked zone hosts as targets',()=>{
+  const map=hall('work',0);
+  const t=asset('frame',[[0,0,0,2,1,1.5],[0,1,-.4,2,1.4,.2]],['role-host','carry-top']);
+  map.assets=[...assets,t];
+  const levelDesign=JSON.stringify({idea:'展场',zones:[['g','陈列',[0,0,32,21],0,[10,4,0],20],['e','入口',[22,0,10,15],0,[6,3,0],12]],watch:[0,0,0],routes:[['one','fast','g','e'],['two','hide','e','g']]});
+  const code=`function plan(api){
+    api.place({assetId:"frame",position:[-8,0,3]});
+    api.nest([{host:"frame",at:"hang",part:"part1",items:["b"]},{host:"frame",at:"mount",part:"part0",items:["a"]}]);
+  }`;
+  const result=executeMapCodePlan(code,map,map.assets,{scope:'scene',mode:'final',requestMode:'generate',promptMode:'main',manduckIntent:'展场',levelDesign,legacyApis:false});
+  const children=applyMapOperations(map,result.operations).objects.filter(o=>o.dressing);
+  expect(children.map(o=>o.dressing?.part).sort()).toEqual(['part0','part1']);
+  const req={zone:'g',at:'mount' as const,part:'part0',items:['a']};
+  const hosts=[{assetId:'frame',designGroupId:'g',referenceId:'f'}];
+  const source=(id:string)=>map.assets!.find(v=>v.id===id);
+  expect(bindDressing([req],hosts,source,()=>{})).toEqual([]);
+  expect(bindDressing([{...req,host:'frame',part:''}],hosts,source,()=>{})).toEqual([]);
+});
+
 it('spaces the chosen contents across a subset, with the same placement on replay and different ones on a new draw', () => {
   const m = hall('work', 8),
     request = plan(m);

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { inspectModelSpace, modelSideRailBoxes } from '../src/shared/modelBounds';
 import { describe, it, expect } from 'vitest';
 import { MANDUCK_SCENE_LIBRARY } from '../src/shared/manduckLibrary';
@@ -12,6 +15,35 @@ import { manduckSceneLibrary } from '../src/server/manduckLibrary';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('includes approved scene pieces and can look them up by exact name in each use class',()=>{
+    const pool=assets.filter(a=>a.tags?.includes('curated12'));
+    const archive = readFileSync(new URL('../assets/manduck/curated12.json.gz', import.meta.url));
+    const { provenance } = JSON.parse(gunzipSync(archive).toString('utf8')) as {
+      provenance: Record<string, {sourceId:string}>;
+    };
+    // Approved export of 22 Dec 2026. 26 selections already existed in stock.
+    const approved = Object.values(provenance).map(row => row.sourceId).sort();
+    expect(approved).toHaveLength(629);
+    expect(createHash('sha256').update(approved.join('\n')).digest('hex')).toBe(
+      'e81f99a38e3c93f1a85605b5e560130628a80f5dd41d7dc17f02bb6e10117243');
+    const ids = new Set(assets.map(a => a.id));
+    expect(Object.keys(provenance).filter(id => !ids.has(id))).toEqual([]);
+    expect(pool).toHaveLength(603);
+    for(const a of pool){
+      expect(provenance[a.id]).toBeDefined();
+      expect(a.prompt).toBe('');
+      expect(a.libraryMetadata?.sourceSpec?.dimensions).toHaveLength(3);
+      expect(a.modelJson).toBeTruthy();
+      expect(a.colliderPlan).toBeTruthy();
+    }
+    for (const [name,indoor] of [['下客长廊',false],['提梁茶壶',true],['听书茶座',true],['双门调度室',false],
+      ['月罩吊灯',true],['续茶柜台',true]] as const) {
+      const shortlist=selectSceneAssets(assets,indoor,name);
+      expect(shortlist.filter(a=>a.tags?.includes('curated12')).some(a=>a.name===name),name).toBe(true);
+    }
+    expect(selectSceneAssets(assets,false,'月罩吊灯').some(a=>a.name==='月罩吊灯')).toBe(false);
+  });
+
   it('offers a specific performance for a matching brief, not for every venue in its family',()=>{
     const brief='{"stock":["theater"]}';
     const pair=assets.find(a=>a.name==='相声逗捧双鹅');
@@ -25,14 +57,14 @@ describe('read-only scene library', () => {
     const size:[number,number,number]=[60,13.5,28.32];
     const room=createEmptyMap('归还处','test',size,'voxel','indoor',size);
     const lamp=assets.find(a=>a.name==='声部壁灯')!;
-    const run=(label:string, width=2.8, reuse=true, enabled=true, n=1)=>{
+    const run=(label:string, width=2.8, reuse=true, enabled=true, n=1, tags=lamp.tags)=>{
       const code=`function plan(api){
         api.requireAsset({key:'lights',name:'${label}',prompt:'双管灯，黄铜框',role:'decor',
           dimensions:[${width},1.58,.46],tags:['wall-mounted','role-detail'],variants:${n}});
         const f=api.wallFrame('north',2,2,.03);
         api.place({assetId:api.asset('lights'),position:f.point,facing:{direction:f.inward}});
       }`;
-      return generateMapCodeSuggestion('归还处',room,[{...lamp,libraryMetadata:{...lamp.libraryMetadata!,enabled}}],{
+      return generateMapCodeSuggestion('归还处',room,[{...lamp,tags,libraryMetadata:{...lamp.libraryMetadata!,enabled}}],{
         gameplayProfile:'manduck',promptMode:'main',scope:'scene',revisionMode:'first-pass',maxNewAssets:0,minNewAssets:0,
         reuseExistingAssets:reuse,levelDesign:'制作单件',approvedCode:code,
         createAsset:async()=>{throw new Error('unexpected paid request')},
@@ -41,6 +73,8 @@ describe('read-only scene library', () => {
     };
     const placed=await run('声部壁灯');
     expect(placed.generatedAssets).toHaveLength(0);
+    const tagged=await run('声部壁灯',2.8,true,true,1,[...lamp.tags!,'use-wall','finish-voxel']);
+    expect(tagged.operations.some(o=>o.type==='object.add'&&o.object.assetId===lamp.id)).toBe(true);
     expect(placed.operations.some(o=>o.type==='object.add'&&o.object.assetId===lamp.id)).toBe(true);
     expect(placed.diagnostics?.some(d=>d.message.includes('同名同尺寸'))).toBe(true);
     for(const p of [run('华丽声部壁灯'),run('声部壁灯',6),run('声部壁灯',2.8,false),

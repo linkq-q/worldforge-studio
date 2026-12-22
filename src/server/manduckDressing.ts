@@ -17,16 +17,21 @@ export interface NestRequest {
   host?: string;
   items: string[];
   at?: Slot;
+  part?: string;
   zone?: string;
   decor?: boolean;
 }
 
-const slots: Slot[] = ['top', 'seat', 'inside', 'under', 'head'];
+const contacts:Slot[] = ['mount','hang','suspend'];
+const slots: Slot[] = ['top', 'seat', 'inside', 'under', 'head', ...contacts];
 
 export function carrierModelHint(tags: readonly string[]) {
   const supports = slots.filter((k) => tags.includes('carry-' + k));
   if (!supports.length) return '';
   const details = {
+    mount: 'a clear horizontal box on the functional part, node ID mount_1',
+    hang: 'a clear front-facing (+Z) vertical box panel, node ID hang_1',
+    suspend: 'a high crosspiece with a flat underside, node ID suspend_1, clear below the hanging object',
     top: 'a broad horizontal box worktop',
     seat: 'exposed box seat pads near sitting height',
     head: 'a bare box head per figure, named head_1, head_2 etc. No hats, crests or hair on top',
@@ -50,6 +55,7 @@ export function surfaceFor(model: Source, at?: Slot): Slot | undefined {
   const tags = [...(model.tags ?? []), ...(model.libraryMetadata?.tags ?? [])];
   if (tags.includes('wall-mounted') || tags.includes('no-carry') || vehicle(model.name)) return;
   const offered = slots.filter((k) => tags.includes('carry-' + k));
+  if (at && contacts.includes(at)) return at;
   if (at === 'head' && !offered.includes('head')) return;
   // A single seat can also offer an inset and an upper ledge. Keep the
   // planner's seated-height constraint and verify the physical pad below.
@@ -88,12 +94,16 @@ export function bindDressing(
       if (!req.host && ![...(src?.tags ?? []), ...(src?.libraryMetadata?.tags ?? [])].includes('carry-' + req.at)) continue;
       const at = src && surfaceFor(src, req.at);
       if (!at) continue;
+      const part=contacts.includes(at) ? (req.part===undefined ? at+'_1' :
+        typeof req.part==='string' && req.part.length<=96 ? req.part.trim() : '') : undefined;
+      if (part==='') continue;
       const items = req.items.filter((id) => id !== p.assetId && model(id));
       if (!items.length) continue;
       const key = JSON.stringify([
         p.assetId,
         p.designGroupId,
         at,
+        part,
         !!req.decor,
         req.host === p.referenceId ? p.referenceId : ''
       ]);
@@ -101,7 +111,7 @@ export function bindDressing(
       // One suggested model, never a whole zone or an instance picked by hand.
       const recess = flexibleTops && at === 'top' && req.host === p.assetId &&
         tags.includes('carry-top') && tags.includes('carry-inside');
-      const group: DressingPlan = plans.get(key) ?? { at, hosts: [], items: [], decor: req.decor, recess };
+      const group: DressingPlan = plans.get(key) ?? { at, ...(part?{part}:{}), hosts: [], items: [], decor: req.decor, recess };
       if (!recess) group.recess = false;
       if (!group.hosts.includes(p.referenceId) && group.hosts.length < 64) group.hosts.push(p.referenceId);
       group.items = [...new Set([...group.items, ...items])].slice(0, 8);

@@ -14,6 +14,7 @@ import { terrainSlopeDegrees } from './mapTerrainAnalysis';
 import { modelSideRailBoxes } from './modelBounds';
 import { buildTerraceMesh, isTerraceTerrain } from './terrainTerrace';
 import { MANDUCK_STANDING } from './manduckGameplay';
+import { mapApproaches } from './manduckEntrances';
 import type { ManduckPlan, ManduckZone } from './manduckPlan';
 import type { Vec3 } from './protocol';
 import { roomContainsPoint } from './roomOutline';
@@ -41,6 +42,8 @@ export interface ManduckCirculation {
   watch: { at: Vec3; valid: boolean; reason?: string };
   routes: Trace[];
   ignoredRoutes?: string[];
+  /** Clear approach strips only. A raised sill may still require a jump. */
+  approaches?: {id:string; at:Vec3; sill:number; open:boolean; blocker?:string}[];
   comparisons: { fast: string; hide: string; sameEnds: boolean; inverted?: boolean }[];
 }
 
@@ -145,7 +148,7 @@ export function buildManduckProbe(map: EditableMap, boxes: WalkObstacle[], wet: 
     Math.abs(z) > depth / 2 - radius ||
     !!(room && !roomContainsPoint(room, x, z, radius)) ||
     !isPointInsidePlayableArea(map.layout, map.box.size, x, z);
-  function probe(x: number, z: number) {
+  function probe(x: number, z: number, exteriorOf?:string) {
     const ground = room?.position[1] ?? sampleTerrainHeight(map, x, z);
     let reason = '缺少落脚面',
       objectId: string | undefined;
@@ -168,6 +171,9 @@ export function buildManduckProbe(map: EditableMap, boxes: WalkObstacle[], wet: 
     if (!wet(x, z)) tops.push({ y: ground, stair: false, flight: false });
     else reason = '水面缺少桥面';
     for (const b of tile) {
+      // Door probes are entirely outside this facade in local coordinates.
+      // A rotated object's coarse world AABB can extend into its own lane.
+      if (exteriorOf && b.objectId===exteriorOf) continue;
       const dx = Math.max(0, b.min[0] - x, x - b.max[0]),
         dz = Math.max(0, b.min[2] - z, z - b.max[2]);
       if (dx * dx + dz * dz >= clearance ** 2) continue;
@@ -334,6 +340,18 @@ export function measureManduckCirculation(
   const geometry = withWalkGeometry(map, boxes);
   const { probe, outside } = buildManduckProbe(map, geometry, wet);
   const { probe: interior } = buildManduckProbe(map, geometry, wet, 0.03);
+  const approaches = mapApproaches(map).map(lane=>{
+    const {x,z,nx,nz,y,half,sill,id}=lane;
+    let blocker:string|undefined;
+    const gap=Math.max(0,half-radius-.1);
+    const open=[0,-gap,gap].some(u=>[-.45,0,.45].every(v=>{
+      const test=probe(x+nx*v-nz*u,z+nz*v+nx*u,id);
+      if(test.layers.some(l=>Math.abs(l.y-y)<.25)) return true;
+      blocker ??= test.objectId;
+      return false;
+    }));
+    return {id,at:[round(x),round(y),round(z)] as Vec3,sill:round(sill),open,...(!open && blocker ? {blocker}:{})};
+  });
   const at = plan.watch,
     observation = probe(at[0], at[2]);
   const support = observation.layers.find((l) => Math.abs(l.y - at[1]) <= 0.1);
@@ -384,9 +402,12 @@ export function measureManduckCirculation(
         return trace;
       }
     }
-    let result = traceGuide(points, a, b, probe, interior, 0);
+    const startsAtWatch=run.kind==='cut' && valid && horizontal(trace.planned[0],at)<.01;
+    const start=startsAtWatch ? {...a,y:at[1]} : a;
+    if (startsAtWatch) trace.planned[0][1]=at[1];
+    let result = traceGuide(points, start, b, probe, interior, 0);
     if (result.issue)
-      result = traceGuide(sampleTurns(points), a, b, probe, interior, Math.min(6, Math.ceil((guide.width / 2 + radius) / 0.35)));
+      result = traceGuide(sampleTurns(points), start, b, probe, interior, Math.min(6, Math.ceil((guide.width / 2 + radius) / 0.35)));
     if (result.issue) trace.issue = result.issue;
     else {
       let cursor = 0;
@@ -434,5 +455,5 @@ export function measureManduckCirculation(
         });
       }
     }
-  return { size: [map.box.size[0], map.box.size[2]], zones, watch, routes, comparisons, ignoredRoutes: plan.ignoredRoutes };
+  return { size: [map.box.size[0], map.box.size[2]], zones, watch, routes, comparisons, approaches, ignoredRoutes: plan.ignoredRoutes };
 }

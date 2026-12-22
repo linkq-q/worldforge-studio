@@ -339,6 +339,12 @@ export function measureManduckPlan(map: EditableMap, plan: ManduckPlan, candidat
       !terrainBlocksSight(map, watch, v);
   };
   const circulation = measureManduckCirculation(map, plan, boxes, wet, isVisible);
+  const obstructions=circulation.approaches?.filter(a=>!a.open) ?? [];
+  if (obstructions.length) {
+    const label=(id:string)=>map.objects.find(o=>o.id===id)?.name ?? '场景边界';
+    for (const a of obstructions.slice(0,5)) findings.push(
+      label(a.id)+' 门前站位不足（'+a.at[0]+'，'+a.at[2]+'）'+(a.blocker?'，请核查'+label(a.blocker):'，请核查落脚面'));
+  }
   if (!circulation.watch.valid) findings.push(circulation.watch.reason + '，不比较观察点可见比例。');
   for (const [i, trace] of circulation.routes.entries()) {
     const run = plan.routes[i];
