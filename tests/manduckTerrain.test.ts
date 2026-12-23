@@ -363,6 +363,13 @@ it('preserves visible road width, district accents and separate hard and soft su
   expect(find(a.id).coating).not.toBe(find(b.id).coating);
   expect(find(b.id).coating).not.toBe(find(path.id).coating);
   expect(find(c.id).materialId).toBe('mandala-farm-earth');
+  // A raised pad elsewhere shouldn't erase the other yards or paint over a dirt walk.
+  m.terrain.heights[0]+=1;
+  const walk={...path,tags:c.tags,material:c.material};
+  m.visualSemantics.zones=[a,b,c,walk];
+  const raised=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
+  expect(raised.find(z=>z.id===a.id)?.coating).toBe(find(a.id).coating);
+  expect(raised.find(z=>z.id===walk.id)).toMatchObject({region:walk.region,material:'compacted-earth'});
 });
 
 it('closes only enclosed tapered seams and keeps intentional openings and outlines',()=>{

@@ -300,7 +300,9 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
     return {honey:'#bb9b75',cream:'#cab896',coral:'#bf8065',plum:'#a38084',
       ink:'#64818d',marine:'#6e96a9',moss:'#94a676',jade:'#6ba59c'}[color];
   };
-  const districtFloor=flat && plan && pads.length>=2 && hard.length>0 &&
+  // A local step can change elevation without changing the finish. Keep
+  // geometric seam repair flat-only, but retain paved pads on dry terraces.
+  const districtFloor=!map.waterBodies.length && plan && pads.length>=2 && hard.length>0 &&
     patches.some(z=>z.region?.kind==='path' && !stripe(z));
   const links=new Set<SceneVisualZone>();
   const result=zones.map((z):SceneVisualZone => {
@@ -322,7 +324,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
         const length=pts.slice(1).reduce((s,[x,y],i)=>s+Math.hypot(x-pts[i][0],y-pts[i][1]),0);
         const owner=([x,y]:[number,number])=>pads.find(p=>visualZoneWeight(p,x,y,.01)>.5);
         const a=owner(pts[0]), b=owner(pts[pts.length-1]);
-        if (a && b && a!==b && length<4*region.width) links.add(lane);
+        if (flat && a && b && a!==b && length<4*region.width) links.add(lane);
         return lane;
       }
       if (!striped && region.kind==='polygon')
