@@ -1,5 +1,5 @@
 import { it,expect } from 'vitest';
-import {createEmptyMap, type MapObject} from '../src/shared/map';
+import {createEmptyMap, type MapAsset, type MapObject} from '../src/shared/map';
 import { courtSport, playingCourts } from '../src/shared/playingCourts';
 
 const size:[number,number,number]=[60,13.5,28.32];
@@ -28,7 +28,7 @@ it('keeps the fixture identity and true span when a script renames a net and use
   o.assetId='net';
   o.transform.size=[1,1,1];
   o.transform.scale=[.5,1,1];
-  m.assets=[{id:'net',modelJson:{type:'lowpoly',format:2,nodes:[{id:'post',transform:{pos:[0,1,0]},mesh:{type:'box',params:{width:12.5,height:2,depth:.4}}}]}} as unknown as typeof m.assets[number]];
+  m.assets=[{id:'net',modelJson:{type:'lowpoly',format:2,nodes:[{id:'post',transform:{pos:[0,1,0]},mesh:{type:'box',params:{width:12.5,height:2,depth:.4}}}]}} as unknown as MapAsset];
   m.objects=[o];
   expect(playingCourts(m)[0]?.width).toBeCloseTo(6.1);
 });

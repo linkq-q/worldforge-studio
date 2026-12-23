@@ -41,6 +41,25 @@ it('keeps an audience on the sideline of opposed focal objects and preserves a u
   }
 });
 
+it('keeps the customer aisle open when a tall front is offered another cabinet as a companion',()=>{
+  const size:[number,number,number]=[60,14,28];
+  const map=createEmptyMap('器材室','test',size,'voxel','indoor',size);
+  const assets=[unit('host','寄存柜',3.2,1.28,1.65,['role-host']),unit('case','运动器材柜',2.4,1.35,.55,['role-screen'])];
+  const levelDesign=JSON.stringify({idea:'寄存',zones:[
+    ['a','设备间',[0,0,32,22],0,[12,6,0],22],['b','接待区',[23,0,12,20],0,[4,1,0],12]],
+    watch:[-22,0,0],routes:[['one','fast','a','b'],['two','hide','b','a']]});
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.compose([{zone:'a',pattern:'island',sets:[{host:'host',companions:['case']}],count:2}])
+  }`,map,assets,{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',manduckIntent:'寄存',levelDesign});
+  const os=applyMapOperations({...map,assets},operations).objects;
+  expect(os.some(o=>o.assetId==='host')).toBe(true);
+  expect(os.some(o=>o.assetId==='case')).toBe(true);
+  for (const h of os.filter(o=>o.assetId==='host')) for(const c of os.filter(o=>o.assetId==='case')) {
+    const x=c.transform.position[0]-h.transform.position[0],z=c.transform.position[2]-h.transform.position[2];
+    expect(Math.hypot(x,z)).toBeGreaterThanOrEqual(2.39);
+  }
+});
+
 it('limits a scattered perimeter clump including trees already placed by hand',()=>{
   const map=createEmptyMap('绿地','test',[60,14,60]);
   const zone:ManduckZone={id:'a',name:'休息区',x:-20,z:0,width:20,depth:24,y:0,target:[12,13,0],cover:.26};

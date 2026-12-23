@@ -840,7 +840,13 @@ function solveZone(
         const pairedSeat = pairedTable?.assetId===hostId && item.role==='seat' && item.hosts?.includes(hostId);
         const parallel = pairedSeat && item===longSeat && front!==undefined;
         if (parallel && Math.abs(Math.sin(yaw-front))<=Math.SQRT1_2) continue;
-        let angle = parallel ? front : inward;
+        const cabinetBench = plannedRoom && !parallel && front!==undefined && item.role==='seat' &&
+          fronts.some(f=>f.assetId===hostId && f.role==='screen' && f.dimensions[1]>=1.4);
+        // An independent bench against a solid back faces the room. Keep
+        // the cabinet front for access, and preserve genuine desk pairings.
+        const backSeat = cabinetBench && Math.cos(inward-front)>.99;
+        const flankSeat=cabinetBench && Math.abs(Math.cos(inward-front))<.01;
+        let angle = parallel || flankSeat ? front : backSeat ? (horizontal ? sign*Math.PI/2 : sign>0 ? 0 : Math.PI) : inward;
         if (front!==undefined && item.role!=='seat') {
           const onEnd = Math.abs(Math.sin(yaw-front)) > Math.SQRT1_2;
           angle = onEnd ? front : horizontal ? sign*Math.PI/2 : sign>0 ? 0 : Math.PI;
@@ -855,8 +861,24 @@ function solveZone(
         const endCase = checks?.cadence && front!==undefined && Math.abs(Math.sin(yaw-front))>Math.SQRT1_2 &&
           item.role!=='seat' && item.hosts?.includes(hostId) && fronts.some(c=>c.assetId===hostId && c.role==='seat');
         if (!parallel && overhang > (pairedSeat ? .85 : endCase ? .2 : 0)) continue;
-        let x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
-        let z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
+        // A tall working face does not function like a dining table.
+        // Keep a usable strip between it and a second case or a bench.
+        const working = !backSeat && plannedRoom && front!==undefined && Math.abs(Math.sin(yaw-front))<.01 &&
+          fronts.some(f=>f.assetId===hostId && (f.role==='screen' || f.role==='host') &&
+            (h>=1.2 && f.dimensions[1]>=1.2 || item.role==='seat' && f.dimensions[1]>=1.4));
+        const gap=working ? 1.3 : .24;
+        let x = host.x + (horizontal ? sign*(host.dx+dx+gap) : 0);
+        let z = host.z + (horizontal ? 0 : sign*(host.dz+dz+gap));
+        if (backSeat && !clear(x+(horizontal ? sign*(dx+.65) : 0),z+(horizontal ? 0 : sign*(dz+.65)),
+          .55,.55,MANDUCK_STANDING.height,'approach')) continue;
+        if (working) {
+          const cx=horizontal ? host.x+sign*(host.dx+gap/2) : host.x;
+          const cz=horizontal ? host.z : host.z+sign*(host.dz+gap/2);
+          if (!clear(cx,cz,horizontal ? gap/2 : Math.min(host.dx,dx),
+            horizontal ? Math.min(host.dz,dz) : gap/2,MANDUCK_STANDING.height,'approach')) continue;
+        }
+        if (flankSeat && !clear(x+Math.sin(angle)*((horizontal?dz:dx)+.65),
+          z+Math.cos(angle)*((horizontal?dz:dx)+.65),.55,.55,MANDUCK_STANDING.height,'approach')) continue;
         if (opening!==undefined && item.role==='seat') {
           // A chair facing the solid back cannot serve this counter.
           if (sign!==direction) continue;
