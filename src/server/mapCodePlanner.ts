@@ -1207,7 +1207,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       map.sceneMode === 'outdoor' ? 'Use api.cluster only on empty dry ground, never on platforms or ships. On raised floors use api.place with explicit [x,y,z] and terrain:false. Deck posts default to "none"; "corners" or "terrain" are opt-in. For floating venues, provide a real walkable foundation with support:"deck", posts:"none" under the spawn. Call api.spawn([x,z],yawDegrees) on a clear part of that deck, 2 m from props, edges and overlapping floors. A hull model alone is insufficient.' : ''
     ].join(' ') : '',
     designPlan ? '执行重点：除过桥等特殊动线外，使用 api.connect({id})。'+
-        (indoorRoom?'':(manduck?'connect 默认只留通行引导。确有实路才指定 surface，已有铺装和场线不重复画。':'')+'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
+        (indoorRoom?'':(manduck?'connect 默认只留通行引导。选一条符合场景的主街或步道用 surface:"paving" 或 "soil" 串起不同底色的设施区。若路线穿过专用场面，只在场外用 api.surface 铺实际路段，其余追逃线保持隐形。':'')+'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
         '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，同一功能区不要用第二轮 compose 补量。避免挤占出发点和落脚位。组团短缺时不补无关散件。' : '',
     scopePrompt,
     requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
@@ -5829,7 +5829,7 @@ function executeMapCodePlanInternal(
     operations.push(...manduckGroundBase(candidate,map.name+' '+(spatialPlan?.idea??''),
       options.preserveFinishes ? undefined : activity?.bowls,
       !options.preserveFinishes && isManduckDraft && !planningMap.visualSemantics.zones.length
-        ? options.manduckIntent : undefined, spatialPlan?.tones?.main));
+        ? options.manduckIntent : undefined, spatialPlan?.tones?.main, spatialPlan));
     if (isManduckDraft && !options.preserveFinishes && useDraftDaylight(planningMap, options.manduckIntent!)
       && !operations.some(op=>op.type==='sun.set')) operations.push({type:'map.update',outdoorDaylight:true});
   }

@@ -329,24 +329,45 @@ it('ties a marked floor, its surround and adjoining aprons together without fill
   m.visualSemantics.zones=[a,b,rim,main,mark,sub];
   const run=()=>applyMapOperations(m,manduckGroundBase(m,'',[],'室外活动区','jade')).visualSemantics.zones;
   const zones=run(), get=(id:string)=>zones.find(z=>z.id===id)!;
-  const bed=get('manduck:shared-apron');
-  expect(bed.coating).toBeTruthy();
+  expect(get('manduck:shared-apron')).toBeUndefined();
   expect(zones.filter(z=>z.coating).every(z=>z.material==='asphalt')).toBe(true);
-  expect(bed.marking).toBeUndefined();
-  expect(get(a.id).coating).toBe(bed.coating);
-  expect(get(b.id).coating).toBe(bed.coating);
   expect(get(rim.id).coating).not.toBe(get(main.id).coating);
   expect(get(sub.id).coating).not.toBe(get(rim.id).coating);
   expect(get(mark.id).marking).toBe('chalk');
   expect(get(a.id).region).toEqual(a.region);
-  const backdrop=slab('backdrop',0,15,9,'concrete');
-  m.visualSemantics.zones.push(backdrop);
-  expect(run().find(z=>z.id===backdrop.id)?.coating).toBe(bed.coating);
-  m.visualSemantics.zones.pop();
-  m.visualSemantics.zones[0]=slab('a',-13,2,9,'compacted-earth');
-  expect(run().find(z=>z.id===bed.id)).toBeUndefined();
-  m.visualSemantics.zones[0]={...a,locks:{tags:true}};
-  expect(run().find(z=>z.id===bed.id)).toBeUndefined();
+  // A tapered opening reaching the exterior is still lawn.
+  expect(zones.filter(z=>z.region).some(z=>visualZoneWeight(z,-5.4,-8,.01)>.1)).toBe(false);
+  const road={...mark,id:'code:route:walk',region:{...mark.region,width:2}};
+  m.visualSemantics.zones.push(road);
+  const next=run();
+  expect(next.find(z=>z.id===road.id)?.region).toEqual(road.region);
+  expect(next.find(z=>z.id===main.id)?.coating).toBe(get(main.id).coating);
+});
+
+it('closes only enclosed tapered seams and keeps district pigment, intentional openings and outlines',()=>{
+  const m=plain();
+  const pad=(id:string,points:[number,number][])=>({
+    id:'code:'+id,center:points[0],radius:12,intensity:1,tags:['paving' as const],
+    material:'concrete' as const,region:{kind:'polygon' as const,points}
+  });
+  const low=pad('low',[[-9,0],[9,0],[9,8],[-9,8]]);
+  const left=pad('left',[[-8,-8],[0,-8],[0,-3],[-2,0],[-8,0]]);
+  const right=pad('right',[[0,-8],[8,-8],[8,0],[0,0]]);
+  const run=()=>applyMapOperations(m,manduckGroundBase(m,'',[],'室外活动区')).visualSemantics.zones;
+  m.visualSemantics.zones=[left,right,low];
+  const seams=()=>run().filter(z=>z.id.startsWith('manduck:seam-'));
+  expect(seams()).toHaveLength(1);
+  expect(visualZoneWeight(seams()[0],-.5,-1,.01)).toBeGreaterThan(.9);
+  expect(seams()[0].radius).toBeLessThan(4);
+  const garden=pad('garden',[[-2,0],[0,-3],[0,0]]);
+  m.visualSemantics.zones.push({...garden,tags:['grass']});
+  expect(seams()).toHaveLength(0);
+  m.visualSemantics.zones=[left,{...right,locks:{tags:true}},low];
+  expect(seams()).toHaveLength(0);
+  m.visualSemantics.zones=[left,right];
+  expect(seams()).toHaveLength(0);
+  m.visualSemantics.zones=[pad('notch',[[-8,-8],[0,-8],[0,-3],[-2,-3],[-2,0],[-8,0]]),right,low];
+  expect(seams()).toHaveLength(0);
 });
 
 it('keeps joined hardstand on a multi-level site distinct from dirt even without a drawn road', () => {

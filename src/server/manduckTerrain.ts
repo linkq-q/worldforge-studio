@@ -2,6 +2,8 @@ import { waterPlanningBrief } from './manduckTerrainCheck';
 import { DEFAULT_SUN_POSITION, TERRAIN_MIN_HEIGHT, type EditableMap } from '../shared/map';
 import { MANDUCK_STANDING } from '../shared/manduckGameplay';
 import type { PropTone } from '../shared/manduckPropLook';
+import type { ManduckPlan } from '../shared/manduckPlan';
+import { pointInPolygon } from '../shared/mapLayout';
 import { canShapeManduckGround, manduckTerrainForms } from './manduckTerrainForms';
 import type { MapOperation } from '../shared/mapOperations';
 import { normalizeTerrainRegion } from '../shared/terrainGeneration';
@@ -72,7 +74,7 @@ export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan
     terrace ? `整片为 0.5 米平地时省略 api.relief。台阶地表标高是 n+0.5 米，n 可超过 2。baseY 和每个 shelf.y 上限 ${top} 米，最外沿装饰山峰也必须留 1.8 米净空。用 api.relief({baseY:0.5,shelves:[{y:${mountain.test(intent) ? 2.5 : 1.5},region:{kind:"polygon",points:[[x,z],...]}}]}) 在铺地和放置之前一次定义多块绝对标高的台地，后者覆盖前者。按用途交替宽窄落脚面和陡壁。采样格从地图最小 X/Z 起，间距 ${dx}/${dz} 米。每块内部至少容纳3个采样点，边线不计，细碎转角并入同高度主体。使用 api.environmentSample 实测起跳与落脚处。` : '',
     service ? '先按主建筑地基外沿与整组设施实际占地留平地，滑行面和进出通道贴侧边。空间窄时选同用途的小车、窄台，按真实尺度配组。' : '',
     hardscape.test(intent) ? '运动面宜用原生 concrete。mandala-alchemy-stone 是深绿色样，不适合灰色混凝土。' : '',
-    '底色由本地补齐。只给局部功能面、坡脚、岸边和道路铺装，随地形收放、相互搭接，不照搬分区矩形或整幅平行色带。'
+    '底色由本地补齐。将相关设施坐落在同一块局部铺装上，用一条可见的主路串起各区，沿边界自然接入，支路随地形收放。多块场地分别画轮廓，交接边共用折点或略搭接，给树丛和外缘留草地。不要整场满铺、照搬分区矩形或用多条追逃线涂满地面。'
   ].filter(Boolean).join(' ');
 }
 
@@ -165,33 +167,72 @@ function substrate(map: EditableMap, intent: string): { floor: string; zone: Pic
   return {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}};
 }
 
-// Close small cracks below a nearly continuous, flat paved complex. Keep
-// the original contours for editing. A gap big enough to be a separate
-// space, an authored island or a locked finish must remain untouched.
-function sharedApron(pads:SceneVisualZone[], color:string):SceneVisualZone|undefined {
-  const points=pads.flatMap(z=>z.region?.kind==='polygon' ? z.region.points : []);
-  if (pads.length<2 || !points.length) return;
-  const xs=points.map(p=>p[0]), zs=points.map(p=>p[1]);
-  const x0=Math.min(...xs), x1=Math.max(...xs), z0=Math.min(...zs), z1=Math.max(...zs);
-  const nx=Math.min(64,Math.ceil(x1-x0)), nz=Math.min(64,Math.ceil(z1-z0));
-  if (Math.min(nx,nz)<4) return;
-  const empty=new Set<number>();
-  for(let i=0;i<nx;i++) for(let j=0;j<nz;j++) {
-    const x=x0+(i+.5)*(x1-x0)/nx, z=z0+(j+.5)*(z1-z0)/nz;
-    if (pads.some(p=>visualZoneWeight(p,x,z,.001)>.1)) continue;
-    empty.add(i*nz+j);
-    if (empty.size>nx*nz*.06) return;
-    if (i>=2 && j>=2 && i<nx-1 && j<nz-1 && [0,1,2].every(di=>
-        [0,1,2].every(dj=>empty.has((i-di)*nz+j-dj)))) return;
+// Look for enclosed, tapered gaps where independently painted pads meet.
+// Flood from the outside too: a lawn connected to the perimeter is never
+// an infill candidate. Draw each repair *below* its neighbours, so their
+// actual edges, openings, colours and route strokes remain editable.
+function closePavingSeams(zones: SceneVisualZone[]) {
+  const pads=zones.filter(p=>p.region?.kind==='polygon' && p.intensity>=.99 &&
+    p.id.startsWith('code:') && (p.tags.includes('paving') || p.tags.includes('soil')));
+  const available=MAX_VISUAL_ZONES-zones.length-1;
+  if (pads.length<3 || available<=0 || zones.some(z=>Object.values(z.locks??{}).some(Boolean) ||
+      z.region?.kind!=='path' && !pads.includes(z))) return zones;
+  const plots=pads.map(p=>p.region?.kind==='polygon' ? p.region.points : []);
+  const points=plots.flat(), xs=points.map(p=>p[0]), zs=points.map(p=>p[1]);
+  const x0=Math.min(...xs), z0=Math.min(...zs), unit=.125;
+  const w=Math.ceil((Math.max(...xs)-x0)/unit), h=Math.ceil((Math.max(...zs)-z0)/unit);
+  if (!w || !h || w*h>300000) return zones;
+  const grid=new Int32Array(w*h);
+  plots.forEach((polygon,k)=>{
+    const xs=polygon.map(p=>p[0]), zs=polygon.map(p=>p[1]);
+    const x1=Math.ceil((Math.max(...xs)-x0)/unit), z1=Math.ceil((Math.max(...zs)-z0)/unit);
+    const start=Math.floor((Math.min(...xs)-x0)/unit);
+    for(let j=Math.floor((Math.min(...zs)-z0)/unit);j<z1;j++)
+      for(let i=start;i<x1;i++)
+        if(pointInPolygon(x0+(i+.5)*unit,z0+(j+.5)*unit,polygon)) grid[j*w+i]=k+1;
+  });
+  const fills:SceneVisualZone[]=[];
+  for(let k=0;k<grid.length && fills.length<available;k++){
+    if(grid[k]) continue;
+    const cells=[k], border=new Set<number>();
+    const label=-1-k;
+    grid[k]=label;
+    let left=w,right=0,top=h,bottom=0;
+    for(let q=0;q<cells.length;q++){
+      const p=cells[q], x=p%w, z=Math.floor(p/w);
+      left=Math.min(left,x);right=Math.max(right,x);
+      top=Math.min(top,z);bottom=Math.max(bottom,z);
+      for(let j=Math.max(0,z-1);j<=Math.min(z+1,h-1);j++)
+        for(let i=Math.max(0,x-1);i<=Math.min(x+1,w-1);i++){
+          const next=j*w+i, owner=grid[next];
+          if(!owner){grid[next]=label; cells.push(next);}
+          if(owner>0) border.add(owner);
+        }
+    }
+    const dx=right-left+1,dz=bottom-top+1;
+    if (!left || !top || right===w-1 || bottom===h-1 || border.size<2 ||
+        Math.max(dx,dz)*unit>4.5 || cells.length*unit*unit>6 || cells.length>=dx*dz*.85) continue;
+    // Only the measured hole may show through the underlying rectangle.
+    let safe=true;
+    for(let j=top-1;j<=bottom+1 && safe;j++) for(let i=left-1;i<=right+1;i++){
+      const v=grid[j*w+i];
+      if(v<=0 && v!==label) { safe=false; break; }
+    }
+    if(!safe) continue;
+    // Extend the underlying yard. A foreground rim must not sprout a
+    // triangular spur just because its corner touches two sides of a hole.
+    const source=pads[Math.min(...border)-1];
+    const a=x0+(left-.5)*unit, b=x0+(right+1.5)*unit, c=z0+(top-.5)*unit, d=z0+(bottom+1.5)*unit;
+    fills.push({id:'manduck:seam-'+k,center:[(a+b)/2,(c+d)/2],radius:Math.hypot(b-a,d-c)/2,
+      tags:source.tags,material:source.material,materialId:source.materialId,coating:source.coating,intensity:1,
+      region:{kind:'polygon',points:[[a,c],[b,c],[b,d],[a,d]]}});
   }
-  return {id:'manduck:shared-apron',center:[(x0+x1)/2,(z0+z1)/2],radius:Math.hypot(x1-x0,z1-z0)/2,
-    tags:['paving'],material:'asphalt',coating:color,intensity:1,
-    region:{kind:'polygon',points:[[x0,z0],[x1,z0],[x1,z1],[x0,z1]]}};
+  return [...fills,...zones];
 }
 
 // Only finish new, neutral work surfaces. User paint, terrain heights and
 // route geometry stay independent.
-function wornCourts(map: EditableMap, request: string, tone?: PropTone) {
+function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: ManduckPlan) {
   if (map.confirmedAt || map.paintStrokes.length || map.renderSchemeId ||
     snow.test(request) || sand.test(request) || eroded.test(request) ||
     /黄土|夯土|泥地|泥土|土场|土路|dirt (?:field|road|track)|水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
@@ -250,10 +291,15 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone) {
   const [main,rim,ground,secondary]=tone==='coral' ? ['#ac4943','#843833','#afab98','#949987'] :
     tone==='moss' ? ['#267959','#175745','#8da892','#6c9783'] :
     tone==='jade' ? ['#136b88','#17596a','#77a394','#598e86'] : ['#106297','#154e69','#709f9c','#4e8c8b'];
-  const unified=striped && zones.length+2<=MAX_VISUAL_ZONES &&
-    zones.every(z=>stripe(z) || coats.has(z) || work(z) && !z.materialId && !z.coating) &&
-    !/草坪|花圃|草地|泥土|土色|草皮|grass|garden/i.test(request)
-    ? sharedApron([...pads,...coats],ground) : undefined;
+  // Carry the planned accent through to the pad under the activity. Keep
+  // the field, runoff, circulation and outlying pads independent.
+  const accent=(pad:SceneVisualZone)=>{
+    const district=plan?.zones.find(z=>visualZoneWeight(pad,z.x,z.z,.01)>.5);
+    const color=district && plan?.tones?.[district.id];
+    if (!color || color===tone) return ground;
+    return {honey:'#bb9b75',cream:'#cab896',coral:'#bf8065',plum:'#a38084',
+      ink:'#64818d',marine:'#6e96a9',moss:'#94a676',jade:'#6ba59c'}[color];
+  };
   const result=zones.map((z):SceneVisualZone => {
     if (coats.has(z)) {
       return {...z,coating:main};
@@ -264,7 +310,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone) {
         !Object.values(z.locks ?? {}).some(Boolean)) return {...z,marking:'chalk'};
     if (!work(z)) return z;
     const region = z.region!;
-    if (unified && region.kind==='polygon') {
+    if (striped && region.kind==='polygon' && !z.materialId && !z.coating) {
       const enclosed=[...coats].filter(p=>p.region?.kind==='polygon' &&
         p.region.points.every(([x,y])=>visualZoneWeight(z,x,y,.02)>.1));
       // A shared substrate may also contain the entire feature. Only a
@@ -273,10 +319,11 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone) {
       const frames=inner?.kind==='polygon' && region.points.every(([x,y])=>
         inner.points.some(([a,b])=>Math.hypot(x-a,y-b)<=3.5));
       const background=enclosed.length>0 || z.tags.includes('soil') || split && !side(z);
-      const coating=frames ? rim : background ? ground : secondary;
+      const coating=frames ? rim : background ? accent(z) : secondary;
       return {...z,material:'asphalt',coating,tags:z.tags.map(t=>t==='soil'?'paving':t)};
     }
-    const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
+    // Reshaping an individual member of a compound floor can open a new seam.
+    const tidy = flat && pads.length<3 && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
     const paved = (joined || mixed) && hard.includes(z) && (!split || side(z)) || z === centre;
     const finish = z.material === 'concrete' ? 'room-floor-marine' : 'room-floor-chilli';
     const tags = z.tags.map(t => paved && t === 'soil' ? 'paving' as const : t);
@@ -284,7 +331,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone) {
       tags:tags.includes('clear') ? tags : [...tags,'clear'],
       ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
   });
-  return unified ? [unified,...result] : result;
+  return flat ? closePavingSeams(result) : result;
 }
 
 // Most hand-drawn yards have tiny accidental jogs. Keep indents, diagonal
@@ -321,11 +368,11 @@ export function useDraftDaylight(map: EditableMap, request: string) {
 // Only append to the completed first-generation operation list. Prepending a
 // zone in the visual data lets later authored finishes mask it in draw order.
 export function manduckGroundBase(map: EditableMap, theme: string,
-  bowls:readonly {center:[number,number];size:[number,number]}[]=[], request?:string, tone?:PropTone): MapOperation[] {
+  bowls:readonly {center:[number,number];size:[number,number]}[]=[], request?:string, tone?:PropTone, plan?:ManduckPlan): MapOperation[] {
   const {zones}=map.visualSemantics;
   if (map.sceneMode!=='outdoor' || map.box.colors.floor.toLowerCase()!=='#3b4741' || zones.some(z=>z.id===underlayId))
     return [];
-  const courts=request!==undefined && !bowls.length ? wornCourts(map,request,tone) : undefined;
+  const courts=request!==undefined && !bowls.length ? wornCourts(map,request,tone,plan) : undefined;
   const {floor,zone}:ReturnType<typeof substrate>=courts
     ? {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}}
     : substrate(map,theme || map.name);
