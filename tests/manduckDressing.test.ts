@@ -363,6 +363,18 @@ it('spaces the chosen contents across a subset, with the same placement on repla
     expect(isAutomaticDetail(child)).toBe(true);
   }
 });
+it('uses both real levels of stepped bench banks, leaving empty seats without decorating thin backs',()=>{
+  const m=hall('bank',4);
+  m.assets=[...assets,asset('bank',[[0,0,.45,3.5,.46,.8],[0,0,-.45,3.5,.93,.8]],['role-seat','carry-seat'])];
+  const parts=fillSurfaces(m,[plan(m,'seat')],61,20);
+  const used=new Set(parts.map(p=>p.parentId));
+  expect(used.size).toBe(3);
+  expect(parts.some(p=>p.transform.position[1]>.9)).toBe(true);
+  expect(parts.some(p=>p.transform.position[1]<.6)).toBe(true);
+  expect(parts.length).toBeGreaterThan(used.size);
+  m.assets=[...assets,asset('bank',[[0,0,.45,3.5,.46,.8],[0,0,-.45,3.5,.93,.42]],['role-seat','carry-seat'])];
+  expect(fillSurfaces(m,[plan(m,'seat')],61,20).every(p=>p.transform.position[1]<.6)).toBe(true);
+});
 it('chooses a free seat below its back, accounts for a scaled and rotated host and stays off its occupant', () => {
   const map = hall('bench');
   const host = map.objects[0];

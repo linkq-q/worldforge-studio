@@ -277,7 +277,17 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
   const fits = (p:Aabb) => {
     if (width(p) * sx < w + 0.02 || depth(p) * sz < d + 0.02) return false;
     const y = p.max[1] * sy;
-    if (at === 'seat') return y >= 0.23 && y <= 1.12 && (y <= 0.72 || y < height(bounds) * sy - 0.08);
+    if (at === 'seat') {
+      if (y<.23 || y>1.12) return false;
+      if (y<=.72 || y<height(bounds)*sy-.08) return true;
+      // A matching lower tread distinguishes a stepped bench from a backrest.
+      return carrier && width(p)*sx>=1.6 && depth(p)*sz>=.44 && surfaces.some(q=>{
+        const rise=y-q.max[1]*sy;
+        return rise>=.22 && rise<=.6 && Math.abs(width(p)-width(q))*sx<.35 &&
+          Math.abs(depth(p)-depth(q))*sz<.25 && Math.abs(p.min[0]-q.min[0])*sx<.35 &&
+          Math.abs(p.max[2]-q.min[2])*sz<.55;
+      });
+    }
     if (at === 'inside') return y > 0.015 && y < height(bounds) * sy - 0.05;
     const minTop = lowDeck ? (height(bounds)*sy<=.2 ? .025 : .2) : .28;
     return y >= minTop && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
@@ -489,10 +499,10 @@ function solver(map: EditableMap, seed: number) {
           : sites(g, info.at, [w, h, d], world, draw, carrier, placed[0], stocked);
         const spread =
           placed.length &&
-          (info.at === 'inside' ||
+          (info.at === 'inside' || info.at==='seat' ||
             (info.at === 'top' && Math.max(width(g.localBounds) * sx, depth(g.localBounds) * sz) > 6));
         const distance = (s: Site) => {
-          const newRow = info.at === 'inside' && placed.every((p) => Math.abs(p.y - s.y) * sy >= 0.35);
+          const newRow = (info.at === 'inside'||info.at==='seat') && placed.every((p) => Math.abs(p.y - s.y) * sy >= 0.35);
           return (newRow ? 10 : 0) + Math.min(...placed.map((p) => Math.hypot((p.x - s.x) * sx, (p.z - s.z) * sz)));
         };
         const allowed = spread ? [...candidates].sort((a, b) => distance(b) - distance(a)) : candidates;
@@ -676,7 +686,8 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     }
     const spacious =
       plan.at === 'under' || shelves.size > hosts.length / 2 ||
-      (plan.at === 'top' && hosts.filter((id) => areas.get(id)! >= 1.55).length > hosts.length / 2);
+      (plan.at === 'top' && hosts.filter((id) => areas.get(id)! >= 1.55).length > hosts.length / 2) ||
+      (plan.at === 'seat' && hosts.filter(id=>areas.get(id)!>=2.4).length>hosts.length/2);
     const single = items.every(id => mix.same(id, items[0]));
     const ratio = (single ? .28 : plan.at === 'head' ? .36 : spacious ? .65 : .46) + .16 * draw();
     const active =
@@ -773,7 +784,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
         else if (area >= 6) display.max = 3 + Math.floor(draw() * 3);
         else if (area >= 3) display.max = group.order.length === 1 || draw() < .8 ? 3 : 2;
         else if (area >= 1.55) display.max = 1 + Number(draw() < .75);
-      } else if (at === 'seat' && area >= 1.5) display.max = 1 + Number(draw() < 0.22);
+      } else if (at === 'seat' && area >= 1.5) display.max = area>=4 ? 2+Number(draw()<.55) : 1+Number(draw()<(area>=2.4?.65:.22));
       if (group.accessory) display.max = Math.min(2, display.max);
       // More choice should not turn an originally sparse display into a full shelf.
       if(group.alternatives)display.max=Math.min(display.max,group.items.filter(id=>!group.alternatives!.includes(id)).length);
