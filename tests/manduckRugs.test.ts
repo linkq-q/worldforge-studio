@@ -53,6 +53,17 @@ function fixture() {
   return { map, boxes, add, pick: () => manduckRugs(map, boxes) };
 }
 
+it('grounds a promised round rug among loose seats without needing a table or exhibition preset',()=>{
+  const {map,add,pick,boxes}=fixture();
+  map.lighting.indoorPreset='clean-daylight';
+  map.designSemantics.groups[0].name='围谈 · 圆毯与坐墩';
+  for(const x of [-10,-6]) add('软坐墩','a','role-seat',x,0,1,1);
+  expect(pick()[0]).toMatchObject({shape:'round',units:'m'});
+  expect(manduckRugs(map,boxes,'不要地毯')).toEqual([]);
+  map.designSemantics.groups[0].name='湿区清洗 · 圆毯';
+  expect(pick()).toEqual([]);
+});
+
 it('uses final grounded bounds and distinct groups for a large exhibit and a smaller seating island', () => {
   const { map, add, pick } = fixture();
   add('主件', 'a', 'role-anchor', -8, 0, 6, 4);

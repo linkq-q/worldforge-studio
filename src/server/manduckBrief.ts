@@ -114,7 +114,7 @@ export function activityPlan(indoor: boolean) {
 export function activityTools(theme: string, indoor: boolean) {
   const disguise=activeFloor+'先放场内互动组再布置外围。通过姿势、间距和朝向表现关系，缺少关键角色时可新建动作不同的静态造型。相邻区换藏法和轮廓，如混入同类、接在设备局部、靠墙挂、贴地或藏进开放格。关门的柜内只做自带陈列。成套主体可重复，小物跟活动走。多选池允许工具补同用途库存，指定款用单选池，留出能混入的空位。';
   const common='先用一两种主色和大轮廓认区，再用配套物交代用途。把大留白集中给确有用途的活动面，沿边接整组设施，其他区疏密交替。主通廊净宽至少2米，高柜夹道留2.4米，转角用矮件看清去向。按整套实寸和区域纵深定排数，count 是主体数上限。重复主体就选一款，内容可变，不为数量再发第二批填空或循环铺货。';
-  if (indoor) return common+disguise+' 工位按套对齐，保留每种活动的接近面。接待与展陈可由系统依据实际落点加地毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
+  if (indoor) return common+disguise+' 工位按套对齐，桌列间和两侧都能通行。背面封闭的展架靠墙摆，双面展示要留后廊。给围坐、共读等停留区留一块完整空心，工具按座位落点铺毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
   return [
     common+disguise+'室外用少量易区分的地表串联场地，主活动面、周边设施脚下和连接道路分清主次。同一用途沿用同一材质。相接的场地先铺共用底面，局部叠主次区，共边用同一组端点；草带等有意留白独立留出。',
     'api.compose 沿面成组。先画街面，再让沿街设施引用同一个 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',

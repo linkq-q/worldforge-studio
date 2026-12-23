@@ -120,7 +120,7 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[], 
       return [];
     }
     const anchor = tags.includes('role-anchor');
-    const seat = tags.includes('role-seat') || /椅|凳|沙发|chair|bench|sofa/i.test(name);
+    const seat = tags.includes('role-seat') || /椅|凳|坐墩|坐垫|阶梯座|卡座|沙发|chair|bench|sofa|pouf/i.test(name);
     const table =
       /桌|席|长案|茶几|会客|沙发|围座|吧台|table|sofa|lounge/i.test(name) &&
       /餐|饮|茶|试吃|休息|迎宾|接待|会客|围座|雅座|阅读|lounge|lobby|dining|reception/i.test(use);
@@ -207,6 +207,37 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[], 
           ? ['#25625f', '#16414c', '#e5bc7b']
           : ['#982f40', '#631f2c', '#edc47b']
     });
+  }
+  // A dry sitting circle need not include a table or a formal aisle.
+  // Keep the rug between the seats, clear of partitions and entries.
+  const promised=(name:string)=>Number(/圆毯|地毯|地垫|\brug\b/i.test(name));
+  for (const [id,group] of [...groups].sort((a,b)=>promised(b[1].name)-promised(a[1].name))) {
+    if (!group.region || runner?.zone===id ||
+        !/圆毯|地毯|地垫|静读|共读|阅读|讲故事|围坐|围谈|亲子|reading|storytelling|\brug\b/i.test(group.name) ||
+        /不铺|不要|无毯|无地毯|清洗|湿区|洗浴|厨房|诊疗|装卸/.test(group.name)) continue;
+    const members=pieces.filter(p=>p.zone===id && (p.seat || p.table));
+    if (members.length<2 || !members.some(p=>p.seat)) continue;
+    const center=hull(members.map(o=>o.box));
+    let best: {score:number; x:number; z:number; diameter:number}|undefined;
+    const anchors=members.slice(0,24);
+    for(const [i,p] of anchors.entries()) for(const q of anchors.slice(i+1)) {
+      if (gap(p,q)>6) continue;
+      const x=(p.x+q.x)/2,z=(p.z+q.z)/2;
+      for (const diameter of [6.4,5.2,4.2,3.4,2.8]) {
+        const r={x,z,w:diameter,d:diameter,round:true};
+        if (!fits(group.region,r) || !roomContainsPoint(room,x,z,diameter/2+.3) ||
+          blocked.some(o=>clearance(r,o)<.22) ||
+          pieces.some(o=>clearance(r,o)<.1 && !members.includes(o))) continue;
+        const close=members.filter(o=>clearance(r,o)<.8).length;
+        if (close<2) continue;
+        const score=close+diameter*.45-Math.hypot(x-center.x,z-center.z)*.32;
+        if(!best || score>best.score) best={score,x,z,diameter};
+        break;
+      }
+    }
+    if(best) return [...ribbon,{id:'circle',units:'m',pattern:'blossom',shape:'round',layer:ribbon.length,
+      seed:map.seed>>>0,rotation:0,center:[(best.x-cx)*2/width,(best.z-cz)*2/depth],
+      size:[best.diameter,best.diameter],palette:['#a44837','#d48a4d','#f8d69a']}];
   }
   if (preset !== 'gallery' && preset !== 'warm-workshop') return ribbon;
   const choices: Choice[] = [];
