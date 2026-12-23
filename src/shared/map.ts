@@ -256,6 +256,7 @@ export interface DetailPlacement {
 }
 
 export interface MapObject {
+  courtSport?: import('./playingCourts').CourtSport;
   propLook?: PropLook;
   dressing?: DetailPlacement;
   cableRole?: 'suspended-line';
@@ -1968,6 +1969,7 @@ function normalizeObject(input: Partial<MapObject>): MapObject {
     roomOpeningId: typeof input.roomOpeningId === 'string' && input.roomOpeningId.trim()
       ? input.roomOpeningId.trim().slice(0, 80)
       : undefined,
+    ...(['volleyball','badminton','basketball','football'].includes(input.courtSport ?? '') ? {courtSport:input.courtSport} : {}),
     behavior: normalizeObjectBehavior(input.behavior),
     generation: normalizeGenerationOwner(input.generation),
     designGroupId: typeof input.designGroupId === 'string' && input.designGroupId.trim()

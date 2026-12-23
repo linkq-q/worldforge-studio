@@ -54,6 +54,8 @@ import { counterOpening, furnishDisplays } from './manduckDisplays';
 import { fixtureCount } from './manduckLibrary';
 import { choosePropLooks } from '../shared/manduckPropLook';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
+import { serviceStreets } from './manduckStreets';
+import { courtSport } from '../shared/playingCourts';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
@@ -1207,7 +1209,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       map.sceneMode === 'outdoor' ? 'Use api.cluster only on empty dry ground, never on platforms or ships. On raised floors use api.place with explicit [x,y,z] and terrain:false. Deck posts default to "none"; "corners" or "terrain" are opt-in. For floating venues, provide a real walkable foundation with support:"deck", posts:"none" under the spawn. Call api.spawn([x,z],yawDegrees) on a clear part of that deck, 2 m from props, edges and overlapping floors. A hull model alone is insufficient.' : ''
     ].join(' ') : '',
     designPlan ? '执行重点：除过桥等特殊动线外，使用 api.connect({id})。'+
-        (indoorRoom?'':(manduck?'connect 默认只留通行引导。选一条符合场景的主街或步道用 surface:"paving" 或 "soil" 串起不同底色的设施区。若路线穿过专用场面，只在场外用 api.surface 铺实际路段，其余追逃线保持隐形。':'')+'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
+        (indoorRoom?'':(manduck?'connect 默认只留通行引导。用可见路网组织室外设施。多处客流用主街与相交的支街或回路，按服务面连接，surface:"soil"。安静自然区才用单径。若路线穿过专用场面，只在场外用 api.surface 铺实际路段，其余追逃线保持隐形。':'')+'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
         '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，同一功能区不要用第二轮 compose 补量。避免挤占出发点和落脚位。组团短缺时不补无关散件。' : '',
     scopePrompt,
     requestMode === 'refine' && options.scope === 'scene' && !options.targetRegionId && !options.targetVisualZoneId
@@ -4083,6 +4085,15 @@ function executeMapCodePlanInternal(
       // Up to six activity zones may each need separate working sets.
       const limit = isManduckDraft ? Math.max(0,Math.min(24,MAX_SPATIAL_QUERIES-spatialQueryCount)) : 10;
       const batch = groups.slice(0,limit);
+      if (isManduckDraft && !indoorRoom && spatialPlan && !map.objects.length && !options.preserveFinishes &&
+          !options.preserveHeading && !spatialPlan.clear?.length &&
+          !/只留一条|只有一条|单一路|单一主路|无支路|无路|不铺路|single (road|path)/i.test(options.manduckIntent!) &&
+          !currentEnvironmentMap().visualSemantics.zones.some(z=>z.id.startsWith('code:crosswalk-'))) {
+        const branches=serviceStreets(currentEnvironmentMap(),spatialPlan.zones,batch,floorReservations().occupied);
+        branches.forEach(({points,width},i)=>api.surface({id:'crosswalk-'+i,surface:'soil',
+          material:'compacted-earth',region:{kind:'path',points,width}}));
+        if(branches.length) recordGenerationTrace('map.service-streets',{branches});
+      }
       if (isManduckDraft && groups.length > limit) reportIssue({
         key:'compose:capacity:'+spatialQueryCount,code:'scene.object-budget',repaired:false,
         message:'本批共 '+groups.length+' 组，受组数或空间查询上限影响，末尾 '+(groups.length-limit)+' 组未执行。'
@@ -5784,6 +5795,12 @@ function executeMapCodePlanInternal(
       object = placementObject(placement, objectId, terrainMap, map.sceneMode);
     }
     const operation = { type: 'object.add', object } satisfies Extract<MapOperation, { type: 'object.add' }>;
+    if (isManduckDraft && !map.objects.length && !options.preserveFinishes && !placement.attachment &&
+        !/不画线|无标线|不要标线|no (?:court )?(?:lines|markings)/i.test(options.manduckIntent!)) {
+      const source=placement.assetId ? assetById.get(placement.assetId) : undefined;
+      const sport=courtSport(object.name ?? source?.name ?? '',source?.prompt ?? '',map.name+' '+options.manduckIntent);
+      if (sport) object.courtSport=sport;
+    }
     objectOperations.push(operation);
     objectIdByReference.set(placement.referenceId, objectId);
     if (placement.fitToDimensions && placement.assetId) fitToDimensionsObjectIds.add(objectId);

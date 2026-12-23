@@ -56,6 +56,20 @@ export const planShape = [
 
 export function briefForLayout(plan: ManduckPlan, size: Vec3) {
   const notes: string[] = [];
+  // A cheap, shared frame of reference before the one-shot script. This is
+  // a sample of the brief's extents, not a claim about built or walkable space.
+  if (plan.zones.length > 1 && plan.zones.length <= 26) {
+    const key = (i:number) => String.fromCharCode(65+i);
+    const rows = Math.max(5,Math.min(11,Math.round(11*size[2]/size[0])));
+    const grid = Array.from({length:rows},(_,j)=>Array.from({length:11},(_,i)=>{
+      const x=((i+.5)/11-.5)*size[0], z=((j+.5)/rows-.5)*size[2];
+      const hits=plan.zones.flatMap((a,k)=>Math.abs(x-a.x)<=a.width/2 && Math.abs(z-a.z)<=a.depth/2 ? [key(k)] : []);
+      return hits.length>1 ? '+' : hits[0] ?? '.';
+    }).join('')).join('/');
+    notes.push('分区俯视粗采样，左上为−X−Z，/换行，+重叠，.未划区 '+grid+' '+
+      plan.zones.map((z,i)=>key(i)+'='+z.id+(plan.clear?.includes(z.id)?'(留白)':'')).join(' ')+
+      '。跨区一起看，入口相接，活动可向内展开；以实际尺寸和净空为准');
+  }
   // Before terrain exists this is an extent warning, never a request to fill water or protected space.
   const uncovered = new Array<number>(4).fill(0);
   for (let i=0;i<20;i++) for (let j=0;j<20;j++) {
@@ -102,22 +116,25 @@ export function activityPlan(indoor: boolean) {
   return [...common, ...(indoor ? [
     '墙饰呼应相邻活动。宽柜、长桌可与较小的同类成组。只有题面强调巨大主体才为它留足空间，用 api.place 的 dimensions 等比放大，脚边可近身。普通家具保持原尺度，配套分别放置。',
     '先定各活动的宽深，再用合题的方式连接它们。入场与重逢处由用途决定，快慢线可构成局部回路，其他区有自己的出入口，避免默认从最左走到最右。组内对齐，组间可转向。用 links 描述共边的隔断或开口，不能塞住门窗。',
-    '参考工坊，全厅底层陈设投影约占12–18%，按区分配。有成套作业或陈列的繁忙区可达20–25%，过渡区更疏，主要设施的尺度、数量要能支撑分区。不要沿每面墙排满或压住厅心天光。按题材用地毯标出一两块接待、展陈或休息区，湿区和炉边留素地。灯光有明确来源。',
+    '参考工坊，全厅底层陈设投影约占12–18%，按区分配。有成套作业或陈列的繁忙区可达20–25%，过渡区更疏，主要设施的尺度、数量要能支撑分区。把一个有用途的宽面活动组放进厅内，绕它分流。主通道过活动组侧面，避免所有通路都把各区中心切碎。按题材用地毯标出一两块接待、展陈或休息区，湿区和炉边留素地。灯光有明确来源。',
     '默认单层。只有需要独立活动的侧厅才设局部夹层，给出楼上实际工位与用途，不能只放一块空观景板或复制一楼。尽量靠墙并与下方同区，检查上下净高。上层须有工位纵深、落脚点和俯瞰对象，工具能让L形或U形工作翼露出中庭。从下层通向二楼要有一架宽楼梯，楼板一侧朝向开敞空间，预留约4米宽、层高1.7倍的进深及两端转身位，避开主角和主通道。'
   ] : [
-    '先想玩家平视从哪里看到地标，飞起后靠什么轮廓认区。分区框只限定活动范围。长条地形按用途局部收放，别用等宽带对半切图。沿街有门面和背场，沿岸或坡肩疏密成团。相邻分区共享交接设施，不刷分区底色，不把边界围成一圈摊位。墙内保留可绕行边距。中间分岔附近留能近身断视的中件，运动场和水面留给活动。',
+    '先想象一张俯视草图，按活动选择路网形态。多个服务区规划纵横街市或支路回环，让成排设施都有街面。自然场地沿采集、歇脚与交付串成步道，在内场同样分配遮荫树群。先想玩家平视从哪里看到地标，飞起后靠什么轮廓认区。分区框只限定活动范围。长条地形按用途局部收放，别用等宽带对半切图。沿街有门面和背场，沿岸或坡肩疏密成团。相邻分区共享交接设施，不刷分区底色，不把边界围成一圈摊位。墙内保留可绕行边距。中间分岔附近留能近身断视的中件，运动场和水面留给活动。',
     '室外先扣掉水面、雪坡、碗池、通道和陡坡。普通繁忙区设施占可用干地约23–32%，田垄可更紧凑，安静区更疏。60×60常规建成场景参考实装农庄的七件大件。在不同区搭配宽面主体，题材有棚或内院时优先让人能进去，宽棚或建筑可8–12米宽、5–8米深，留出入口和棚内可用空间，细高物不抵占地。无大件的繁忙区可参考中件约占总件数的 38–45%，按实占面积调整。小件依附用途，保留整组之间的空隙。',
     '按活动定地形。推车、装卸、排队、连续服务的相邻区和共享通路尽量同层，平地用棚、建筑和实背陈列产生层次。适合起伏时设计有活动的高低场地、落脚与回接。缆车沿同坡连接两站。'
   ])].join('\n');
 }
 
 export function activityTools(theme: string, indoor: boolean) {
-  const disguise=activeFloor+'先放场内互动组再布置外围。通过姿势、间距和朝向表现关系，缺少关键角色时可新建动作不同的静态造型。相邻区换藏法和轮廓，如混入同类、接在设备局部、靠墙挂、贴地或藏进开放格。关门的柜内只做自带陈列。成套主体可重复，小物跟活动走。多选池允许工具补同用途库存，指定款用单选池，留出能混入的空位。';
+  const sports=/羽毛球|排球|篮球|足球|badminton|volleyball|basketball|football|soccer/i.test(theme)
+    ? '场线根据球网或正对的两座球架、两座球门自动绘制。球网做成独立横向模型，长边沿局部 X，放在场地正中。羽毛球场约6.1×13.4米，排球场约9×18米。保留两边活动纵深与场边缓冲，器材和观众在边线外。'
+    : '';
+  const disguise=activeFloor+sports+'先放场内互动组再布置外围。通过姿势、间距和朝向表现关系，缺少关键角色时可新建动作不同的静态造型。相邻区换藏法和轮廓，如混入同类、接在设备局部、靠墙挂、贴地或藏进开放格。关门的柜内只做自带陈列。成套主体可重复，小物跟活动走。多选池允许工具补同用途库存，指定款用单选池，留出能混入的空位。';
   const common='先用一两种主色和大轮廓认区，每区先放一组最能认出用途的设施，视觉中心可分散。通道两边的组共用一个朝向依据。弧排只给面向同一表演或讲解焦点的观众，朝向长活动带的座位沿侧边成短排，休息位跟桌、棚或视野配套。把大留白集中给确有用途的活动面，沿边接整组设施，其他区疏密交替。主通廊净宽至少2米，高柜夹道留2.4米，转角用矮件看清去向。按整套实寸和区域纵深定排数，count 是主体数上限。重复主体就选一款，内容可变，不为数量再发第二批填空或循环铺货。';
-  if (indoor) return common+disguise+' 工位按套对齐，桌列间和两侧都能通行。背面封闭的展架靠墙摆，双面展示要留后廊。给围坐、共读等停留区留一块完整空心，工具按座位落点铺毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
+  if (indoor) return common+disguise+' 室内优先在腹地安排有轮廓的工作岛、展台或互动组，过道从侧边穿行。工位按套对齐，桌列间和两侧都能通行。背面封闭的展架靠墙摆，双面展示要留后廊。给围坐、共读等停留区留一块完整空心，工具按座位落点铺毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
   return [
-    common+disguise+'室外用草地做连续底色。设施脚下铺局部活动面，留成片可用的绿地伸入场内。道路接向铺地的入口，同侧摊位共用街面和退距。通行和活动分用一到两种铺装，主路从入口经多个活动面抵达目的地，可缓弯，末端接入场地边缘。紧邻地块直接共边，不用短线搭桥。分区靠错落的大中型设施识别，每个主要活动有一组成套大轮廓，树篱和零散小件只作陪衬。沿途检查各区可用座面、桌面和棚下，给相关物件声明 nest，留部分空位。',
-    'api.compose 沿面成组。先画街面，再让沿街设施引用同一个 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',
+    common+disguise+'室外用草地做连续底色。设施脚下铺局部活动面，留成片可用的绿地伸入场内。道路接向铺地的入口，同侧摊位共用街面和退距。通行和活动分用一到两种铺装，先沿客流画通路，再把服务面朝街打开。多处目的地安排相交的横街或从另一侧绕回的支路，沿路连续，路网留出不同宽深的院落。紧邻地块直接共边，不用短线搭桥。分区靠错落的大中型设施识别，每个主要活动有一组成套大轮廓，树篱和零散小件只作陪衬。沿途检查各区可用座面、桌面和棚下，给相关物件声明 nest，留部分空位。',
+    'api.compose 沿面成组。先画街面，再让各排临街设施引用各自路段的 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',
     '需要连续阵列的同类单元用 {zone,pattern:"field",items:[可重复单元ID,变体ID],count:数量}，只用标了 repeatable 的单元，每排同款、排间换款留通道。田畦等用完整单元。成套家具用 island 或 aisle，棚下长椅用 island 配 series 和 signature，正面朝候用空间。货物随载体用 sets:[{host,goods:[物品ID]}]，避免给空架与内容物分别占地。车辆、工具车、售卖点不混入阵列。',
     '按用途选秩序。设施围绕服务点组合；天然植被用 {zone,pattern:"grove",items:[单树ID,另一树ID,灌木ID],count:5} 在区内疏散，沿线林带加 along:"已画的路径、河道或活动道ID"。把天然树群分配到场内可用草地和外围不同分区，先给内部停留点遮荫，再点缀转角。行道树或整齐种植才用 field。树用独立树干，树冠宽约2–3米，净干约1米，不带共用底板，树丛和成排作物可标 repeatable。',
     /滑雪|雪道|雪场|ski\b|snowboard/i.test(theme) ? '主坡先分宽缓与技术道。各条活动道声明不同的 id 和 ski。沿道用 grove 分片布置覆雪松，旗门只用 api.gates，索道和补给站单独布置，不在滑行面刷硬边条带。' : '',
@@ -131,7 +148,7 @@ export const moduleGuide = [
   '一次编排多个活动区（有夹层时先按区标高铺板） api.compose([{zone:"区ID",pattern,items:[主体资产ID,...],companions:[座椅或矮箱ID,...],count:主体数},...])。给 zone 和 items 或 sets。返回已放主体与配套物ID数组，可能为空。一批内交齐每个活动的备选。只在区内挑位置和朝向，可省次件，缺口不硬填。不要用一堆手写坐标覆盖已成组的地方。',
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[薄隔断ID]}]。每工位按主体和背板中较宽者留位，宽柜跨多组时单独沿墙摆。backs 只遮背面，需要包围的隔间优先用带侧板的成套单元。不同设施省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
   '观众组用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:模块数}。按可用宽深与实际排座尺寸定模块数，每条连座算一组。混排用 items 列同用途款式，共用 face 与过道。短台围观、互见时加 arc:true 排扇形，宽台直排，散坐交流用围桌组。目标在座区外。多排多列，前方+Z，过半空座留给变身。两边各有目标就分组指定 face。',
-  '按活动选择 pattern。并排工位 aisle，围桌交流或独立组 island，靠墙收纳 wall，不规则群落 yard。仅在需要交付货物、接待顾客的交接面用 stall 配 face:客区ID，backs 在工作面后。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。组侧可用能挡视线的实心柜背、短屏风或器械形成转角空位。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
+  '按活动选择 pattern。并排工位 aisle，围桌交流或独立组 island，靠墙收纳 wall，不规则群落 yard。临街先选 street，室内或内院交付货物、接待顾客的交接面用 stall 配 face:客区ID，backs 在工作面后。中型主体占地4至不足25㎡，大件按区预算 ≥25㎡，薄高柜作 backs，companions 限地面配套。组侧可用能挡视线的实心柜背、短屏风或器械形成转角空位。新模型 tags 标 role-anchor 地标单放、role-screen 遮挡、role-host 载体、role-seat 座位、role-detail 装饰或 role-prop 其他。稀有物加 rare。普通家具勿标 kit-*。',
   'api.assetSpace(库存ID) 可读模型本地范围与承载面。缺几何时按约定尺寸留位。按活动顺序组织设施，交接面相向，门前、上下客和操作侧连向通路。stocked 自带陈列，同款柜由工具变化疏密。按格高选竖放或叠放，留完整可混入的格位。',
   '家具定稿后声明小物 api.nest([{host:[桌ID,柜台ID],at:"top",items:[托盘ID,工具包ID,杯ID]},{host:连座ID,at:"seat",items:[随身物甲ID,随身物乙ID,随身物丙ID]}])。host 是款式ID或放置返回值，可用 zone 限区。同区全选用 {zone:"作业区ID",at:"under",items:[货筐ID,工具箱ID]}。成片同款主体共享同一候选池，给3–5款用途相容、轮廓不同的配件，兼顾大小。只给一款会稀疏点缀；无需逐件指定位置或重复ID。sets 的 goods:[商品ID,...] 可代替台面 nest。工具会成簇陈列，也会空出一端和部分同款。',
   '不同活动选不同藏法。还能利用物体的局部，如动物背、器械托座、立面、悬梁。api.nest({host:主体ID,at:"mount",part:"节点ID",items:[配件ID]}) 在局部上承托；hang 贴在局部+Z面，suspend 挂在下方并留净高。库存用 api.assetSpace(id).parts 中实际 nodeId；新模型标 carry-mount、carry-hang 或 carry-suspend，省 part 用对应默认部位。配饰也可给单个角色，留部分同类空位。',

@@ -33,6 +33,10 @@ it('runs named indoor routes on the room floor, without terrain painting',()=>{
 });
 it('keeps hard references, warns about missing partners, and selects compact task knowledge',()=>{
   const plan=parseManduckPlan(levelDesign)!;
+  const layout=briefForLayout(plan,[26,9,22]);
+  expect(layout).toContain('分区俯视');
+  expect(layout).toContain('A=start');
+  expect(layout).toContain('D=void(留白)');
   expect(plan.clear).toEqual(['void']);
   expect(plan.routes[1].via).toEqual(['wing']);
   expect(parseManduckPlan(levelDesign.replace('["wing"]','["bad"]'))).toBeUndefined();

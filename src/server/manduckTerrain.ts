@@ -74,7 +74,7 @@ export function manduckTerrainBrief(map: EditableMap, theme: string, stage:'plan
     terrace ? `整片为 0.5 米平地时省略 api.relief。台阶地表标高是 n+0.5 米，n 可超过 2。baseY 和每个 shelf.y 上限 ${top} 米，最外沿装饰山峰也必须留 1.8 米净空。用 api.relief({baseY:0.5,shelves:[{y:${mountain.test(intent) ? 2.5 : 1.5},region:{kind:"polygon",points:[[x,z],...]}}]}) 在铺地和放置之前一次定义多块绝对标高的台地，后者覆盖前者。按用途交替宽窄落脚面和陡壁。采样格从地图最小 X/Z 起，间距 ${dx}/${dz} 米。每块内部至少容纳3个采样点，边线不计，细碎转角并入同高度主体。使用 api.environmentSample 实测起跳与落脚处。` : '',
     service ? '先按主建筑地基外沿与整组设施实际占地留平地，滑行面和进出通道贴侧边。空间窄时选同用途的小车、窄台，按真实尺度配组。' : '',
     hardscape.test(intent) ? '运动面宜用原生 concrete。mandala-alchemy-stone 是深绿色样，不适合灰色混凝土。' : '',
-    '底色由本地补齐。将相关设施坐落在同一块局部铺装上，用一条可见的主路串起各区，沿边界自然接入，支路随地形收放。多块场地分别画轮廓，交接边共用折点或略搭接，给树丛和外缘留草地。不要整场满铺、照搬分区矩形或用多条追逃线涂满地面。'
+    '底色由本地补齐。将相关设施坐落在同一块局部铺装上，用接成网的主次道路串起分散的目的地，岔口通向侧区的真实入口；集中在一处才用一条路。多块场地分别画轮廓，交接边共用折点或略搭接，给树丛和外缘留草地。不要整场满铺、照搬分区矩形或用多条追逃线涂满地面。'
   ].filter(Boolean).join(' ');
 }
 

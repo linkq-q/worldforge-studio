@@ -52,7 +52,8 @@ export const furnishOutdoorZone: typeof furnishZone = (...args) => {
   const arrange = (offset: number, order = items) => {
     const boxes = [...occupied], work: FloorBox[] = [], notes: string[] = [];
     const sites = furnishZone({...map,seed:map.seed+offset}, zone, order, boxes, pattern,
-      requested, existing, spawn, maxBackings, b=>work.push(b), s=>notes.push(s), checks);
+      requested, existing, spawn, maxBackings, b=>work.push(b), s=>notes.push(s), pattern==='street' && checks && offset
+        ? {...checks,streetPhase:offset===89 ? -.25 : .25} : checks);
     const hosts = sites.filter(primary);
     const kinds = new Set(hosts.map(s=>s.assetId));
     const signatures = hosts.filter(s=>fronts.get(s.assetId)?.signature);

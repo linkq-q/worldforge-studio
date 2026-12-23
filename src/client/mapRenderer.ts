@@ -3,6 +3,8 @@ import { structureMesh, structureTile } from './structureSurface';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
 import { rugDimensions } from '../shared/rugDesign';
 import { loomTexture } from './rugLoom';
+import { playingCourts } from '../shared/playingCourts';
+import { playingCourtPaint } from './playingCourtPaint';
 import { ornamentedRugTexture } from './ornamentedRug';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
@@ -278,6 +280,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   if (finishIds.size) await Promise.all([...finishIds].map(id => loadAuthoredImage(id)?.catch(error => console.warn('表面纹理加载失败', id, error))));
   const roomShell = buildRoomShell(map);
   if (roomShell) modelsRoot.add(roomShell.group);
+  for (const court of playingCourts(map)) modelsRoot.add(playingCourtPaint(court));
   const proceduralRugs = buildProceduralRugs(map);
   if (proceduralRugs) modelsRoot.add(proceduralRugs);
 
@@ -3608,7 +3611,9 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
   const composite = layer.getContext('2d'), brush = mask.getContext('2d');
   if (!composite || !brush) return;
   const patterns=new Map<string,CanvasPattern|string>();
-  for (const zone of zones.slice(first)) {
+  let roadEnd=-1;
+  for (let j=first;j<zones.length;j++) {
+    const zone=zones[j];
     if (!zone.materialId && !zone.tags.some(t => ['soil','grass','rocky','paving','sand','snow'].includes(t))) continue;
     // Paint over the same pavement without replacing its relief or joints.
     if (zone.marking === 'chalk') {
@@ -3626,7 +3631,16 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
       // material channels. No bright unpainted strip at the tile/earth seam.
       composite.globalCompositeOperation='source-over';
       const border=channel==='bump' ? '#777777' : channel ? '#d8d8d8' : '#a46d3e';
-      drawSemanticPath(composite,map,{...zone.region,width:zone.region.width+.38},border,.66,size,size,true);
+      // Draw contiguous shoulders before any fill to avoid a circular seam
+      // where a branch meets the through road.
+      if (j>roadEnd) {
+        for (let i=j;i<zones.length;i++) {
+          const road=zones[i];
+          if(road.region?.kind!=='path' || road.edge!=='round' || road.materialId!=='mandala-farm-earth')break;
+          drawSemanticPath(composite,map,{...road.region,width:road.region.width+.32},border,.5,size,size,true);
+          roadEnd=i;
+        }
+      }
     }
     const swatch=roomFinish(zone.materialId);
     const key=zone.coating ? zone.material+zone.coating : zone.materialId??'';

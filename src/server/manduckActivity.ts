@@ -282,7 +282,7 @@ export interface AlongStreet {
 }
 
 /** Trim polylines to one district, ignoring corridors that only graze the outside. */
-export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: number, depth: number, compact = false) {
+export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: number, depth: number, compact = false, phase = 0) {
   const rows: AlongStreet[] = [];
   for (const { a, b, width } of axes) {
     const vx = b[0] - a[0],
@@ -318,7 +318,7 @@ export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: numbe
         nz = -ex * sign;
       const yaw = Math.atan2(-nx, -nz);
       for (let j = 0; j < n; j++) {
-        const k = j - (n - 1) / 2;
+        const k = j - (n - 1) / 2 + phase*sign;
         // The row, including its bend, shares a single setback. A blocked
         // bay leaves a gap rather than starting a parallel row by itself.
         const retreat = Math.max(.75, width / 2) + depth / 2 + setback + Math.abs(ex * ez) * pitch;

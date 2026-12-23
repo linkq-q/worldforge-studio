@@ -26,6 +26,7 @@ interface PlacementChecks {
   upperDecks?: Point[][];
   cadence?: boolean;
   along?: string;
+  streetPhase?: number;
   grove?: GroveLine;
   explicitCount: boolean;
   large?: number;
@@ -538,6 +539,13 @@ function solveZone(
     const radius = Math.max(g.width / 2, shared ? passing : .75);
     return { line: mapGuidePolyline(g, 48), radius, sight: shared ? Math.max(radius, passing + .2) : radius };
   });
+  // Painted service lanes and hidden chase paths share floor clearance.
+  const network=paced && map.visualSemantics.zones.some(s=>s.id.startsWith('code:crosswalk-'));
+  if (network) for (const s of map.visualSemantics.zones) {
+    if (s.region?.kind!=='path'||s.region.width<1.8||s.intensity<.5||!s.tags.some(t=>t==='soil'||t==='paving')) continue;
+    const radius=Math.max(.95,Math.min(1.75,s.region.width/2-.18));
+    lanes.push({line:s.region.points,radius,sight:radius});
+  }
   const starts: Point[] = spawn ? [spawn] : getSpawnPoints(map).map(([x, , z]): Point => [x, z]);
   // Reserve two body lengths at the start before packing furniture. A later
   // view check cannot turn out of an alcove boxed in by delivery vehicles.
@@ -1030,7 +1038,8 @@ function solveZone(
     const along = checks?.along;
     const streets = map.visualSemantics.zones.flatMap(z => {
       if (!z.region || z.intensity<=0 || !z.tags.some(t=>t==='paving'||t==='soil')) return [];
-      if (along && z.id!==along && z.id!=='code:'+along.toLowerCase() && z.id!=='code:route:'+along) return [];
+      if (along && z.id!==along && z.id!=='code:'+along.toLowerCase() && z.id!=='code:route:'+along &&
+          !(network && z.id.startsWith('code:crosswalk-'))) return [];
       if (z.region.kind==='path') return streetAxes(z.region.points,z.region.width);
       return street && along && z.region.kind==='polygon' ? surfaceAxes(z.region.points) : [];
     });
@@ -1042,10 +1051,10 @@ function solveZone(
     const pitch = Math.max(2.5, sorted(0) + 1.55), frontageDepth = sorted(2);
     let staggered = false;
     function* rows() {
-      yield* streetFronts(zone, axes, pitch, frontageDepth);
+      yield* streetFronts(zone, axes, pitch, frontageDepth,false,checks?.streetPhase);
       // Shift a whole line towards its own pavement only when the original
       // setback fitted nothing. Never thread extra shops between existing ones.
-      if (street && !output.length) yield* streetFronts(zone, axes, pitch, frontageDepth, true);
+      if (street && !output.length) yield* streetFronts(zone, axes, pitch, frontageDepth,true,checks?.streetPhase);
       // A narrow shop can trade length for depth. Try a whole wider module
       // with a portable cabinet just behind one end, never a shifted wall.
       if (!street || output.length || items.length !== 1 || !items[0].series) return;
@@ -1053,7 +1062,7 @@ function solveZone(
       if (!movable.length) return;
       staggered = true;
       const extra = Math.max(...movable.map(p=>p.dimensions[0])) + .24;
-      for (const row of streetFronts(zone, axes, pitch + extra, frontageDepth, true)) {
+      for (const row of streetFronts(zone, axes, pitch + extra, frontageDepth,true,checks?.streetPhase)) {
         yield {...row, x:row.x-Math.cos(row.yaw)*extra/2, z:row.z+Math.sin(row.yaw)*extra/2};
       }
     }
@@ -1492,7 +1501,13 @@ function solveZone(
               }
               let reach=0;
               for(const p of vacant) if (kit.some(b=>Math.max(0,Math.abs(p.x-b.x)-b.dx)**2+
-                Math.max(0,Math.abs(p.z-b.z)-b.dz)**2<=9)) reach++;
+                Math.max(0,Math.abs(p.z-b.z)-b.dz)**2<=9)) {
+                // An uncovered interior benefits adjacent districts too. Once
+                // covered it leaves the sample set, so no permanent centre bias.
+                const interior=room && !decks && Math.abs(p.x-room.position[0])<room.size[0]/5 &&
+                  Math.abs(p.z-room.position[2])<room.size[2]/5;
+                reach+=interior ? 4 : 1;
+              }
               const breathing=!independent ? Math.min(3,gap)*.43 :
                 reach*.5 + gap*.85 - Math.max(0,1.65-gap)*6;
               // Align occupied frontages into legible short runs. Keep each

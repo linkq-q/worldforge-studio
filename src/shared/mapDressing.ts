@@ -572,6 +572,17 @@ function solver(map: EditableMap, seed: number) {
           };
           let taken = false;
           for (const p of blockers.values()) {
+            // Low decorations beneath a canopy may fill a pocket, but must not
+            // close the aisle between two already placed service units.
+            if (info.at==='under' && !s.y && p.objectId!==host.id && p.objectId!==old?.id &&
+                p.min[1]<ground+.4 && p.max[1]>ground+.4 && !objects.get(p.objectId)?.parentId &&
+                (p.max[0]-p.min[0])*(p.max[2]-p.min[2])>=1 &&
+                Math.hypot(Math.max(0,box.min[0]-p.max[0],p.min[0]-box.max[0]),
+                  Math.max(0,box.min[2]-p.max[2],p.min[2]-box.max[2]))<1.2 &&
+                !fitsBelow(p.objectId,box,1.2,blockers.get(host.id))) {
+              taken=true;
+              break;
+            }
             if (p.objectId !== host.id && p.objectId !== old?.id && intersects(box, p, 0.03)) {
               if (fitsBelow(p.objectId, box, .03, blockers.get(host.id))) continue;
               taken = true;
