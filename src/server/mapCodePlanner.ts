@@ -4154,11 +4154,23 @@ function executeMapCodePlanInternal(
             asset?.libraryMetadata?.tags?.includes('repeatable') || sourceByAssetId.get(assetId)?.tags.includes('repeatable'));
         const hosts = (backing ? sets.backings : companion ? sets.partners : undefined)?.get(assetId);
         const source=sourceByAssetId.get(assetId);
-        const role=assetSpatialRole(source ?? asset ?? {});
+        const storedRole=assetSpatialRole(source ?? asset ?? {});
         const label=source?.name??asset?.name??'';
         const tags=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]];
+        // A single service booth may be the district landmark and the
+        // requested counter. Keep the asset's role and uniqueness elsewhere.
+        const booth = isManduckDraft && storedRole==='anchor' && input.pattern==='stall' && input.count===1 &&
+          !backing && !companion && selected===assetId && !placements.some(p=>p.assetId===assetId) &&
+          Array.isArray(input.sets) && input.sets.some(s=>typeof s?.host==='string' && libraryId(s.host)===assetId) &&
+          tags.some(t=>t==='kiosk' || t==='booth');
+        const role=booth ? 'host' : storedRole;
+        const car = vehicle(label);
+        const noParking = /禁止|禁停|禁泊|无车|no parking/i.test(zone.name);
+        const parking = !indoorRoom && input.pattern==='aisle' && input.series===true &&
+          selected===assetId && /泊车|车位|停车场|停车区|车场|parking (?:lot|bays?|area)|car park/i.test(zone.name) &&
+          !noParking;
         const reusable = isManduckDraft && !rare && asset?.libraryMetadata?.repeatable!==false &&
-          !vehicle(label) && repeatedFront(input,role,label,tags);
+          (!car || parking) && repeatedFront(input,role,label,tags);
         const series = reusable && selected===assetId && !companion && !backing;
         // A reusable cabinet can be a row in one activity and the named back
         // of a counter in another. A loose list cannot claim that cabinet.
@@ -4175,7 +4187,8 @@ function executeMapCodePlanInternal(
         const planting=options.manduckIntent!==undefined && mainMode && !companion && !backing &&
           (plantingRow(label,tags) || inField && rowCrop(label) ||
             serial && !natural && !vehicle(label));
-        const motor=isManduckDraft && !indoorRoom && vehicle(label) && !/车库|车场|汽修|停车|赛车|汽车展|维修车|garage|vehicle depot/i.test(zone.name);
+        const motor=isManduckDraft && !indoorRoom && car && !series &&
+          (noParking || !/车库|车场|汽修|停车|赛车|汽车展|维修车|garage|vehicle depot/i.test(zone.name));
         if (motor) remaining=Math.min(remaining??Infinity,1-placements.filter(p=>p.assetId===assetId).length);
         const repeatable = natural && plant==='tree' && !rare && asset?.libraryMetadata?.repeatable!==false;
         const equipment=isManduckDraft && companion && role==='prop' && tags.includes('no-carry') &&
@@ -4278,7 +4291,8 @@ function executeMapCodePlanInternal(
           message:zone.name+' 朝向目标「'+faceId+'」不明确，保留自动排布。'});
         else recordGenerationTrace('map.group-front',{zone:zone.id,faceId,face,derived:!input.face});
       }
-      if (indoorRoom && isManduckDraft && input.around && !around) reportIssue({
+      const sameArcFocus = input.pattern==='aisle' && input.arc && face && input.around===faceId;
+      if (indoorRoom && isManduckDraft && input.around && !around && !sameArcFocus) reportIssue({
         key:'island:'+zone.id,code:'code.geometry-unresolved',repaired:false,
         message:zone.name+' 的围合目标与朝向冲突或未找到同区同层独立地标，保留常规组团。'
       });

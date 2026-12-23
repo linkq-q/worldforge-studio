@@ -185,7 +185,14 @@ export function stationBudget(
   const bySpace = Math.round(usable / (room ? 46 : 36)) - Math.max(previous, Math.floor(existing * 0.65));
   const min =
     previous || usable <= 16 || areaLeft <= 0 ? 0 : room ? Number(!existing) : Math.min(6, Math.ceil(usable / 104));
-  if (previous && !room && previous >= Math.ceil(usable / 68)) return 0;
+  if (previous && !room && previous >= Math.ceil(usable / 68)) {
+    // A run of narrow fixtures can exhaust the count while the requested
+    // medium workstations still have space. Charge only the new function.
+    const fresh = explicitCount && candidates.some(c => !c.companion && !c.backing && !c.portalOnly &&
+      (c.role==='host' || c.role==='screen') && c.priorUses===0 &&
+      c.dimensions[0]*c.dimensions[2]>=4 && c.dimensions[0]*c.dimensions[2]<25);
+    return fresh ? Math.max(0, Math.min(requested, bySpace, zone.target[1]-existing, Math.floor(areaLeft/allowance))) : 0;
+  }
   if (previous && !room) return Math.max(0, Math.min(requested, bySpace, Math.ceil(desired * 0.75)));
   return Math.min(requested, Math.max(min, Math.min(desired, bySpace)));
 }

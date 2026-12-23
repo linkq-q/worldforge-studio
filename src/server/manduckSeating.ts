@@ -47,8 +47,8 @@ export function seatingBlock(
   const near = -depth / 2 + d / 2 + 1.27,
     far = depth / 2 - d / 2 - 0.14;
   const stride = pitch;
-  for (const aisle of [1.6, 2.1, 2.5, 2.9, 3.35, 4.25]) {
-    for (const gap of [1.18, 0.24]) {
+  for (const aisle of [2, 2.1, 2.5, 2.9, 3.35, 4.25]) {
+    for (const gap of [1.18, 0.2]) {
       const axis = (w + aisle) / 2;
       const lanes = Array.from({ length: 4 }, (_, i) => axis + i * (w + gap)).filter((u) => u <= span / 2);
       if (!lanes.length) continue;
@@ -132,8 +132,16 @@ export function seatingBlock(
   }
   // A narrow or off-centre hall can still use a complete offset block.
   const samples = Math.min(72, Math.ceil(span / 0.37));
+  // In a deep hall a compact bank can leave both ends vacant. Try a
+  // passing gap between ranks as well, without sacrificing a whole row.
+  const layouts: { rows:number; step:number }[] = [];
   for (let rows = Math.min(9, Math.floor(limit / 2), Math.floor(depth / pitch)); rows >= 2; rows--) {
-    const slack = depth - rows * pitch;
+    const roomy = Math.min(d + 2.1, (depth - pitch) / (rows - 1));
+    if (roomy > pitch + .3) layouts.push({ rows, step: roomy });
+    layouts.push({ rows, step: pitch });
+  }
+  for (const { rows, step } of layouts) {
+    const slack = Math.max(0, depth - pitch - (rows - 1) * step);
     const steps = Math.min(14, Math.ceil(slack / 0.9));
     for (let i = 0; i <= steps; i++) {
       const first = -depth / 2 + 1.26 + d / 2 + (steps ? (slack * i) / steps : 0);
@@ -144,7 +152,7 @@ export function seatingBlock(
         const seats: FloorBox[] = [],
           work: FloorBox[] = [];
         for (let r = 0; r < rows; r++) {
-          const v = (first + r * pitch) * sign;
+          const v = (first + r * step) * sign;
           const seat = at(u, v, d),
             front = at(u, v - sign * (d / 2 + 0.62), 1.2);
           if (!legal(seat, h, false) || !legal(front, 1.8, true)) break;
@@ -158,18 +166,18 @@ export function seatingBlock(
       for (let start = 0; start < columns.length; start++) {
         const chosen = [columns[start]];
         for (const next of columns.slice(start + 1)) {
-          if (next.u - chosen.at(-1)!.u < w + (chosen.length === Math.floor(max / 2) ? 1.15 : 0.42)) continue;
+          if (next.u - chosen.at(-1)!.u < w + (chosen.length === Math.floor(max / 2) ? 2 : 0.42)) continue;
           chosen.push(next);
           if (chosen.length === max) break;
         }
         if (chosen.length < 2) break;
         const left = chosen[0].u,
           right = chosen.at(-1)!.u;
-        if (!chosen.some((c, k) => k && c.u - chosen[k - 1].u >= w + 1.15)) continue;
+        if (!chosen.some((c, k) => k && c.u - chosen[k - 1].u >= w + 2)) continue;
         const score =
-          chosen.length * rows -
+          chosen.length * rows + (step - pitch) -
           Math.abs(left + right) * 0.22 -
-          Math.abs(first + ((rows - 1) * pitch) / 2) * 0.05 -
+          Math.abs(first + ((rows - 1) * step) / 2) * 0.05 -
           (right - left - (chosen.length - 1) * w) * 0.04 -
           Math.abs(rows - chosen.length) * 0.11;
         proposals.push({ score, columns: chosen, rows });

@@ -108,7 +108,7 @@ export function activityPlan(indoor: boolean) {
 }
 
 export function activityTools(theme: string, indoor: boolean) {
-  const common='先用一两种主色和大轮廓认区，再用配套物交代用途。按整套实际尺寸算，count 是主体数上限。活动留出变身空位，过渡留白。重复主体就选一款，内容可变，不为数量再发第二批填空或循环铺货。';
+  const common='先用一两种主色和大轮廓认区，再用配套物交代用途。把大留白集中给确有用途的活动面，沿边接整组设施，其他区疏密交替。主通廊净宽至少2米，高柜夹道留2.4米，转角用矮件看清去向。按整套实寸和区域纵深定排数，count 是主体数上限。重复主体就选一款，内容可变，不为数量再发第二批填空或循环铺货。';
   if (indoor) return common+' 工位按套对齐，保留每种活动的接近面。接待与展陈可由系统依据实际落点加地毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
   return [
     common,

@@ -49,6 +49,7 @@ const stock = [
   unit('tool', '带轮工具斗', 1.1, 1.0, 2.15, ['role-prop','no-carry','cart']),
   unit('bench', '双人长凳', 2.6, .95, .75, ['role-seat','carry-seat']),
   unit('lead', '大会主台', 5, 3, 4, ['role-anchor']),
+  unit('kiosk', '问询亭', 4.5, 3, 2.4, ['role-anchor','kiosk']),
   unit('pew', '旁听排椅', 4, 1.3, 1.6, ['role-host']),
   unit('sign', '独立灯牌', 3, 1.6, 1.6, ['role-screen']),
   unit('bar', '工作台', 3, 1, 1.8, ['role-host']),
@@ -61,14 +62,14 @@ const stock = [
   unit('bank', '举旗看台', 4.3, 3.2, 2.3, ['role-screen'])
 ];
 type Group = Record<string, unknown>;
-function run(group: Group, outdoor = false, budget = [20, 13, 1], options: Record<string, unknown> = {}) {
+function run(group: Group, outdoor = false, budget = [20, 13, 1], options: Record<string, unknown> = {}, district = '活动区') {
   const size: [number, number, number] = outdoor ? [60, 16, 60] : [60, 13.5, 28.32];
   const map = createEmptyMap('场馆', 'spec', size, 'voxel', outdoor ? 'outdoor' : 'indoor', outdoor ? undefined : size);
   map.seed = 12;
   const levelDesign = JSON.stringify({
     idea: '面向焦点',
     zones: [
-      ['z', '活动区', [-9, 0, 32, 22], 0, budget, 22],
+      ['z', district, [-9, 0, 32, group.pattern==='wall' ? 28.32 : 22], 0, budget, 22],
       ['v', '主舞台', [18, 0, 16, 22], 0, [6, 4, 0], 18]
     ],
     clear: ['v'],
@@ -180,6 +181,31 @@ it.each([true, false])('makes the selected workstation repeat with matching seat
       true
     );
   }
+});
+it('admits only a deliberate parking row in a dedicated area and honours uniqueness', () => {
+  const row = { series:true, signature:'car', items:['car'], count:5 };
+  const area = '泊车休整区';
+  expect(run(row,true,undefined,{},area)('car').length).toBeGreaterThan(2);
+  expect(run(row,true,undefined,{uniqueObjects:['厢式卡车']},area)('car')).toHaveLength(1);
+  expect(run(row,true,undefined,{},'禁止停车的入口')('car').length).toBeLessThanOrEqual(1);
+  expect(run({...row,series:false},true,undefined,{},area)('car').length).toBeLessThanOrEqual(1);
+});
+it('fits a requested run of benches against a wall without promoting loose chairs', () => {
+  const row = (id:string) => run({ pattern:'wall', series:true, signature:id, items:[id], count:3 })(id);
+  expect(row('bench').length).toBeGreaterThan(1);
+  expect(() => row('chair')).toThrow('empty_map_code_plan');
+});
+it('uses one explicitly requested service booth as a station without promoting arbitrary landmarks', () => {
+  const single=(host:string)=>run({pattern:'stall', face:'v',sets:[{host,companions:['chair']}],count:1})(host);
+  expect(single('kiosk')).toHaveLength(1);
+  expect(()=>single('lead')).toThrow('empty_map_code_plan');
+});
+it('leaves two bodies and a margin through the middle of a straight bank', () => {
+  const district={x:0,z:0,width:18,depth:22} as ManduckZone;
+  const bank=seatingBlock(district,[3.3,1.1,1.05],14,{rowX:true,sign:1,toward:-17},()=>true,()=>true)!;
+  expect(bank.seats).toHaveLength(14);
+  expect(Math.min(...bank.seats.map(b=>Math.abs(b.x)-b.dx))).toBeGreaterThanOrEqual(.99);
+  expect(Math.max(...bank.seats.map(b=>b.z))-Math.min(...bank.seats.map(b=>b.z))).toBeGreaterThan(8);
 });
 it('keeps distinctive equipment, vehicles and the explicit uniqueness list protected', () => {
   const repeated = (id: string, options = {}) =>

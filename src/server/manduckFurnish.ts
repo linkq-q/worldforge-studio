@@ -338,7 +338,8 @@ function solveZone(
     shelves.some(s=>s.hosts?.includes(lead.assetId) && (s.remaining??1)>0);
   fronts.push(...valid.filter(c => !c.backing && !c.companion && !c.portalOnly && c.role === 'seat' && (
     facingSeats && (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom) ||
-    independentSeat(c) || fittedSeat(c) || checks?.cadence && c.series && c.signature && pattern === 'island'
+    independentSeat(c) || fittedSeat(c) || checks?.cadence && c.series && c.signature &&
+      (pattern === 'island' || pattern === 'wall' && checks.explicitCount && c.dimensions[0]>=1.6)
   )));
   let items = fronts.filter(({ dimensions:[w,,d] }) => footprintClass(w,d) === 'medium');
   // An explicitly budgeted large station must not be silently filtered out
@@ -463,7 +464,14 @@ function solveZone(
   const margin = paced ? Math.min(1.65, Math.min(map.box.size[0],map.box.size[2])*.03) : .1;
   const shore = paced ? Math.min(2.55,Math.min(zone.width,zone.depth)*.21) : 0;
   const { boundaries, wet } = manduckWaterTest(map);
-  const lanes = map.guides.map((g) => ({ line: mapGuidePolyline(g, 48), radius: Math.max(g.width / 2, 0.75) }));
+  // Two standing players can pass on circulation routes. Tall sides need
+  // extra space at eye level, especially along the inside of a bend.
+  const passing = MANDUCK_STANDING.radius * 2 + .1;
+  const lanes = map.guides.map((g) => {
+    const shared = checks?.cadence && g.tags.includes('circulation');
+    const radius = Math.max(g.width / 2, shared ? passing : .75);
+    return { line: mapGuidePolyline(g, 48), radius, sight: shared ? Math.max(radius, passing + .2) : radius };
+  });
   const starts: Point[] = spawn ? [spawn] : getSpawnPoints(map).map(([x, , z]): Point => [x, z]);
   // Reserve two body lengths at the start before packing furniture. A later
   // view check cannot turn out of an alcove boxed in by delivery vehicles.
@@ -579,9 +587,10 @@ function solveZone(
     if (workspaces.some(b => Math.abs(x - b.x) < dx + b.dx && Math.abs(z - b.z) < dz + b.dz))
       return false;
     if (
-      use !== 'approach' && (use === 'portal' ? portalLanes : lanes).some(({ line, radius }) =>
-        line.some((p, i) => i > 0 && crossesFloorBox(x, z, dx + radius, dz + radius, line[i - 1], p))
-      )
+      use !== 'approach' && (use === 'portal' ? portalLanes : lanes).some(({ line, radius, sight }) => {
+        const inset = height >= MANDUCK_STANDING.eyeHeight ? sight : radius;
+        return line.some((p, i) => i > 0 && crossesFloorBox(x, z, dx + inset, dz + inset, line[i - 1], p));
+      })
     )
       return false;
     if (!grove && Math.abs(y - groundY) > 1.25 && !contiguousGround(x,z,y)) return false;

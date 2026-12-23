@@ -48,6 +48,19 @@ const bazaar = () => {
   return map;
 };
 const stall: Furnishing = { assetId: 'host', dimensions: [3, 2, 2], role: 'host' };
+it('charges additional distinct workstations by actual area when small fixtures exhaust the rough count', () => {
+  const area={...zone,width:30,depth:20};
+  const more=(stock:Furnishing[],n=4,used:FloorBox[]=[],explicit=true)=>
+    stationBudget(bazaar(),area,stock,used,6,n,9,undefined,'island',undefined,explicit);
+  const newSet={...stall,priorUses:0};
+  expect(more([newSet])).toBeGreaterThan(0);
+  expect(more([newSet],23)).toBe(1);
+  expect(more([newSet],24)).toBe(0);
+  expect(more([{...newSet,priorUses:2}])).toBe(0);
+  expect(more([newSet],4,[],false)).toBe(0);
+  const filled=Array.from({length:9},(_,i)=>({x:(i%3-1)*7,z:(Math.floor(i/3)-1)*5,dx:3,dz:2}));
+  expect(more([newSet],4,filled)).toBe(0);
+});
 const back: Furnishing = { assetId: 'wall', dimensions: [2.5, 1.8, 1], backing: true, hosts: ['host'] };
 const seat: Furnishing = {
   assetId: 'seat',
@@ -57,6 +70,18 @@ const seat: Furnishing = {
   hosts: ['host']
 };
 const checks = { explicitCount: true, limitRepeats: true, cadence: true };
+it('reserves headroom around a narrow circulation guide even for an explicitly dense island',()=>{
+  const hall=createEmptyMap('通廊','test',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+  hall.guides=[{...bazaar().guides[0],width:1.6,tags:['route','circulation'],points:[[-20,0],[0,0],[0,11]]}];
+  const tall={...stall,series:true,signature:true};
+  const boxes:FloorBox[]=[];
+  const sites=furnishZone(hall,{...zone,width:30,depth:20},[tall],boxes,'island',24,0,undefined,23,undefined,undefined,checks);
+  expect(sites.length).toBeGreaterThan(6);
+  for(const b of boxes) {
+    if(b.x-b.dx<=0) expect(Math.abs(b.z)-b.dz).toBeGreaterThanOrEqual(1.19);
+    if(b.z+b.dz>=0) expect(Math.abs(b.x)-b.dx).toBeGreaterThanOrEqual(1.19);
+  }
+});
 it('keeps the service side and backing of a repeated counter facing a neighbouring district',()=>{
   const hall=createEmptyMap('中转厅','test',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
   const row={...stall,series:true,signature:true};
