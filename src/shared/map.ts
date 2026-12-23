@@ -1,3 +1,4 @@
+import { readPropLook, type PropLook } from './manduckPropLook';
 import { syncPerimeter, type PerimeterStyle } from './manduckPerimeter';
 import {
   MAP_ASSET_COLLIDER_PROFILE,
@@ -255,6 +256,7 @@ export interface DetailPlacement {
 }
 
 export interface MapObject {
+  propLook?: PropLook;
   dressing?: DetailPlacement;
   cableRole?: 'suspended-line';
   bridgePart?: 'span' | 'abutment';
@@ -1951,6 +1953,7 @@ export function detailStamp(o: MapObject) {
 
 function normalizeObject(input: Partial<MapObject>): MapObject {
   const object: MapObject = {
+    propLook: readPropLook(input.propLook),
     id: typeof input.id === 'string' && input.id ? input.id : createId('obj'),
     name: cleanName(input.name, '未命名物体'),
     parentId: typeof input.parentId === 'string' && input.parentId ? input.parentId : null,

@@ -1,3 +1,5 @@
+import { stockRecipeById } from '../shared/manduckPropLook';
+
 // Offline stock only. Resolve the nearest material family before the generator
 // drops authoring names. Hand-painted parts keep their colour under the finish.
 type Part = {
@@ -13,17 +15,17 @@ function stockRecipe(base:string, color:number) {
     const species=r-g<14 || g<b-4 ? 'alchemy-gallery-timber' :
       r<102 ? 'alchemy-wood-dark' : r<148 ? 'farm-wood-walnut' :
       r>201 && g>160 ? 'farm-wood-pine' : g>137 ? 'alchemy-wood-birch' : 'alchemy-wood-oak';
-    return {stockFinish:'timber',materialId:'mandala-'+species};
+    return stockRecipeById(species);
   }
   if (base==='fabric') {
     const dye=b>r*1.16 && b>g ? 'blue' : g>r && g>b ? 'green' :
       b>g*1.25 && r>g ? 'purple' : r>g*1.24 ? 'red' : '';
-    return {stockFinish:'linen',materialId:'mandala-alchemy-fabric'+(dye?'-'+dye:'')};
+    return stockRecipeById(dye?'cloth-'+dye:'linen');
   }
   if (base==='metal') {
     const warm=r>135 && r>b*1.5 && g>b*1.2 && g>r*.54;
     const type=warm?'gold':Math.min(r,g,b)>150 && Math.max(r,g,b)-Math.min(r,g,b)<46?'silver':'metal';
-    return {stockFinish:'enamel',materialId:'mandala-alchemy-'+type};
+    return stockRecipeById(type);
   }
 }
 
@@ -54,17 +56,17 @@ export function finishStockNodes<T extends {id:string}>(nodes:T[], largest:numbe
       if (/玻璃|透光|灯芯|顶灯|字样|图标|叶簇|glass|\bpane\b|leaf|glow/i.test(label)) return n;
       if (building && dims[0]*dims[1]>3 && dims[1]>1 && /屋面|屋顶|瓦片|roof|tile/i.test(label)
         && !/布|膜|底板|天窗|顶灯|钢板|封边|下口|awning|canvas|glass/i.test(label)) {
-        return {...n,mesh:{...m,material:{...mat,stockFinish:'tile',materialId:'mandala-farm-stone'}}};
+        return {...n,mesh:{...m,material:{...mat,...stockRecipeById('tile')}}};
       }
       if (/帆布|帆面|篷布|织布|绒面|坐垫|软垫|布帘|fabric|canvas|cushion|curtain/i.test(label)) base='fabric';
       else if (/木板|木条|木柱|木构|木箱|竹板|木架|木梁|木框|木纹|承重板面|窗扇与窗台|timber|planks?|wood|\bboards?\b/i.test(label)) base='wood';
       else if (building && /砌块|素瓦与压脊/.test(label) && dims[1]>.22) {
-        return {...n,mesh:{...m,material:{...mat,stockFinish:'tile',materialId:'mandala-farm-stone'}}};
+        return {...n,mesh:{...m,material:{...mat,...stockRecipeById('tile')}}};
       }
       else if (/钢架|铁架|钢板|铜箍|把手|金属|黄铜|钢梁|brass|steel|metal|hinge/i.test(label)) base='metal';
       else if (largest<1.4 || dims[0]<.5 || dims[1]<.14) return n;
     }
-    const finish=stockRecipe(base,m.color)??{stockFinish:'paint'};
+    const finish=stockRecipe(base,m.color)??stockRecipeById('paint');
     return {...n,mesh:{...m,material:{...mat,...finish}}};
   }) as T[];
 }

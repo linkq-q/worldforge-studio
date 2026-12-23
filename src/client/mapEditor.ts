@@ -6,6 +6,7 @@ import type { MapCatalog } from '../shared/experiments';
 import { isPerimeterId, perimeterRequest, perimeterStyle, syncPerimeter } from '../shared/manduckPerimeter';
 import * as THREE from 'three';
 import { serverHttpBase } from './serverEndpoint';
+import { bindPropLook, propLookPanel } from './manduckPropPanel';
 import { bindMandalaMaterialPanel, withMandalaMaterial, type MaterialPanelState } from './mandalaMaterialPanel';
 import { MANDALA_MATERIALS } from '../shared/mandalaMaterials';
 import type { WorldBundle, WorldPlan, WorldWhiteboxObservation } from '../shared/worldPlanning';
@@ -5018,11 +5019,17 @@ class MapEditor {
             ${availableAssets.map((asset) => `<option value="${asset.id}" ${object.assetId === asset.id ? 'selected' : ''}>${escapeHtml(asset.name)} · ${escapeHtml(asset.mode.toUpperCase())}</option>`).join('')}
           </select>
         </label>`}
+        ${selectedAsset ? propLookPanel(object) : ''}
         ${this.renderObjectLightEditor(object, resolvedLight, inheritedLight)}
         <button id="delete-object" class="secondary small">删除物体</button>
         </section>
       </details>
     `;
+    bindPropLook(host,map.objects,object,(count)=>{
+      this.markDirty();
+      this.state.message = '已更新 '+count+' 件物品的外观';
+      void this.refreshScene();
+    });
     host.querySelector<HTMLInputElement>('[data-object-name]')?.addEventListener('input', (event) => {
       object.name = (event.target as HTMLInputElement).value;
       this.markDirty(false);
@@ -5046,6 +5053,7 @@ class MapEditor {
         else if (assetId) await this.loadEditorAsset(assetId);
         if (this.state.map !== map || this.selectedObject() !== object) return;
         object.assetId = assetId;
+        delete object.propLook;
         this.markDirty();
         this.renderObjectInspector();
         await this.refreshScene();

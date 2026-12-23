@@ -94,6 +94,7 @@ import {
 } from '../shared/interiorArtDirection';
 import { createPaletteColorMatcher, inferPaletteRole, normalizePaletteRole, type ColorPalette } from '../shared/colorPalette';
 import { paletteTerrainColors } from './colorPaletteRuntime';
+import { propRenderer } from '../shared/manduckPropLook';
 import { PaletteMaterialRuntime, type PaletteCoverageReport } from './paletteMaterialRuntime';
 import { resolveMapModelZFighting } from './modelZFighting';
 import { SceneArtRuntime, validateSceneArtTargets } from './sceneArtRuntime';
@@ -386,6 +387,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   const daylight = indoorDaylight(map);
   const litWindows = new Set(presetRoom
     ? map.room?.openings.filter(o=>o.kind==='window').map(o=>o.id) : []);
+  const displayAsset = propRenderer();
   const instancing = await buildMapPrimitiveBatches(map.objects.flatMap((object) => {
     const asset = object.visible && object.assetId ? assets.get(object.assetId) : undefined;
     const objectGroup = objectGroups.get(object.id);
@@ -393,7 +395,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
       (asset.provider==='gpt' && !asset.libraryId));
     // Foundation skins are stretched to their slot in populateObjectVisuals, not batched at the raw asset size.
     return asset && objectGroup && !object.behavior?.animation && !object.foundation
-      ? [{ objectId: object.id, objectGroup, asset, assetTags: deriveAssetTags(asset),
+      ? [{ objectId: object.id, objectGroup, asset: displayAsset(asset,object.propLook), assetTags: deriveAssetTags(asset),
         generatedInterior: presetRoom && !!automatic,
         generatedExterior: map.sceneMode==='outdoor' && map.renderSchemeId===MANDUCK_FARM.id &&
           !!automatic,
@@ -422,7 +424,7 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
     createPalettePartResolver(map, assets)
   );
   modelsRoot.add(instancing.root);
-  await populateObjectVisuals(map, assets, objectGroups, instancing.handledObjectIds);
+  await populateObjectVisuals(map, assets, objectGroups, instancing.handledObjectIds, displayAsset);
   const contacts=buildIndoorContactShadows(map,assets,objectGroups);
   if(contacts) modelsRoot.add(contacts);
   const bounce=buildIndoorBounce(map,modelsRoot,objectGroups);
@@ -2501,7 +2503,8 @@ async function populateObjectVisuals(
   map: EditableMap,
   assets: Map<string, MapAsset>,
   groups: Map<string, THREE.Group>,
-  handledObjectIds: Set<string>
+  handledObjectIds: Set<string>,
+  displayAsset: ReturnType<typeof propRenderer>
 ): Promise<void> {
   const templates = new Map<string, { group: THREE.Group; used: boolean }>();
   const kitBoards = new Map<string, unknown>();
@@ -2527,7 +2530,7 @@ async function populateObjectVisuals(
       : object.foundation
       ? buildFoundationObject(map, object, surfaces)
       : asset?.modelJson
-      ? await takeAssetVisual(asset, templates)
+      ? await takeAssetVisual(displayAsset(asset,object.propLook), templates)
       : object.light
       ? null
       : buildFallbackObject(object, surfaces);

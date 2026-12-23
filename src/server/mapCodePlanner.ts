@@ -50,6 +50,7 @@ import { bindDressing, carrierModelHint, contactHint, type NestRequest } from '.
 import { hangingSites, type HangingRequest } from './manduckHanging';
 import { fillSurfaces } from '../shared/mapDressing';
 import { counterOpening, furnishDisplays } from './manduckDisplays';
+import { choosePropLooks } from '../shared/manduckPropLook';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
@@ -6065,6 +6066,9 @@ function executeMapCodePlanInternal(
     if (recessed.length) reportIssue({key:'nest:recess',code:'scene.object-budget',repaired:true,
       message:'台面放不下，' + recessed.length + ' 件配件改放同一主体的可用凹槽。'});
     recordGenerationTrace('map.nest',{seed,requests,placed:placed.length,recessed:recessed.map(o=>o.id)});
+  }
+  if (isManduckDraft && finalLayout && spatialPlan?.tones && !map.objects.length && !options.preserveFinishes) {
+    choosePropLooks(operations.flatMap(op=>op.type==='object.add'?[op.object]:[]),assetById,spatialPlan.tones,seed);
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
     ? applyMapOperations(planningMap, operations) : undefined;
