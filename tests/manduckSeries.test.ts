@@ -179,6 +179,33 @@ it('keeps a real walk behind free rows while fitted units stay at the wall',()=>
   expect(all.filter(o=>o.assetId==='case').some(o=>Math.min(14-Math.abs(o.transform.position[2]),
     29.84-Math.abs(o.transform.position[0]))<.85)).toBe(true);
 });
+it('measures the wall walk and gaps between complete paired stations',()=>{
+  const size:[number,number,number]=[60,13.5,28.32];
+  const m=createEmptyMap('多人工作室','test',size,'voxel','indoor',size);
+  const levelDesign=JSON.stringify({idea:'分组',zones:[
+    ['a','工作区',[0,8.16,30,12],0,[32,10,0],32],
+    ['b','接待区',[0,-8,30,12],0,[8,4,1],16],
+    ['c','储物区',[23,-6.16,14,16],0,[12,4,0],20]],
+    watch:[0,0,10], routes:[['one','fast','a','b'],['two','hide','b','c']]});
+  const assets=[unit('bench','坐凳',1.6,.6,.6,['role-seat','repeatable']),
+    unit('desk','工作台',2.4,.85,1.2,['role-host','carry-top','repeatable'])];
+  const {operations}=executeMapCodePlan(`function plan(api){api.compose([
+    {zone:'a',pattern:'island',series:true,signature:'desk',sets:[{host:'desk',companions:['bench']}],count:9}])}`,m,assets,
+    {scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',manduckIntent:'工作室',levelDesign,spatialPolicy:'diagnose'});
+  const all=applyMapOperations({...m,assets},operations).objects;
+  const desks=all.filter(o=>o.assetId==='desk');
+  expect(desks.length).toBeGreaterThanOrEqual(5);
+  expect(all.length).toBeGreaterThanOrEqual(2*desks.length);
+  for(const o of all){
+    const yaw=o.transform.rotation[1];
+    const dz=(o.assetId==='desk' ? 1.2 : .8)*Math.abs(Math.sin(yaw))+(o.assetId==='desk' ? .6 : .3)*Math.abs(Math.cos(yaw));
+    expect(14-o.transform.position[2]-dz).toBeGreaterThanOrEqual(1.64);
+  }
+  for (const a of desks) for(const b of desks) if(a!==b && Math.abs(a.transform.position[2]-b.transform.position[2])<.01 &&
+    Math.abs(a.transform.rotation[1])<.01 && Math.abs(b.transform.rotation[1])<.01)
+    expect(Math.abs(a.transform.position[0]-b.transform.position[0])).toBeGreaterThanOrEqual(3.99);
+});
+
 it('reserves multi-column seating around an offset through aisle before scattering accessories', () => {
   const size: [number, number, number] = [60, 13.5, 28.32];
   const map = createEmptyMap('听讲厅', 'spec', size, 'voxel', 'indoor', size);

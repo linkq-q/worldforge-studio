@@ -496,8 +496,8 @@ function solveZone(
   // Only free-standing banks in a roomy, new ground-floor plan imply
   // circulation behind them. Fitted furniture uses the wall solver instead.
   const perimeterWalk = plannedRoom && checks?.cadence && !decks &&
-    pattern==='aisle' && Math.min(zone.width,zone.depth)>=7;
-  const fittedRow = perimeterWalk && !directed && !sides.length && !shelves.length &&
+    (pattern==='aisle' || pattern==='island' && !around) && Math.min(zone.width,zone.depth)>=7;
+  const fittedRow = perimeterWalk && !directed && !pairedTable && !shelves.length &&
     items.length===1 && items[0].series && (items[0].role==='host' || items[0].role==='screen');
   const walkGap=1.65;
   const fitted=(x:number,z:number,dx:number,dz:number)=>fittedRow && room &&
@@ -1177,7 +1177,7 @@ function solveZone(
     }
     const metric = (i:number) => series ? lead.dimensions[i] :
       items.map(c=>c.dimensions[i]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
-    const independent = checks?.cadence && !around && !service && !pairedTable && !rowsOnly && !grove;
+    const independent = checks?.cadence && !around && !service && (!pairedTable || plannedRoom) && !rowsOnly && !grove;
     const pitch = metric(0) + (independent ? 1.8 : island && !series ? 1.55 : .95);
     const rowDepth = metric(2);
     const bays = district && !directed && !around ? occupied.filter(b => b.canopy) : [];
@@ -1249,6 +1249,8 @@ function solveZone(
               !points.some(p=>Math.abs(p-v)<.05)) points.push(v);
         };
         offer(lines,axis?2:0,rowDepth,V);
+        if(pairedTable && !longSeat) for(const seat of sides) if(seat.role==='seat' && compatible(seat,pairedTable.assetId))
+          offer(lines,axis?2:0,rowDepth,V,walkGap+.25+seat.dimensions[2]);
         if (fittedRow) offer(lines,axis?2:0,rowDepth,V,.1);
         offer(sites,axis?0:2,metric(0),U);
       }
@@ -1380,11 +1382,21 @@ function solveZone(
               .filter(s=>approaches.every(a=>outside(s.box,a)) && (!shelf || outside(s.box,shelf.box)) &&
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
             let slots = slotsAt(alongside || seatGroup && d>w ? yaw+Math.PI/2 : yaw);
+            if (perimeterWalk && item===pairedTable && !alongside && reserve===undefined && slots.length===1) {
+              const ends = slotsAt(yaw+Math.PI/2);
+              if (ends.length>slots.length) slots=ends;
+            }
             if (!slots.length && reserve===undefined && (!island || plannedRoom || directed || item===lowSet)) slots = slotsAt(yaw+Math.PI/2);
             if ((seatGroup || item===lowSet || pairedSmall.length) && !slots.length) continue;
             const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
             if (paired && !slots.some(c=>c.item.role==='seat')) continue;
             const bodies = shelf ? [host,shelf.box] : [host];
+            // The fine search also has to leave room to pass between sets.
+            // Compare the complete new kit with previous kits, never the
+            // short intentional gap between a seat and its own worktop.
+            if (plannedRoom && item===pairedTable && [...bodies,...slots.map(s=>s.box)].some(part=>
+              occupied.some(b=>b.ceiling===undefined && Math.hypot(Math.max(0,Math.abs(part.x-b.x)-part.dx-b.dx),
+                Math.max(0,Math.abs(part.z-b.z)-part.dz-b.dz))<1.2))) continue;
             const commit=()=>{
               if (!admit([...bodies,...slots.map(s=>s.box)],approaches)) {
                 if (paired || seatGroup || item===lowSet || pairedSmall.length || !slots.length || !admit(bodies,approaches)) return false;
