@@ -57,7 +57,7 @@ const trees: MapAsset[] = ['单干覆雪松', '高山云杉', '矮雪松', '厨�
   modelJson: { nodes: [box('foot', 0.7, 0.38, 1.4, 0.38), box('leaves', 2.4, 2.5, 2.1, 2.5)] },
   colliderPlan: { version: 1, boxes: [], sourceMeshCount: 2, candidateCount: 2, fallbackUsed: false }
 }));
-function draft(along: string, override?: string) {
+function draft(along: string | undefined, override?: string) {
   const base = createEmptyMap('雪场', 'ski', [60, 16, 60]);
   const code = `function plan(api){
     api.relief({baseY:.5,forms:${JSON.stringify(forms)}});
@@ -76,6 +76,12 @@ function draft(along: string, override?: string) {
   const map = applyMapOperations(base, s.operations);
   return { s, map, placed: map.objects.filter((o) => o.assetId?.startsWith('pine')) };
 }
+it('can scatter compatible foliage through a district without inventing a route',()=>{
+  const {placed}=draft(undefined);
+  expect(placed.length).toBeGreaterThanOrEqual(3);
+  expect(placed.every(o=>o.assetId!=='pine3')).toBe(true);
+  for (const axis of [0,2]) expect(new Set(placed.map(o=>o.transform.position[axis].toFixed(1))).size).toBeGreaterThan(2);
+});
 it('uses the named piste, checks both shoulders and never substitutes a worktable for foliage', () => {
   const { placed } = draft('main');
   expect(placed.length).toBeGreaterThanOrEqual(3);

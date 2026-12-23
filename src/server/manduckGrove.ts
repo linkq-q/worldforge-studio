@@ -8,6 +8,7 @@ type Point = [number, number];
 export interface GroveLine {
   points: Point[];
   width: number;
+  scatter?: boolean;
 }
 type Zone = { x: number; z: number; width: number; depth: number };
 
@@ -27,6 +28,17 @@ export function groveSites(zone: Zone, line: GroveLine, seed: number, span = 3.2
     return [];
   const size = Math.min(4, Math.max(1.75, span)),
     half = line.width / 2;
+  if (line.scatter) {
+    // Seeded low-discrepancy order: even a small accepted prefix spans
+    // the district. The normal crown, trunk, guide and water tests still run.
+    for (let i=1;i<=256;i++) {
+      const u=(Math.abs(seed%101)/101+i*.754877666)%1-.5;
+      const v=(Math.abs(seed%79)/79+i*.569840291)%1-.5;
+      sites.push({x:zone.x+u*(zone.width-1.5),z:zone.z+v*(zone.depth-1.5),
+        rotationY:Math.PI/2*((seed+i)%4),rank:i});
+    }
+    return sites;
+  }
   const phase = (Math.abs(seed) % 37) / 37,
     period = size * 7.2;
   let length = 0;

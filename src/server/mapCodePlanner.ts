@@ -4127,9 +4127,19 @@ function executeMapCodePlanInternal(
         return [];
       }
       if (++spatialQueryCount > MAX_SPATIAL_QUERIES) throw new Error('map_code_spatial_query_limit');
+      // A generic yard of plants should not inherit a furniture grid.
+      // An explicit planting row, field or designed allée stays ordered.
+      if (isManduckDraft && !indoorRoom && input.pattern==='yard' && !input.along && !input.face &&
+          !input.around && !input.sets?.length && !input.companions?.length && !input.backs?.length &&
+          input.items?.length && !/行道|成排|林荫道|列植|对称|行列|整齐|avenue|tree row/i.test(zone.name+' '+options.manduckIntent) &&
+          input.items.every(id=>{
+            const key=libraryId(id),a=sourceByAssetId.get(key)??assetById.get(key);
+            return a && grovePlant(a.name,a.tags??[])==='tree';
+          })) input={...input,pattern:'grove'};
       const natural = isManduckDraft && !indoorRoom && input.pattern==='grove';
       const along = typeof input.along==='string' ? input.along.trim().slice(0,96) : '';
-      const grove = natural ? groveLine(currentEnvironmentMap(),along,pistes.reservations(),resolveWaterId(along),surfaceNames.get(along)) : undefined;
+      const grove = natural ? input.along===undefined ? {points:[],width:0,scatter:true} :
+        groveLine(currentEnvironmentMap(),along,pistes.reservations(),resolveWaterId(along),surfaceNames.get(along)) : undefined;
       if (natural && (!grove || input.face || input.around)) {
         reportIssue({key:'grove:'+zone.id,code:'code.geometry-unresolved',repaired:false,
           message:zone.name+' 林带需要单独绑定一条已声明的雪道、河道或路径，未散放。'});
@@ -4183,10 +4193,11 @@ function executeMapCodePlanInternal(
         // of a counter in another. A loose list cannot claim that cabinet.
         const sharedPartner = reusable && input.series===true && sharedSeries.has(assetId) &&
           !!selected && !!hosts?.includes(selected);
-        if (owner && owner!==zone.id && !sharedPartner && !(series && input.series===true && sharedSeries.has(assetId))) return [];
-        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial && !series && !sharedPartner) ? 2 : undefined;
-        let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         const plant = natural ? grovePlant(label,tags) : undefined;
+        const sharedPlant=plant==='tree' && !rare && asset?.libraryMetadata?.repeatable!==false;
+        if (owner && owner!==zone.id && !sharedPlant && !sharedPartner && !(series && input.series===true && sharedSeries.has(assetId))) return [];
+        const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial && !series && !sharedPartner && !sharedPlant) ? 2 : undefined;
+        let remaining = cap === undefined ? undefined : cap - placements.filter(p=>p.assetId===assetId).length;
         if (natural && (!plant || companion || backing)) return [];
         const meters = dimensions.map(n=>n*scale) as Point3;
         const trunk=plant==='tree' && asset ? groveTrunk(asset.modelJson,meters) : undefined;
