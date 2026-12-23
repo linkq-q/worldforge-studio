@@ -693,6 +693,18 @@ it('gives standing performers a little room to turn while real seats and untagge
   expect(seats.hats).toHaveLength(0);
 });
 
+it('shares an activity pool only with unassigned seat series in that zone',()=>{
+  const seat={name:'长凳',tags:['role-seat','carry-seat']};
+  const models=(id:string)=>id==='a'||id==='b'?seat:{name:id};
+  const hosts=['a','a','b','b','b','b'].map((assetId,i)=>({assetId,referenceId:'obj'+i,designGroupId:i===5?'side':'hall'}));
+  const run=(host:string,zone?:string)=>bindDressing([{host,zone,at:'seat',items:['x','y']}],hosts,models,()=>{},true);
+  expect(run('a','hall').map(p=>p.hosts)).toEqual([['obj0','obj1'],['obj2','obj3','obj4']]);
+  expect(run('obj0','hall')).toHaveLength(1);
+  expect(run('a')).toHaveLength(1);
+  expect(bindDressing([{host:'a',zone:'hall',at:'seat',items:['x','y']},
+    {host:'b',zone:'hall',at:'seat',items:['z']}],hosts,models,()=>{},true).map(p=>p.items)).toEqual([['x','y'],['z']]);
+});
+
 it('resolves a seat request on a real dual-surface seat but never on the adjacent cabinet', () => {
   const chair=asset('chair',[[0,0,0,1.5,.6,.9],[0,.6,-.4,1.5,1,.1]],['role-seat','carry-top','carry-inside']);
   const cabinet=asset('cabinet',[[0,0,0,1.5,.6,.9]],['role-host','carry-top','carry-inside']);

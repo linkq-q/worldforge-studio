@@ -121,6 +121,7 @@ export function bindDressing(
   flexibleTops = false
 ) {
   const plans = new Map<string, DressingPlan>();
+  const seatPools = new Map<string,Set<string>>();
   const hints = new Map<string,string|undefined>();
   for (const req of requests) {
     if (!req.host && (!req.zone || !req.at || !slots.includes(req.at))) continue;
@@ -171,11 +172,35 @@ export function bindDressing(
       if (!group.hosts.includes(p.referenceId) && group.hosts.length < 64) group.hosts.push(p.referenceId);
       group.items = [...new Set([...group.items, ...items])].slice(0, 8);
       plans.set(key, group);
+      if (flexibleTops && at==='seat' && !req.decor && req.zone && req.host===p.assetId && items.length>=2) {
+        const pool=seatPools.get(req.zone) ?? new Set<string>();
+        for(const id of items) pool.add(id);
+        seatPools.set(req.zone,pool);
+      }
       found = true;
     }
     if (!found) note((req.host ? model(req.host)?.name ?? '候选主体' : req.zone + ' 区 ' + req.at) + ' 未匹配到落位主体、可用表面或有效配件，保留空位。');
   }
   const bound = [...plans.values()];
+  // A zone-wide activity can have several seat designs. Only extend a
+  // multi-item pool from a *style*, never a hand-picked instance. Keep
+  // explicit groups first and let the measured pad/spacing checks decide.
+  if(seatPools.size) {
+    const assigned=new Set(bound.flatMap(group=>group.hosts));
+    const extra=new Map<string,DressingPlan>();
+    for(const p of placements){
+      if (!p.assetId || !p.designGroupId || p.attachment || p.foundation || p.roomOpeningId || assigned.has(p.referenceId)) continue;
+      const pool=seatPools.get(p.designGroupId);
+      if(!pool) continue;
+      const src=model(p.assetId);
+      if (!src?.tags?.includes('carry-seat') && !src?.libraryMetadata?.tags?.includes('carry-seat')) continue;
+      const key=JSON.stringify([p.designGroupId,p.assetId]);
+      const group=extra.get(key) ?? {at:'seat' as const,hosts:[] as string[],items:[...pool].filter(id=>id!==p.assetId).slice(0,8)};
+      if(group.hosts.length<64) group.hosts.push(p.referenceId);
+      extra.set(key,group);
+    }
+    for(const group of extra.values()) if(group.hosts.length>=2 && group.items.length>=2) bound.push(group);
+  }
   const reserved = new Set(bound.filter(group => group.at === 'inside').flatMap(group => group.hosts));
   for (const group of bound) if (!group.recess || group.hosts.some(id => reserved.has(id))) delete group.recess;
   return bound;
