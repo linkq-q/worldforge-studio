@@ -79,11 +79,11 @@ export function shelterClearance(
     const inspect=partial.get(id);
     if (inspect) {
       // During lint the saved parent is available instead of the proposed one.
-      support ??= bounds.get(supports.get(box.objectId) ?? '');
-      if (!support) return false;
+      const base = support ?? bounds.get(supports.get(box.objectId) ?? '');
+      if (!base) return false;
       const shell=bounds.get(id);
       if (!shell || box.max[1]>=shell.max[1] || [0,2].some(i=>box.min[i]<shell.min[i] || box.max[i]>shell.max[i] ||
-          support.min[i]>=shell.max[i] || support.max[i]<=shell.min[i])) return false;
+          base.min[i]>=shell.max[i] || base.max[i]<=shell.min[i])) return false;
       const parts=pieces.get(id) ?? inspect();
       pieces.set(id,parts);
       return parts.length>0 && parts.every(p=>p.max.some((n,i)=>n+gap<=box.min[i] || box.max[i]+gap<=p.min[i]));
