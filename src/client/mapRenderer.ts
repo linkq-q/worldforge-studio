@@ -3135,7 +3135,7 @@ function createTerrainPropertyTexture(
     drawTerrainMaterialZones(ctx, map, style, channel, canvas.width, canvas.height);
     drawProceduralTerrainPropertyDetail(ctx, map, style, channel, canvas.width, canvas.height, surfaceWeight);
     drawTerrainRecipeDetails(ctx, map, canvas.width, canvas.height, channel, style);
-    if (map.visualSemantics.zones.some(z=>roomFinish(z.materialId)?.surface==='floor'))
+    if (map.visualSemantics.zones.some(z=>z.coating || roomFinish(z.materialId)?.surface==='floor'))
       drawAuthoredTerrainFinishes(ctx,map,canvas.width,channel);
   }
   const texture = new THREE.CanvasTexture(canvas);
@@ -3595,7 +3595,7 @@ function snowLayerOwnsPaint(zone: EditableMap['visualSemantics']['zones'][number
 
 function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: EditableMap, size: number, channel?:TerrainTextureChannel): void {
   const zones = map.visualSemantics.zones.filter(z => !snowLayerOwnsPaint(z));
-  const first = zones.findIndex(z => channel ? roomFinish(z.materialId)?.surface==='floor' : z.materialId || z.marking);
+  const first = zones.findIndex(z => z.coating || (channel ? roomFinish(z.materialId)?.surface==='floor' : z.materialId || z.marking));
   if (first < 0) return;
   const layer = document.createElement('canvas'), mask = document.createElement('canvas');
   for (const canvas of [layer, mask]) canvas.width = canvas.height = size;
@@ -3616,7 +3616,28 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
     drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
     const px:[number,number]=[size / map.box.size[0],size / map.box.size[2]];
     const swatch=roomFinish(zone.materialId);
-    let pattern=patterns.get(zone.materialId??'');
+    const key=zone.coating ? zone.material+zone.coating : zone.materialId??'';
+    let pattern=patterns.get(key);
+    if (!pattern && zone.coating) {
+      pattern=channel==='roughness' ? '#dbdbdb' : channel==='bump' ? '#808080' : zone.coating;
+      if (zone.material==='brick-paver' && channel!=='roughness') {
+        // Shared world origin keeps quiet expansion joints continuous across pads.
+        const cell=document.createElement('canvas');
+        cell.width=cell.height=128;
+        const c=cell.getContext('2d');
+        if (c) {
+          c.fillStyle=pattern;
+          c.fillRect(0,0,128,128);
+          c.fillStyle=channel ? '#444' : 'rgba(12,50,58,.13)';
+          c.fillRect(0,0,128,1.6);
+          c.fillRect(0,0,1.6,128);
+          const repeat=brush.createPattern(cell,'repeat');
+          repeat?.setTransform(new DOMMatrix().scale(px[0]*2/128,px[1]*2/128));
+          pattern=repeat??pattern;
+        }
+      }
+      patterns.set(key,pattern);
+    }
     if (!pattern && swatch?.surface==='floor') {
       if (channel==='roughness') {
         const v=Math.round(swatch.roughness*255);
@@ -4310,7 +4331,7 @@ function drawSemanticZoneShape(
     return;
   }
   if (zone.region?.kind === 'polygon') {
-    drawSemanticPolygon(ctx, map, zone.region, color, opacity, width, height);
+    drawSemanticPolygon(ctx, map, zone.region, color, opacity, width, height, !!zone.coating);
     return;
   }
   const circle = zone.region?.kind === 'circle'
@@ -4613,7 +4634,8 @@ function drawSemanticPolygon(
   color: string,
   opacity: number,
   width: number,
-  height: number
+  height: number,
+  opaque = false
 ): void {
   const points = region.points.map((point) => surfaceCanvasPoint(map, point, width, height));
   if (points.length < 3) return;
@@ -4622,7 +4644,7 @@ function drawSemanticPolygon(
   ctx.moveTo(points[0][0], points[0][1]);
   points.slice(1).forEach((point) => ctx.lineTo(point[0], point[1]));
   ctx.closePath();
-  ctx.fillStyle = withOpacity(color, opacity * 0.82);
+  ctx.fillStyle = withOpacity(color, opaque ? opacity : opacity * 0.82);
   ctx.fill();
   ctx.strokeStyle = withOpacity(color, opacity * 0.3);
   ctx.lineWidth = 2;

@@ -15,6 +15,45 @@ import { generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { MapStore } from '../src/server/mapStore';
 import { bundledDisplaySet, bundledSceneAsset, manduckSceneLibrary } from '../src/server/manduckLibrary';
 
+it('varies whole contents of repeated fixtures, keeping their frame, fixed children and saved versions', () => {
+  const lib=manduckSceneLibrary();
+  for (const key of ['ff345fd1','b8694637','398d82ec','0d2e0b26','22c55796','813fbfaf','85d05175','72ce11e0']) {
+    const base=lib.find(a=>a.id.slice(6,14)===key)!;
+    const stock=new Map([[base.id,base]]);
+    const row=Array.from({length:6},(_,i)=>{
+      const o=createMapObject('station',base.id);
+      o.transform.position=[5*i,0,0];
+      return o;
+    });
+    const child=createMapObject('fixed','child');
+    child.parentId=row[4].id;
+    const run=(s:string)=>furnishDisplays([...row,child],stock,[],43,s);
+    const result=run('公共设施');
+    expect(result.swaps.map(x=>x.host)).toEqual([1,2,3,5].map(i=>row[i].id));
+    expect(result.swaps[0].to).not.toBe(result.swaps[1].to);
+    expect(run('公共设施').swaps).toEqual(result.swaps);
+    expect(run('要求一模一样').swaps).toHaveLength(0);
+    expect(run('全部摆满').swaps).toHaveLength(0);
+    for (const asset of result.assets) {
+      expect(bundledSceneAsset(asset.id)).toEqual(asset);
+      const nodes=(asset.modelJson as {nodes:{id:string;parent?:string}[]}).nodes;
+      const ids=new Set(nodes.map(n=>n.id));
+      expect(nodes.every(n=>!n.parent||ids.has(n.parent))).toBe(true);
+      expect(nodes.length).toBeLessThan((base.modelJson as {nodes:unknown[]}).nodes.length);
+      expect(asset.colliderPlan.boxes.length).toBeGreaterThan(0);
+      if (base.colliderPlan.fallbackUsed) {
+        expect(asset.colliderPlan.boxes.length).toBeGreaterThan(1);
+        expect(asset.colliderPlan.boxes.every(b=>b.sourceNodeId && ids.has(b.sourceNodeId))).toBe(true);
+      }
+      if (key==='b8694637') {
+        const freeSide=ids.has('cobalt') ? .55 : -.55;
+        expect(asset.colliderPlan.boxes.some(b=>b.min[0]<freeSide && b.max[0]>freeSide &&
+          b.min[1]<.85 && b.max[1]>.85 && b.min[2]<.42 && b.max[2]>.42)).toBe(false);
+      }
+    }
+  }
+});
+
 async function shelves(seed: number, prompt = '社区图书馆') {
   const m = createEmptyMap('Library', 'test', [60, 12, 28], 'voxel', 'indoor', [60, 12, 28]);
   const lib = manduckSceneLibrary();

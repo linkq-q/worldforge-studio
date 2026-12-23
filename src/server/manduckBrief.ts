@@ -116,7 +116,7 @@ export function activityTools(theme: string, indoor: boolean) {
   const common='先用一两种主色和大轮廓认区，再用配套物交代用途。把大留白集中给确有用途的活动面，沿边接整组设施，其他区疏密交替。主通廊净宽至少2米，高柜夹道留2.4米，转角用矮件看清去向。按整套实寸和区域纵深定排数，count 是主体数上限。重复主体就选一款，内容可变，不为数量再发第二批填空或循环铺货。';
   if (indoor) return common+disguise+' 工位按套对齐，保留每种活动的接近面。接待与展陈可由系统依据实际落点加地毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
   return [
-    common+disguise+'室外用少量易区分的地表串联场地，主活动面、周边设施脚下和连接道路分清主次。同一用途沿用同一材质，避免通铺或逐件画色块。',
+    common+disguise+'室外用少量易区分的地表串联场地，主活动面、周边设施脚下和连接道路分清主次。同一用途沿用同一材质。相接的场地先铺共用底面，局部叠主次区，共边用同一组端点；草带等有意留白独立留出。',
     'api.compose 沿面成组。先画街面，再让沿街设施引用同一个 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',
     '需要连续阵列的同类单元用 {zone,pattern:"field",items:[可重复单元ID,变体ID],count:数量}，只用标了 repeatable 的单元，每排同款、排间换款留通道。田畦等用完整单元。成套家具用 island 或 aisle，棚下长椅用 island 配 series 和 signature，正面朝候用空间。货物随载体用 sets:[{host,goods:[物品ID]}]，避免给空架与内容物分别占地。车辆、工具车、售卖点不混入阵列。',
     '林缘用 {zone,pattern:"grove",along:"路径、河道或活动道ID",items:[单树ID,另一树ID,矮岩ID],count:6}，无需逐株给坐标。沿线只指一条已画的线，可用 route 或 surface 的 path，避免重名。树用独立树干，树冠宽约2–3米，净干约1米，不带共用底板。树丛和成排作物可标 repeatable。',

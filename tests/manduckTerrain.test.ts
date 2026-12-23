@@ -261,6 +261,11 @@ it('preserves a distinct route when contiguous paved courts occupy most of a new
   expect(right?.materialId).toBe(left.materialId);
   expect(road?.region).toEqual(lane.region);
   expect(build('水泥广场')[1].materialId).toBeUndefined();
+  m.visualSemantics.zones=[west,{...east,tags:['soil'],material:'compacted-earth'},lane];
+  const [, slab,earth,path]=build();
+  expect(slab.materialId).toMatch(/^room-floor-/);
+  expect(earth.materialId).toBe('mandala-farm-earth');
+  expect(path.materialId).toBe(earth.materialId);
   m.visualSemantics.zones=[west,{...west,id:'code:overlap'},lane];
   expect(build()[1].materialId).toBe('mandala-farm-earth');
   m.visualSemantics.zones=[west,{...east,locks:{tags:true}},lane];
@@ -285,7 +290,17 @@ it('preserves markings and separates the centre of a joined court from its surro
   expect(strip.material).toBe('concrete');
   expect(strip.materialId).toBeUndefined();
   expect(strip.marking).toBe('chalk');
+  expect(run('山地自行车赛')[4].marking).toBeUndefined();
   expect(run('水泥广场')[4].marking).toBeUndefined();
+  m.visualSemantics.zones=[west,east,{...middle,id:'code:play',material:'asphalt',tags:['paving']},line];
+  expect(run()[3].coating).toBeUndefined();
+  m.visualSemantics.zones.push({...line,id:'code:cross',region:{...line.region,points:[[-7,0],[7,0]]}});
+  const marked=run('社区活动场，场外停自行车');
+  expect(marked.find(z=>z.id===line.id)?.marking).toBe('chalk');
+  expect(marked.find(z=>z.id==='code:play')).toMatchObject({material:'asphalt',coating:'#106297'});
+  expect(run('铺沥青')[3].coating).toBeUndefined();
+  m.visualSemantics.zones[2].locks={tags:true};
+  expect(run()[3].coating).toBeUndefined();
   m.visualSemantics.zones = [west,middle,east,{...line,locks:{tags:true}}];
   expect(run()[4].marking).toBeUndefined();
   m.visualSemantics.zones = [west,middle,east,{...line,materialId:'mandala-farm-earth'}];
@@ -297,6 +312,40 @@ it('preserves markings and separates the centre of a joined court from its surro
   expect(run('整片都是黄土路和土场')[2].materialId).toBeUndefined();
   m.visualSemantics.zones = [west,middle,{...east, locks:{tags:true}}];
   expect(run()[2].materialId).toBe('mandala-farm-earth');
+});
+
+it('ties a marked floor, its surround and adjoining aprons together without filling a separate garden', () => {
+  const m=plain();
+  const slab=(id:string, x:number, w:number, d:number, material:'asphalt'|'concrete'|'compacted-earth') => ({
+    id:'code:'+id,center:[x,0] as [number,number],radius:20,intensity:1,material,
+    tags:material==='compacted-earth'?['soil' as const]:['paving' as const],
+    region:{kind:'polygon' as const,points:[[x-w,-d],[x+w,-d],[x+w,d],[x-w,d]] as [number,number][]}
+  });
+  const a=slab('a',-10,5,9,'compacted-earth'), b=slab('b',10,5,9,'compacted-earth');
+  a.region.points[1][0]-=1;
+  const rim=slab('frame',0,5,9,'concrete'), main=slab('stage',0,4,7,'asphalt');
+  const mark={...rim,id:'code:grid',region:{kind:'path' as const,width:.18,points:[[-3,-6],[3,-6],[3,6]] as [number,number][]}};
+  const sub=slab('studio',9,3,4,'concrete');
+  m.visualSemantics.zones=[a,b,rim,main,mark,sub];
+  const run=()=>applyMapOperations(m,manduckGroundBase(m,'',[],'室外活动区','jade')).visualSemantics.zones;
+  const zones=run(), get=(id:string)=>zones.find(z=>z.id===id)!;
+  const bed=get('manduck:shared-apron');
+  expect(bed.coating).toBeTruthy();
+  expect(bed.marking).toBeUndefined();
+  expect(get(a.id).coating).toBe(bed.coating);
+  expect(get(b.id).coating).toBe(bed.coating);
+  expect(get(rim.id).coating).not.toBe(get(main.id).coating);
+  expect(get(sub.id).coating).not.toBe(get(rim.id).coating);
+  expect(get(mark.id).marking).toBe('chalk');
+  expect(get(a.id).region).toEqual(a.region);
+  const backdrop=slab('backdrop',0,15,9,'concrete');
+  m.visualSemantics.zones.push(backdrop);
+  expect(run().find(z=>z.id===backdrop.id)?.coating).toBe(bed.coating);
+  m.visualSemantics.zones.pop();
+  m.visualSemantics.zones[0]=slab('a',-13,2,9,'compacted-earth');
+  expect(run().find(z=>z.id===bed.id)).toBeUndefined();
+  m.visualSemantics.zones[0]={...a,locks:{tags:true}};
+  expect(run().find(z=>z.id===bed.id)).toBeUndefined();
 });
 
 it('keeps joined hardstand on a multi-level site distinct from dirt even without a drawn road', () => {

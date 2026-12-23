@@ -2,7 +2,7 @@ import { localWorldTransform, type MapAsset, type MapObject } from '../shared/ma
 import type { DressingPlan } from '../shared/mapDressing';
 import { displayReserve } from '../shared/displayReserve';
 import { inspectModelSpace } from '../shared/modelBounds';
-import { bundledDisplaySet, displayWithFill } from './manduckLibrary';
+import { bundledDisplaySet, displayWithFill, fixtureCount } from './manduckLibrary';
 
 // A flat worktop can be used from either side. If a fixed back spans
 // most of the desk from the surface up, the usable opening faces +Z.
@@ -37,24 +37,27 @@ export function furnishDisplays(
     // These are pending additions to an empty map. Outdoor structures receive
     // an automatic lock at construction. The lock and placement stay intact.
     if (!o.assetId || !o.visible || o.foundation || o.parentId || o.behavior || o.roomOpeningId ||
-      !available.get(o.assetId)?.tags?.includes('stocked')) continue;
+      !(available.get(o.assetId)?.tags?.includes('stocked') || fixtureCount(o.assetId) && available.has(o.assetId))) continue;
     const group = groups.get(o.assetId) ?? [];
     group.push(o);
     groups.set(o.assetId, group);
   }
   for (const [id, group] of groups) {
+    const fixture=fixtureCount(id)>0;
+    const full=/摆满|装满|塞满|填满|满满|packed|fully stocked/i.test(intent);
+    if (fixture && (group.length<2 || identical || full)) continue;
     const kit = bundledDisplaySet(id);
     if (!kit) continue;
     const base = available.get(id)!;
     const at = base.tags?.includes('carry-inside') ? 'inside' : 'top';
     const choices = [base,...kit.versions];
-    const varyFill = at==='inside' && !skip && !/摆满|装满|塞满|填满|满满|packed|fully stocked/i.test(intent);
+    const varyFill = !fixture && at==='inside' && !skip && !full;
     let random = (seed^parseInt(id.slice(6,14),16))>>>0;
     const roll = () => (random=(Math.imul(random,1664525)+1013904223)>>>0)/4294967296;
     const history = new Map<string,MapObject[]>();
     const hosts:string[] = [];
     const near = (a:MapObject,b:MapObject) => Math.hypot(...a.transform.position.map((v,i)=>v-b.transform.position[i]));
-    const geometry = choices.map(a=>inspectModelSpace(a.modelJson));
+    const geometry = fixture ? [] : choices.map(a=>inspectModelSpace(a.modelJson));
     // Start at one end, then visit close neighbours first even when the
     // layout program emitted the two ends of an aisle in alternating order.
     group.sort((a,b)=>a.transform.position[0]-b.transform.position[0] || a.transform.position[2]-b.transform.position[2]);
@@ -69,7 +72,9 @@ export function furnishDisplays(
       const {scale}=localWorldTransform(o);
       const open = choices.flatMap((a,i)=>{
         if (i && (identical || mounted.has(o.id))) return [];
-        if (!displayReserve(geometry[i],scale,at)) return [];
+        if (fixture) {
+          if (i && assigned.has(o.id) || !i && history.size && !assigned.has(o.id)) return [];
+        } else if (!displayReserve(geometry[i],scale,at)) return [];
         const used = history.get(a.id) ?? [];
         const distance = Math.min(...used.map(other=>near(o,other)));
         return [{a,used,distance,order:(i+(seed>>>0))%choices.length}];

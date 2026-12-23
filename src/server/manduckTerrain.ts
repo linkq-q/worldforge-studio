@@ -1,6 +1,7 @@
 import { waterPlanningBrief } from './manduckTerrainCheck';
 import { DEFAULT_SUN_POSITION, TERRAIN_MIN_HEIGHT, type EditableMap } from '../shared/map';
 import { MANDUCK_STANDING } from '../shared/manduckGameplay';
+import type { PropTone } from '../shared/manduckPropLook';
 import { canShapeManduckGround, manduckTerrainForms } from './manduckTerrainForms';
 import type { MapOperation } from '../shared/mapOperations';
 import { normalizeTerrainRegion } from '../shared/terrainGeneration';
@@ -164,48 +165,126 @@ function substrate(map: EditableMap, intent: string): { floor: string; zone: Pic
   return {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}};
 }
 
-// Only finish new, neutral work surfaces. Specialised decks, marked sports
-// surfaces, user paint, terrain heights and route geometry stay independent.
-function wornCourts(map: EditableMap, request: string) {
+// Close small cracks below a nearly continuous, flat paved complex. Keep
+// the original contours for editing. A gap big enough to be a separate
+// space, an authored island or a locked finish must remain untouched.
+function sharedApron(pads:SceneVisualZone[], color:string):SceneVisualZone|undefined {
+  const points=pads.flatMap(z=>z.region?.kind==='polygon' ? z.region.points : []);
+  if (pads.length<2 || !points.length) return;
+  const xs=points.map(p=>p[0]), zs=points.map(p=>p[1]);
+  const x0=Math.min(...xs), x1=Math.max(...xs), z0=Math.min(...zs), z1=Math.max(...zs);
+  const nx=Math.min(64,Math.ceil(x1-x0)), nz=Math.min(64,Math.ceil(z1-z0));
+  if (Math.min(nx,nz)<4) return;
+  const empty=new Set<number>();
+  for(let i=0;i<nx;i++) for(let j=0;j<nz;j++) {
+    const x=x0+(i+.5)*(x1-x0)/nx, z=z0+(j+.5)*(z1-z0)/nz;
+    if (pads.some(p=>visualZoneWeight(p,x,z,.001)>.1)) continue;
+    empty.add(i*nz+j);
+    if (empty.size>nx*nz*.06) return;
+    if (i>=2 && j>=2 && i<nx-1 && j<nz-1 && [0,1,2].every(di=>
+        [0,1,2].every(dj=>empty.has((i-di)*nz+j-dj)))) return;
+  }
+  return {id:'manduck:shared-apron',center:[(x0+x1)/2,(z0+z1)/2],radius:Math.hypot(x1-x0,z1-z0)/2,
+    tags:['paving'],material:'brick-paver',coating:color,intensity:1,
+    region:{kind:'polygon',points:[[x0,z0],[x1,z0],[x1,z1],[x0,z1]]}};
+}
+
+// Only finish new, neutral work surfaces. User paint, terrain heights and
+// route geometry stay independent.
+function wornCourts(map: EditableMap, request: string, tone?: PropTone) {
   if (map.confirmedAt || map.paintStrokes.length || map.renderSchemeId ||
-    snow.test(request) || sand.test(request) || eroded.test(request) || hasSportSurface(request) ||
+    snow.test(request) || sand.test(request) || eroded.test(request) ||
     /黄土|夯土|泥地|泥土|土场|土路|dirt (?:field|road|track)|水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
   const zones = map.visualSemantics.zones;
   if (dominant(map,'sand') || dominant(map,'snow') || zones.some(z=>z.marking)) return;
   const neutral = new Set(['mandala-alchemy-stone-marble','mandala-farm-stone-cobblestone','mandala-farm-earth']);
   // A stripe narrower than one standing player cannot be a circulation lane.
   const stripe = (z:SceneVisualZone) => z.region?.kind === 'path' && z.region.width < 2*MANDUCK_STANDING.radius;
+  const flat = !map.waterBodies.length && map.terrain.heights.every(y=>Math.abs(y-map.terrain.heights[0])<.01);
+  // A flat, delineated play surface is not a terrain run. Equipment
+  // mentioned in the brief should not suppress the surrounding finishes.
+  // Recognise a bounded marked surface from the paint itself. A passing
+  // line, a long road, or a separate unmarked yard does not qualify.
+  const coats=new Set(zones.filter(p=>{
+    if (!flat || p.material!=='asphalt' || p.region?.kind!=='polygon' || p.materialId || p.coating ||
+        !p.id.startsWith('code:') || !p.tags.includes('paving') || Object.values(p.locks??{}).some(Boolean)) return false;
+    const points=p.region.points;
+    const spans=[0,1].map(i=>{
+      const v=points.map(q=>q[i]);
+      return Math.max(...v)-Math.min(...v);
+    });
+    if (Math.min(...spans)<5 || Math.max(...spans)>3*Math.min(...spans)) return false;
+    const axes=new Set<number>();
+    for (const line of zones) {
+      if (line.region?.kind!=='path' || line.region.width>.6 || line.material!=='concrete' ||
+          line.id.startsWith('code:route:') || !line.tags.includes('paving')) continue;
+      const pts=line.region.points;
+      if (!pts.every(([x,z])=>visualZoneWeight(p,x,z,.01)>.2)) continue;
+      for(let i=1;i<pts.length;i++) axes.add(Number(Math.abs(pts[i][0]-pts[i-1][0])>Math.abs(pts[i][1]-pts[i-1][1])));
+      if(axes.size===2) return true;
+    }
+    return false;
+  }));
+  const striped=coats.size>0;
+  if (!striped && hasSportSurface(request)) return;
   const work = (z:SceneVisualZone) => z.id.startsWith('code:') && z.region && z.intensity >= .75 && !stripe(z) &&
     !Object.values(z.locks ?? {}).some(Boolean) && !z.tags.includes('sand') && !z.tags.includes('snow') && (z.tags.includes('paving') || z.tags.includes('soil')) &&
     (!z.materialId || neutral.has(z.materialId)) && z.material !== 'asphalt' && z.material !== 'mud';
   const patches = zones.filter(work);
-  if (patches.length < 2 || !patches.some(z=>z.region?.kind==='polygon')) return;
-  const flat = !map.waterBodies.length && map.terrain.heights.every(y=>Math.abs(y-map.terrain.heights[0])<.01);
+  if (!striped && (patches.length < 2 || !patches.some(z=>z.region?.kind==='polygon'))) return;
   // Earth can connect scattered yards. Once most of the site is paved,
   // preserve a quieter second surface so the street is still legible.
   const pads = patches.filter(z => z.region?.kind === 'polygon');
   const hard = pads.filter(z => z.tags.includes('paving'));
   const joined = coversMost(map,hard,true) && (hard.length > 1 || patches.some(z => z.region?.kind === 'path'));
+  // Distinguish hard activity pads from the circulation apron even if
+  // neither surface covers half the map on its own. Paths keep one finish.
+  const mixed = flat && hard.length>0 && hard.length<pads.length && coversMost(map,pads,true);
+  const side = (z:SceneVisualZone)=>Math.abs(z.center[0])>Math.abs(z.center[1]);
+  const split = striped && joined && hard.length>=4 && hard.some(side) && hard.some(z=>!side(z));
   // On a single-colour assembly ground with lane markings, separate the
   // main pad from its surrounding aprons without outlining every zone.
   const middle = !joined && flat && pads.length >= 3 && !hard.length && zones.some(stripe) && coversMost(map,pads,true)
     ? pads.filter(z => visualZoneWeight(z,0,0) > .5) : [];
   const centre = middle.length === 1 ? middle[0] : undefined;
-  return zones.map((z):SceneVisualZone => {
+  const [main,rim,ground,secondary]=tone==='coral' ? ['#ac4943','#843833','#afab98','#949987'] :
+    tone==='moss' ? ['#267959','#175745','#8da892','#6c9783'] :
+    tone==='jade' ? ['#136b88','#17596a','#77a394','#598e86'] : ['#106297','#154e69','#709f9c','#4e8c8b'];
+  const unified=striped && zones.length+2<=MAX_VISUAL_ZONES &&
+    zones.every(z=>stripe(z) || coats.has(z) || work(z) && !z.materialId && !z.coating) &&
+    !/草坪|花圃|草地|泥土|土色|草皮|grass|garden/i.test(request)
+    ? sharedApron([...pads,...coats],ground) : undefined;
+  const result=zones.map((z):SceneVisualZone => {
+    if (coats.has(z)) {
+      return {...z,coating:main};
+    }
     // Chalk-width strokes on a new yard cannot hold a pair of sidewalk slabs.
     if (z.id.startsWith('code:') && !z.id.startsWith('code:route:') && z.region?.kind==='path' &&
         z.region.width<=.6 && z.material==='concrete' && z.tags.includes('paving') && !z.materialId &&
         !Object.values(z.locks ?? {}).some(Boolean)) return {...z,marking:'chalk'};
     if (!work(z)) return z;
     const region = z.region!;
+    if (unified && region.kind==='polygon') {
+      const enclosed=[...coats].filter(p=>p.region?.kind==='polygon' &&
+        p.region.points.every(([x,y])=>visualZoneWeight(z,x,y,.02)>.1));
+      // A shared substrate may also contain the entire feature. Only a
+      // close-fitting surround takes the stronger edge colour.
+      const inner=enclosed.length===1 ? enclosed[0].region : undefined;
+      const frames=inner?.kind==='polygon' && region.points.every(([x,y])=>
+        inner.points.some(([a,b])=>Math.hypot(x-a,y-b)<=3.5));
+      const background=enclosed.length>0 || z.tags.includes('soil') || split && !side(z);
+      const coating=frames ? rim : background ? ground : secondary;
+      return {...z,material:frames?'asphalt':'brick-paver',coating,tags:z.tags.map(t=>t==='soil'?'paving':t)};
+    }
     const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
-    const paved = joined && hard.includes(z) || z === centre;
+    const paved = (joined || mixed) && hard.includes(z) && (!split || side(z)) || z === centre;
     const finish = z.material === 'concrete' ? 'room-floor-marine' : 'room-floor-chilli';
     const tags = z.tags.map(t => paved && t === 'soil' ? 'paving' as const : t);
     return {...z,material:paved?'brick-paver':'compacted-earth',materialId:paved?finish:'mandala-farm-earth',
       tags:tags.includes('clear') ? tags : [...tags,'clear'],
       ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
   });
+  return unified ? [unified,...result] : result;
 }
 
 // Most hand-drawn yards have tiny accidental jogs. Keep indents, diagonal
@@ -242,11 +321,11 @@ export function useDraftDaylight(map: EditableMap, request: string) {
 // Only append to the completed first-generation operation list. Prepending a
 // zone in the visual data lets later authored finishes mask it in draw order.
 export function manduckGroundBase(map: EditableMap, theme: string,
-  bowls:readonly {center:[number,number];size:[number,number]}[]=[], request?:string): MapOperation[] {
+  bowls:readonly {center:[number,number];size:[number,number]}[]=[], request?:string, tone?:PropTone): MapOperation[] {
   const {zones}=map.visualSemantics;
   if (map.sceneMode!=='outdoor' || map.box.colors.floor.toLowerCase()!=='#3b4741' || zones.some(z=>z.id===underlayId))
     return [];
-  const courts=request!==undefined && !bowls.length ? wornCourts(map,request) : undefined;
+  const courts=request!==undefined && !bowls.length ? wornCourts(map,request,tone) : undefined;
   const {floor,zone}:ReturnType<typeof substrate>=courts
     ? {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}}
     : substrate(map,theme || map.name);

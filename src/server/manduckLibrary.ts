@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { MapAsset } from '../shared/map';
+import { inspectModelSpace, type ModelColliderBox } from '../shared/modelBounds';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 
 let cached: Map<string, MapAsset> | undefined;
@@ -61,12 +62,25 @@ function catalog() {
 
 
 type SetIds = {versions:string[]; loose:string[]};
+// Reviewed, independently removable subtrees. Keys include the revision:
+// a replacement mesh must declare its own groups before it can vary.
+const fixtureContents = new Map<string,string[]>([
+  ['asset-ff345fd1-83283509-md1',['bike_0','bike_2','bike_4']],
+  ['asset-b8694637-0d14e14f-md1',['cobalt','ivory']],
+  ['asset-398d82ec-396fa09a-md1',['stroller_0','stroller_1']],
+  ['asset-0d2e0b26-e09904c4-md1',['ball_0','ball_1','ball_2']],
+  ['asset-22c55796-bfee2f57-md1',['mount01_paddle','mount02_paddle','mount03_ball','mount04_rope']],
+  ['asset-813fbfaf-fd34ead2-md1',['mount01_noodle','mount02_noodle','mount03_noodle','mount04_noodle','mount05_noodle']],
+  ['asset-85d05175-33928d43-md1',['mount_bottle_0','mount_bottle_1','mount_bottle_2','mount_bottle_3']],
+  ['asset-72ce11e0-3264eff8-md1',['bottle_0','bottle_1','bottle_2','bottle_3']],
+]);
+export const fixtureCount=(id:string)=>fixtureContents.get(id)?.length ?? 0;
 let displaySets: { assets:Map<string,MapAsset>; sets:Map<string,SetIds> } | undefined;
 
 // Thin a reviewed display by whole stock groups. Frame, anchor and reserved
 // hiding space stay fixed. Stable derived IDs also work on a cold map reload.
 type Fill = 'light'|'medium';
-function editionId(id:string, fill:Fill) {
+function editionId(id:string, fill:string) {
   const hex=createHash('sha256').update('shelf-fill-v1:'+id+':'+fill).digest('hex');
   return 'asset-'+hex.slice(0,8)+'-'+hex.slice(8,16)+'-md1';
 }
@@ -77,6 +91,11 @@ function shelfEdition(base:MapAsset, fill:Fill) {
   const id=editionId(base.id,fill);
   const ordered=groups.map(n=>({n,key:editionId(id+n.id,fill)})).sort((a,b)=>a.key<b.key?-1:1);
   const removed=new Set(ordered.slice(Math.round(groups.length*(fill==='light'?.44:.73))).map(g=>g.n.id));
+  return withoutGroups(base,id,removed);
+}
+
+function withoutGroups(base:MapAsset,id:string,removed:Set<string>) {
+  const model=base.modelJson as {nodes:{id:string;parent?:string;mesh?:unknown}[]};
   // Some trays include another transform for each bottle. Walk down the
   // hierarchy even when children precede their parent in the source file.
   for (const parent of removed) {
@@ -88,6 +107,26 @@ function shelfEdition(base:MapAsset, fill:Fill) {
   const plan=base.colliderPlan;
   const boxes=plan.boxes.filter(b=>!b.sourceNodeId || live.has(b.sourceNodeId));
   const sourceMeshCount=nodes.filter(n=>n.mesh).length;
+  const groups=fixtureContents.get(base.id);
+  if (groups && plan.fallbackUsed) {
+    // A single envelope for the full fixture would still block vacated slots.
+    // Measure the fixed shell and each remaining group in the new local frame.
+    const parents=new Map(nodes.map(n=>[n.id,n.parent]));
+    const bounds=new Map<string,ModelColliderBox>();
+    for (const p of inspectModelSpace({...model,nodes}).parts) {
+      let root=p.nodeId;
+      while (root && !groups.includes(root)) root=parents.get(root);
+      const key=root ?? 'frame';
+      const box=bounds.get(key);
+      if (!box) bounds.set(key,{min:p.min,max:p.max,sourceNodeId:root??p.nodeId});
+      else for (let i=0;i<3;i++) {
+        box.min[i]=Math.min(box.min[i],p.min[i]);
+        box.max[i]=Math.max(box.max[i],p.max[i]);
+      }
+    }
+    return {...base,id,modelJson:{...model,nodes},colliderPlan:{...plan,boxes:[...bounds.values()],
+      fallbackUsed:false,sourceMeshCount,candidateCount:bounds.size}};
+  }
   const candidateCount=plan.candidateCount-(plan.boxes.length-boxes.length);
   return {...base,id,modelJson:{...model,nodes},colliderPlan:{...plan,boxes,sourceMeshCount,candidateCount}};
 }
@@ -126,6 +165,24 @@ function arrangements() {
       }
     }
   }
+  for (const [base,groups] of fixtureContents) {
+    const frame=catalog().get(base);
+    if (!frame) continue;
+    const versions:string[]=[];
+    // Keep one or more pieces. Shift the openings as well as changing the count.
+    for (const count of new Set([1,groups.length-1])) {
+      for (let i=0;i<groups.length;i++) {
+        const removed=new Set(groups.filter((_,j)=>(j+groups.length-i)%groups.length<count));
+        const id=editionId(base,'contents:'+Array.from(removed).join(','));
+        const variant=withoutGroups(frame,id,removed);
+        if (!variant.colliderPlan.boxes.length) continue;
+        if (assets.has(id)||legacy.has(id)||catalog().has(id)) throw Error('manduck_display_collision');
+        assets.set(id,variant);
+        versions.push(id);
+      }
+    }
+    if (versions.length) sets.set(base,{versions,loose:[]});
+  }
   displaySets={assets,sets};
   return displaySets;
 }
@@ -133,7 +190,7 @@ function arrangements() {
 // Keep the planner's short list compact. Alternatives remain addressable by
 // their immutable IDs for previews, saved maps and previous gallery exports.
 export function bundledDisplaySet(id:string) {
-  if (!catalog().get(id)?.tags?.includes('stocked')) return;
+  if (!fixtureCount(id) && !catalog().get(id)?.tags?.includes('stocked')) return;
   const {sets,assets}=arrangements();
   const set=sets.get(id);
   if (!set) return;
