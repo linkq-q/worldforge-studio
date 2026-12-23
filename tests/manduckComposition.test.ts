@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { compositionBrief, programmeScale, floorPockets, shareGrove } from '../src/server/manduckComposition';
+import { compositionBrief, programmeScale, floorPockets, shareGrove, activityOrder } from '../src/server/manduckComposition';
 import { briefForLayout } from '../src/server/manduckBrief';
 import { parseManduckPlan } from '../src/shared/manduckPlan';
 
@@ -28,6 +28,32 @@ it('shares one planting budget between nominated districts and protects activity
   expect(shareGrove(g,plan,[60,14,28],3).map(a=>a.zone)).not.toContain('a');
   expect(shareGrove({...g,along:'stream'},p,[60,14,28],3)).toHaveLength(1);
   expect(shareGrove(g,p,[60,14,28],1)).toEqual([g]);
+  const near={...p.zones[0],id:'c',x:-23,z:-23,width:14,depth:14};
+  const inner={...near,id:'b',x:13,z:13};
+  const sides=shareGrove({...g,share:['b']},{...p,zones:[near,inner]},[60,14,60],2);
+  expect(sides[0].count!).toBeLessThan(sides[1].count!);
+});
+
+it('reserves interior shade between primary and secondary groups without interrupting anchored rows',()=>{
+  const group=(zone:string,id:string)=>({zone,pattern:'island' as const,items:[id]});
+  const g={zone:'main',pattern:'grove' as const,items:['shade'],share:['side'],count:8};
+  const z={...plan.zones[0],id:'main',x:0,z:0,width:24,depth:24,cover:.24};
+  const p={...plan,zones:[z,{...z,id:'side',x:21,width:18}]};
+  const input=[group('main','work'),group('main','rest'),group('side','sign'),g];
+  const b=activityOrder(input,p,[60,14,60],10);
+  expect(b.map(v=>v.items![0])).toEqual(['work','shade','rest','sign','shade']);
+  expect(activityOrder(input,p,[60,14,60],4)).toEqual(input);
+  expect(input[1].items).toEqual(['rest']);
+  const fixed={...input[1],face:'main'};
+  expect(activityOrder([input[0],fixed,g],p,[60,14,60],10)[1]).toBe(fixed);
+});
+
+it('distinguishes useful shared frontage from a corner and from reserved open ground',()=>{
+  const z={...plan.zones[0],id:'work',x:-9,z:0,width:18,depth:18,cover:.21};
+  const pair={...plan,zones:[z,{...z,x:9,id:'trade'}]};
+  expect(compositionBrief(pair,[60,14,60])).toContain('work↔trade 18米');
+  expect(compositionBrief({...pair,clear:['trade']},[60,14,60])).not.toContain('↔');
+  expect(compositionBrief({...pair,zones:[z,{...z,id:'trade',x:9,z:18}]},[60,14,60])).not.toContain('↔');
 });
 it('flags a low-mass programme that occupies the middle, without moving a zone or clearing protected space',()=>{
   const src=JSON.stringify(plan);

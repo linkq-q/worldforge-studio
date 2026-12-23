@@ -33,15 +33,50 @@ export function shareGrove(g:FurnishInput,plan:ManduckPlan,size:Vec3,slots:numbe
   const choices=[...new Set([g.zone,...g.share.slice(0,6)])].flatMap(id=>{
     const z=plan.zones.find(a=>a.id===id);
     if(!z || plan.clear?.includes(id) || z.cover<.1) return [];
-    const area=z.width*z.depth;
+    // A band along two walls has less useful planting area than the same
+    // rectangle inside. Charge for the setback and the crown, not just trunks.
+    const inner=(x:number,w:number,span:number)=>{
+      const reach=span/2-Math.min(5,span*.085);
+      return Math.max(0,Math.min(x+w/2,reach)-Math.max(x-w/2,-reach));
+    };
+    const area=inner(z.x,z.width,size[0])*inner(z.z,z.depth,size[2]);
     return [{id,weight:area+2*coreArea(z,size),n:0}];
   });
-  if(choices.length<2 || choices[0].id!==g.zone || choices.length>slots) return [g];
+  if(choices.length<2 || choices[0].id!==g.zone || choices.length>slots || !choices.some(c=>c.weight>0)) return [g];
   for(let i=0;i<g.count;i++) {
     const best=choices.reduce((a,b)=>a.weight/(a.n+.5)>=b.weight/(b.n+.5) ? a:b);
     best.n++;
   }
   return choices.filter(c=>c.n).map(c=>({...g,zone:c.id,count:c.n,share:undefined}));
+}
+
+// Keep the first facility and directed rows in their original order.
+// A shared planted pocket needs ground before loose ancillary furniture.
+export function activityOrder(requested:FurnishInput[],plan:ManduckPlan,size:Vec3,limit:number) {
+  const batch:FurnishInput[]=[];
+  for(const [i,g] of requested.entries()){
+    const parts=shareGrove(g,plan,size,limit-batch.length-(requested.length-i-1));
+    for(const part of parts){
+      const z=parts.length>1 && plan.zones.find(v=>v.id===part.zone);
+      if(!z || coreArea(z,size)<16) { batch.push(part); continue; }
+      const primary=batch.findIndex(a=>a?.zone===z.id && a.pattern!=='grove');
+      const before=primary<0 ? -1 : batch.findIndex((a,j)=>j>primary && a?.zone===z.id &&
+        !a.series && !a.signature && !a.face && !a.along && !a.around &&
+        (a.pattern==='island' || a.pattern==='yard'));
+      if(before<0) batch.push(part);
+      else batch.splice(before,0,part);
+    }
+  }
+  return batch;
+}
+
+// Only a shared length can host facing activities. A point contact, a floor
+// change or a protected void cannot be offered as an entrance.
+function frontage(a:ManduckZone,b:ManduckZone) {
+  if(Math.abs(a.y-b.y)>.25) return 0;
+  const overlap=(x:number,w:number,y:number,d:number)=>Math.min(x+w/2,y+d/2)-Math.max(x-w/2,y-d/2);
+  const dx=overlap(a.x,a.width,b.x,b.width),dz=overlap(a.z,a.depth,b.z,b.depth);
+  return Math.abs(Math.min(dx,dz))<=.3 ? Math.max(dx,dz) : 0;
 }
 
 // Measure proposal pressure, not free space: the terrain and props don't exist yet.
@@ -53,6 +88,13 @@ export function compositionBrief(plan:ManduckPlan,size:Vec3) {
     .sort((a,b)=>b.share-a.share);
   if (!centre.length) return '';
   const notes=['腹地相交 '+centre.map(({z,share})=>z.id+' '+Math.round(share*100)+'%').join('、')+'。'];
+  const sides=active.flatMap((a,i)=>active.slice(i+1).flatMap(b=>{
+    const metres=frontage(a,b);
+    if(metres<6 || !centre.some(({z})=>a===z || b===z)) return [];
+    return [{metres,span:a.id+'↔'+b.id+' '+tenth(metres)+'米'}];
+  })).sort((a,b)=>b.metres-a.metres).slice(0,3);
+  if(sides.length) notes.push('内侧同层共边 '+sides.map(s=>s.span).join('、')+
+    '。选用途相通的一段共享过道，两边先留整排设施的进深。跨区支路从排尾穿过，实际门墙、球场和指定留白优先。');
   const {z,share}=centre[0];
   if (share>.5 && z.cover<.12) {
     notes.push(z.id+' 占腹地过半而实体预算仅'+Math.round(z.cover*100)+'%。先定必要净场，沿较宽一侧布置场内参与者以外的配套活动组，布置在界外靠近内场，不能全贴外围。');

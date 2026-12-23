@@ -62,7 +62,6 @@ import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
 import { shelterFloor } from '../shared/manduckShelter';
 import { approachLanes } from '../shared/manduckEntrances';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
-import { shareGrove } from './manduckComposition';
 import { islandFocus } from './manduckIsland';
 import { manduckStock, selectStock } from './manduckStock';
 import { libraryIndex, planningInventory, fitsStockRequest, sceneEntry, selectSceneAssets } from './manduckSelection';
@@ -83,7 +82,7 @@ import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
 import { galleryRails } from './galleryRails';
 import { deckAccessories } from './deckAccessories';
 import { manduckStructure } from './manduckStructure';
-import { programmeScale } from './manduckComposition';
+import { programmeScale, activityOrder } from './manduckComposition';
 import { assetKit, assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
 import { mapAssetSupportSurface, planMapObjectAttachment } from '../shared/mapAttachment';
 import { buildRawIndoorSceneCodeSystemPrompt, buildRawSceneCodeSystemPrompt } from './teacherCodePlanPrompts';
@@ -4102,14 +4101,9 @@ function executeMapCodePlanInternal(
       const ids: string[] = [];
       // Up to six activity zones may each need separate working sets.
       const limit = isManduckDraft ? Math.max(0,Math.min(24,MAX_SPATIAL_QUERIES-spatialQueryCount)) : 10;
-      const batch:FurnishInput[]=[];
       const requested=groups.slice(0,limit);
-      for(const [i,group] of requested.entries()) {
-        const slots=limit-batch.length-(requested.length-i-1);
-        if(isManduckDraft && !indoorRoom && spatialPlan)
-          batch.push(...shareGrove(group,spatialPlan,map.box.size,slots));
-        else batch.push(group);
-      }
+      const batch=isManduckDraft && !indoorRoom && spatialPlan
+        ? activityOrder(requested,spatialPlan,map.box.size,limit) : requested;
       if (isManduckDraft && !indoorRoom && spatialPlan && !map.objects.length && !options.preserveFinishes &&
           !options.preserveHeading && !spatialPlan.clear?.length &&
           !/只留一条|只有一条|单一路|单一主路|无支路|无路|不铺路|single (road|path)/i.test(options.manduckIntent!) &&

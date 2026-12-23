@@ -1011,8 +1011,14 @@ function solveZone(
         const [w,h,d]=item.dimensions;
         const body={x,z,dx:(w*c+d*s)/2,dz:(w*s+d*c)/2};
         if (!clear(x,z,body.dx,body.dz,h,'normal',undefined,!!item.trunk)) continue;
+        // When two crowns back onto the perimeter the wall already closes
+        // one side. Leave a full cross-aisle between them. Keep authored rows.
+        const boundary=(a:FloorBox)=>Math.min(map.box.size[0]/2-Math.abs(a.x)-a.dx,
+          map.box.size[2]/2-Math.abs(a.z)-a.dz)<5;
+        const rim=scatter && boundary(body);
         if (item.repeatable && occupied.some(b=>b.crown &&
-            Math.hypot(Math.max(0,Math.abs(x-b.x)-body.dx-b.dx),Math.max(0,Math.abs(z-b.z)-body.dz-b.dz))<1.12)) continue;
+            Math.hypot(Math.max(0,Math.abs(x-b.x)-body.dx-b.dx),Math.max(0,Math.abs(z-b.z)-body.dz-b.dz))<
+            (rim && boundary(b) ? 3 : 1.12))) continue;
         if (item.trunk && !groveGround(item.trunk,x,z,yaw,floor)) continue;
         if (sight && spawn && h>=1.25 && crossesFloorBox(x,z,body.dx+.35,body.dz+.35,spawn,sight.end)) continue;
         if (!admit([body])) continue;
