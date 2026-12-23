@@ -33,9 +33,9 @@
   {
     "terms": ["洗衣", "干洗", "洗烘", "洗晒", "晾衣", "烘衣", "衣物洗护", "布草", "折衣", "laundry"],
     "specific": {
-      "asset-53016833-15c646ab-md1": "滚筒洗衣机组",
-      "asset-5f56fb75-686b48f8-md1": "宽面折衣台",
-      "asset-ea41f78f-6bc6b2a4-md1": "风干柜",
+      "asset-53016833-8275f9a4-md1": "滚筒洗衣机组",
+      "asset-5f56fb75-8e08a85a-md1": "宽面折衣台",
+      "asset-ea41f78f-3cc687e1-md1": "风干柜",
       "asset-b18bb3f2-dc9cdca1-md1": "白巾晾衣屏"
     },
     "tags": ["clean-laundry"]
@@ -43,10 +43,10 @@
   {
     "terms": ["理发", "剪发", "美发", "洗发", "发廊", "造型师", "barber", "salon"],
     "specific": {
-      "asset-62081d95-8f3c1e5a-md1": "升降理发椅"
+      "asset-62081d95-a52aaaa9-md1": "升降理发椅"
     },
     "related": {
-      "asset-9e38c930-52909f5f-md1": "拱镜梳妆台"
+      "asset-9e38c930-bbb3c850-md1": "拱镜梳妆台"
     }
   },
   {
@@ -100,10 +100,10 @@
   {
     "terms": ["棋盘", "下棋", "象棋", "围棋", "棋摊", "对弈", "chess"],
     "specific": {
-      "asset-83e2f8ae-b68cd801-md1": "石棋桌连棋盘"
+      "asset-83e2f8ae-b04ed5e0-md1": "石棋桌连棋盘"
     },
     "related": {
-      "asset-f3ac57a8-5e5c867c-md1": "圆石棋凳"
+      "asset-f3ac57a8-dc20238c-md1": "圆石棋凳"
     }
   },
   {
@@ -146,7 +146,7 @@
   {
     "terms": ["动物", "宠物", "救助", "领养", "猫咪", "狗狗", "猫舍", "犬舍", "猫咖", "兽医", "pet"],
     "specific": {
-      "asset-7067f9b7-4090fafc-md1": "杏橙软边宠物窝"
+      "asset-7067f9b7-737717de-md1": "杏橙软边宠物窝"
     }
   },
   {
@@ -166,13 +166,13 @@
     },
     "related": {
       "asset-01a9b4f5-8ac9080b-md1": "黄铜宽银幕",
-      "asset-8e43d885-825dc5d2-md1": "遮光幕翼"
+      "asset-8e43d885-5b984bb8-md1": "遮光幕翼"
     }
   },
   {
     "terms": ["篮球", "投篮", "篮架", "球场", "体育馆", "运动场", "操场", "basketball"],
     "specific": {
-      "asset-b5de0a87-ef97fcaf-md1": "橙色篮球架"
+      "asset-b5de0a87-abea75ea-md1": "橙色篮球架"
     }
   },
   {
@@ -182,15 +182,15 @@
       "asset-d7635944-4b7ac051-md1": "实背鱼摊柜"
     },
     "related": {
-      "asset-97acf413-f617bf43-md1": "港蓝卧式冰柜",
-      "asset-98c14b54-128cd1e6-md1": "冰鲜玻璃柜"
+      "asset-97acf413-bfc0ead7-md1": "港蓝卧式冰柜",
+      "asset-98c14b54-5332fd1f-md1": "冰鲜玻璃柜"
     }
   },
   {
     "terms": ["修车", "车辆检修", "加油站", "轮胎", "汽修", "维修", "保养", "检修", "车行", "机修", "repair", "garage"],
     "related": {
       "asset-c0156e62-284e6391-md1": "青绿检修台",
-      "asset-cfbc4d68-273bf8f7-md1": "橘边工具车"
+      "asset-cfbc4d68-509de79a-md1": "橘边工具车"
     }
   },
   {
@@ -208,11 +208,11 @@
   },
   {
     "terms": ["轿车", "停车场", "泊车", "车位", "加油站", "汽车维修", "汽修", "parking"],
-    "specific": { "asset-b3fc69f8-8fd29429-md1": "薄荷旅行轿车" }
+    "specific": { "asset-b3fc69f8-0390ba17-md1": "薄荷旅行轿车" }
   },
   {
     "terms": ["木雕", "木作", "木工", "雕刻", "木艺", "woodwork", "woodcarving"],
-    "related": { "asset-8eeec5d8-1376e82f-md1": "木雕小鸭" }
+    "related": { "asset-8eeec5d8-e550b34f-md1": "木雕小鸭" }
   },
   {
     "terms": ["补水", "饮料", "饮品", "冷饮", "果汁", "汽水", "茶饮", "水吧", "果饮", "解渴", "喝水", "beverage", "drink"],
@@ -227,7 +227,7 @@
   {
     "terms": ["售货", "便利", "商店", "超市", "零售", "日用", "选购", "货架", "商铺", "零食", "杂货", "grocery", "retail"],
     "related": {
-      "asset-da8269eb-f6a0f84d-md1": "日用双面架",
+      "asset-da8269eb-ddb44360-md1": "日用双面架",
       "asset-6fb09231-a30b0948-md1": "零食货架",
       "asset-125abd68-26a0b365-md1": "特价货岛",
       "asset-fd853db1-5dc8a5a0-md1": "折角收银柜"
@@ -244,8 +244,8 @@
   {
     "terms": ["行李", "寄存", "旅馆", "旅客", "站厅", "酒店", "入住", "酒楼", "前台", "旅店", "luggage"],
     "related": {
-      "asset-e1bfc1eb-a1863864-md1": "黄铜行李车",
-      "asset-97e39c60-b5148885-md1": "挂牌旅行箱",
+      "asset-e1bfc1eb-f1783326-md1": "黄铜行李车",
+      "asset-97e39c60-78391e82-md1": "挂牌旅行箱",
       "asset-c56570a3-27c8d7d8-md1": "黄铜接待岛"
     }
   },
@@ -262,8 +262,195 @@
     "terms": ["洗碗", "后厨", "回收餐具", "厨房", "餐具回收", "洗菜", "kitchen"],
     "related": {
       "asset-47ec496a-3ed02902-md1": "沥水架",
-      "asset-b70b6098-d52b9c45-md1": "餐具回收台"
+      "asset-b70b6098-0451cfb6-md1": "餐具回收台"
     },
     "tags": ["clean-dish"]
+  },
+  {
+    "terms": ["提琴", "弦乐", "乐团", "交响", "乐谱", "乐席", "管弦", "乐队排练", "合奏", "弦乐琴房", "音乐排练", "orchestra", "violin", "cello"],
+    "specific": {
+      "asset-29507bbc-c0b3a72b-md1": "小提琴乐席",
+      "asset-610735d1-0b5228bf-md1": "大提琴乐席",
+      "asset-6a94e5bf-ed8b70be-md1": "立式琴箱架",
+      "asset-2dd0e575-1c6ac452-md1": "分谱架"
+    }
+  },
+  {
+    "terms": ["接力赛", "接力棒", "运动会", "田径", "接力跑", "接力草坪", "环形跑道", "短跑", "relay race"],
+    "specific": {
+      "asset-970e88e4-198109a8-md1": "橘白接力棒筐"
+    }
+  },
+  {
+    "terms": ["写生", "绘画", "水彩", "画室", "美术", "调色盘", "画材", "油画", "水粉", "art class", "art studio", "painting"],
+    "specific": {
+      "asset-d05e9179-d4273830-md1": "盆花写生台",
+      "asset-89da512e-9fa90a7e-md1": "水彩调色盘"
+    }
+  },
+  {
+    "terms": ["宠物", "猫舍", "狗舍", "犬舍", "训犬", "宠物屋", "小狗", "puppy", "kennel", "pet"],
+    "specific": {
+      "asset-c77f6975-cc004cbe-md1": "薄荷平顶宠物屋"
+    }
+  },
+  {
+    "terms": ["宠物领养", "宠物训练", "宠物游乐", "宠物乐园", "宠物活动", "宠物运动", "犬训练", "训犬", "狗狗公园", "犬敏捷", "dog park", "agility course"],
+    "specific": {
+      "asset-8c6c752f-b0a91ea6-md1": "穿洞训练台",
+      "asset-fc15b157-1bc782bd-md1": "爪印投球门"
+    }
+  },
+  {
+    "terms": ["生鲜超市", "鱼市", "渔市", "渔货", "水产", "海鲜", "鲜鱼", "鱼摊", "冰鲜", "fish market", "seafood"],
+    "specific": {
+      "asset-2b2c2e5a-790487a4-md1": "冰鲜鱼盘"
+    }
+  },
+  {
+    "terms": ["汽修", "汽车维修", "车辆检修", "车辆维修", "修车厂", "修车行", "保养车间", "汽车保养", "汽车修理", "修理厂", "auto repair"],
+    "specific": {
+      "asset-29a74ec9-237cb05e-md1": "双柱举升机",
+      "asset-b71ac9ce-5df62d92-md1": "候修轿车"
+    },
+    "related": {
+      "asset-dfdcbcde-ec3300d6-md1": "擦干棚支架"
+    }
+  },
+  {
+    "terms": ["自行车", "骑行", "单车", "租车还车", "自行车架", "bicycle", "bike rack", "bike rental", "cycling"],
+    "specific": {
+      "asset-ff345fd1-83283509-md1": "橘边锁车排",
+      "asset-b8694637-0d14e14f-md1": "蓝白双车架"
+    }
+  },
+  {
+    "terms": ["骑行驿站", "单车驿站", "自行车驿站", "单车租赁", "自行车租赁", "单车维修", "单车检修", "自行车维修", "自行车检修", "bike repair", "bike rental"],
+    "specific": {
+      "asset-db85d011-9b14530a-md1": "租还服务岛",
+      "asset-421961f7-4247b329-md1": "自行车检修夹台"
+    }
+  },
+  {
+    "terms": ["木桥", "桥面", "过桥", "骑行桥", "双桥", "桥头", "自行车桥", "步行桥", "人行桥", "bridge"],
+    "specific": {
+      "asset-4ebbfa0c-59b8c637-md1": "木面骑行桥"
+    }
+  },
+  {
+    "terms": ["物理课", "物理实验", "物理学", "物理教室", "力学课", "力学实验", "斜面实验", "单摆", "槽码", "杠杆实验", "physics", "pendulum"],
+    "specific": {
+      "asset-93111c58-d4520645-md1": "单摆演示架",
+      "asset-034c8e14-f8b2329d-md1": "斜面小车",
+      "asset-ed582ab0-17865408-md1": "槽码盒"
+    }
+  },
+  {
+    "terms": ["物理课", "物理实验", "物理学", "物理教室", "电路课", "电路实验", "电学", "变阻器", "欧姆", "电阻", "physics", "resistor"],
+    "specific": {
+      "asset-0a774632-be7afaca-md1": "滑动变阻器"
+    }
+  },
+  {
+    "terms": ["理发", "剪发", "美发", "造型沙龙", "发廊", "洗头", "剃须", "修面", "剃头", "hair salon", "barber"],
+    "specific": {
+      "asset-36a48694-a1b587b2-md1": "仰躺洗头床",
+      "asset-385c8b93-a351002e-md1": "剪发工具车",
+      "asset-e74a9e4b-abf8a25b-md1": "剃须刷具"
+    }
+  },
+  {
+    "terms": ["童车", "儿童公园", "婴儿车", "母婴", "亲子乐园", "婴幼儿", "推车寄存", "strollers", "stroller"],
+    "specific": {
+      "asset-398d82ec-396fa09a-md1": "童车停放架"
+    }
+  },
+  {
+    "terms": ["榫卯", "木艺课", "木工", "木作坊", "木作课", "木作室", "木匠", "木雕", "木制品加工", "木材加工", "joinery", "carpentry", "woodworking"],
+    "specific": {
+      "asset-7a373234-c76584de-md1": "榫卯木样",
+      "asset-8d7e0fdb-dec8641e-md1": "榫卯样柜"
+    }
+  },
+  {
+    "terms": ["报刊", "书报", "报亭", "阅报", "卖报", "售报", "杂志摊", "newsstand", "newspaper kiosk"],
+    "specific": {
+      "asset-030e2357-57253a4b-md1": "松绿折檐报刊亭"
+    }
+  },
+  {
+    "terms": ["加油站", "加油岛", "加油机", "加油区", "加油服务", "加油棚", "加油泵", "车辆加油", "汽车加油", "油价", "油站", "油泵", "gas station", "petrol station", "fuel pump"],
+    "specific": {
+      "asset-c9f283a4-f5e20f74-md1": "青柠加油机",
+      "asset-c8ffdfda-db1568f0-md1": "防撞泵岛",
+      "asset-911d0ede-6216b9b8-md1": "双柱加油棚",
+      "asset-fbcdfc1a-5bad8e1c-md1": "街角油价塔",
+      "asset-0e6a4846-b8898709-md1": "青柠站房"
+    }
+  },
+  {
+    "terms": ["绘本", "阅读区", "阅览", "亲子阅读", "图书馆", "图书室", "读书角", "图书角", "library", "reading room"],
+    "related": {
+      "asset-56a33c38-22d5a44b-md1": "绘本矮架",
+      "asset-6a093864-226e018d-md1": "阅览吊灯"
+    }
+  },
+  {
+    "terms": ["野外露营", "帐篷", "营地", "露营", "露天营地", "camping", "campsite"],
+    "related": {
+      "asset-41fc0866-d5ebea26-md1": "橘脊双坡帐篷"
+    }
+  },
+  {
+    "terms": ["拼餐", "合餐", "长餐桌", "长桌宴", "集体用餐", "宴会", "食堂", "餐馆", "communal table", "banquet"],
+    "specific": {
+      "asset-77f4f187-1a019d74-md1": "合餐长桌"
+    }
+  },
+  {
+    "terms": ["寄件", "快递", "包裹", "邮局", "取件码", "取件终端", "快递自提", "邮政", "post office", "parcel"],
+    "specific": {
+      "asset-97df29ce-45198cf9-md1": "取件终端"
+    }
+  },
+  {
+    "terms": ["早餐摊", "早点摊", "菜市场", "早市", "早摊", "菜摊", "蔬菜摊", "鲜蔬", "早餐铺", "produce market"],
+    "related": {
+      "asset-acf13f0e-aeca1309-md1": "姜黄双开间早餐棚",
+      "asset-d22caf56-8ef98e9a-md1": "竹编青菜筐"
+    }
+  },
+  {
+    "terms": ["儿童公园", "游乐场", "操场", "体育器材", "球车", "球筐", "球架", "球类", "体育场", "球场", "运动场", "playground", "sports field"],
+    "related": {
+      "asset-6923f12b-d44c81ee-md1": "实背带轮球车",
+      "asset-0d2e0b26-e09904c4-md1": "公园彩球筐"
+    }
+  },
+  {
+    "terms": ["岸边", "河岸", "湖岸", "湖畔", "河畔", "垂柳", "柳树", "堤岸", "柳荫", "riverbank", "willow"],
+    "related": {
+      "asset-3d757cfc-771b041e-md1": "河岸垂柳"
+    }
+  },
+  {
+    "terms": ["健身", "健身器材", "户外运动", "扭腰", "转腰", "户外锻炼", "outdoor gym"],
+    "related": {
+      "asset-8d77fa95-69fc56bb-md1": "三位转腰盘"
+    }
+  },
+  {
+    "terms": ["侧高窗", "高侧窗", "采光高窗", "高窗", "高位窗", "明亮高窗", "clerestory"],
+    "related": {
+      "asset-914fce66-ee4c4a88-md1": "食堂高窗",
+      "asset-cd58e815-a6f4cf20-md1": "高侧窗",
+      "asset-74dbfcd0-d3817ec6-md1": "湖蓝高窗"
+    }
+  },
+  {
+    "terms": ["冷白吊灯", "双管灯", "日光灯", "灯管", "冷白灯", "冷光灯", "荧光灯", "fluorescent light"],
+    "related": {
+      "asset-1024913a-1b890811-md1": "冷白双管灯"
+    }
   }
 ]

@@ -27,7 +27,10 @@ function catalog() {
   const features:MapAsset[]=JSON.parse(gunzipSync(subjects).toString('utf8')).assets;
   const approved=readFileSync(new URL('../../assets/manduck/curated12.json.gz', import.meta.url));
   const curated:MapAsset[]=JSON.parse(gunzipSync(approved).toString('utf8')).assets;
-  const everyday=readFileSync(new URL('../../assets/manduck/everyday-v1.json.gz', import.meta.url));
+  // Saved maps use full IDs. The planner keeps the short codes for the reviewed editions.
+  const previous=readFileSync(new URL('../../assets/manduck/everyday-v1.json.gz', import.meta.url));
+  for(const old of JSON.parse(gunzipSync(previous).toString('utf8')).assets as MapAsset[])legacy.set(old.id,old);
+  const everyday=readFileSync(new URL('../../assets/manduck/everyday-v2.json.gz', import.meta.url));
   const additions:MapAsset[]=JSON.parse(gunzipSync(everyday).toString('utf8')).assets;
   assets.push(...stock,...buildingParts,...features,...curated,...additions);
   if (new Set(assets.map(a => a.id.slice(6, 14))).size !== assets.length || assets.some((a) => a.libraryId !== MANDUCK_SCENE_LIBRARY || !a.modelJson))

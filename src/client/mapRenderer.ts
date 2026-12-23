@@ -391,7 +391,8 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
   const instancing = await buildMapPrimitiveBatches(map.objects.flatMap((object) => {
     const asset = object.visible && object.assetId ? assets.get(object.assetId) : undefined;
     const objectGroup = objectGroups.get(object.id);
-    const automatic = asset && !object.locked && (asset.libraryId===MANDUCK_SCENE_LIBRARY ||
+    const keepOriginal = asset?.tags?.includes('everyday14') && !asset.tags.includes('finish-voxel');
+    const automatic = asset && !object.locked && !keepOriginal && (asset.libraryId===MANDUCK_SCENE_LIBRARY ||
       (asset.provider==='gpt' && !asset.libraryId));
     // Foundation skins are stretched to their slot in populateObjectVisuals, not batched at the raw asset size.
     return asset && objectGroup && !object.behavior?.animation && !object.foundation

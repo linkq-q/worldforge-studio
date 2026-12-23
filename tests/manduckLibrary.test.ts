@@ -13,7 +13,7 @@ import { manduckProps } from '../src/server/manduckProps';
 import { buildMapCodePlannerSystemPrompt, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { createEmptyMap } from '../src/shared/map';
 import { carrierModelHint } from '../src/server/manduckDressing';
-import { manduckSceneLibrary } from '../src/server/manduckLibrary';
+import { bundledSceneAsset, manduckSceneLibrary } from '../src/server/manduckLibrary';
 import activities from '../assets/manduck/activities.json';
 
 describe('read-only scene library', () => {
@@ -92,6 +92,13 @@ describe('read-only scene library', () => {
   });
   it('makes everyday stock available at its measured size without publishing source prompts',()=>{
     const extra=assets.filter(a=>a.tags?.includes('everyday14'));
+    expect(extra).toHaveLength(111);
+    expect(extra.filter(a=>a.tags?.includes('finish-voxel'))).toHaveLength(61);
+    const previous=JSON.parse(gunzipSync(readFileSync(new URL('../assets/manduck/everyday-v1.json.gz',import.meta.url))).toString()).assets;
+    for (const old of previous) {
+      expect(bundledSceneAsset(old.id)).toEqual(old);
+      expect(extra.filter(a=>a.id.slice(6,14)===old.id.slice(6,14))).toHaveLength(1);
+    }
     expect(extra.map(a=>a.name)).toEqual(expect.arrayContaining(['杏木卡座','晾画架','贯通冲洗拱门']));
     for(const a of extra) {
       expect(a.prompt).toBe('');
@@ -314,7 +321,9 @@ describe('read-only scene library', () => {
     expect(indoor.slice(2)).toContain('朱漆短舞台');
     expect(libraryIndex([...assets].reverse(),true)).toEqual(libraryIndex(assets,true));
     expect(libraryIndex(assets,true,'读书厅黄铜三联高窗').find(t=>t[0]==='architecture')?.slice(2)).toContain('黄铜三联高窗');
-    expect(indoor.slice(2)).toContain('工坊高窗');
+    expect(assets.some(a=>indoor.slice(2).includes(a.name) && a.tags?.includes('inset') &&
+      a.tags.includes('daylight') && a.tags.includes('window'))).toBe(true);
+    expect(libraryIndex(assets,true,'工坊高窗').find(t=>t[0]==='architecture')?.slice(2)).toContain('工坊高窗');
     for (const row of libraryIndex(assets)) expect(new Set(row.slice(2)).size).toBe(row.length-2);
     const pick=(label:string,inside:boolean)=>selectSceneAssets(assets,inside,label).filter(a=>a.name.includes(label));
     for (const label of ['双脊温室','双开间装筐棚','平顶洗衣棚','四翼风车塔','裁判发奖亭','采光高窗墙','装卸门廊']) {
