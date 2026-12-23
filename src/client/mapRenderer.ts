@@ -829,10 +829,16 @@ function applyTerrainGrassTint(
       color.lerp(grassColor, transition * style.groundTintStrength);
     }
     if (coverage) {
-      const u = Math.floor((x / map.box.size[0] + 0.5) * coverage.width);
-      const v = Math.floor((0.5 - z / map.box.size[2]) * coverage.height);
+      const u = Math.round((x / map.box.size[0] + 0.5) * (coverage.width-1));
+      const v = Math.round((0.5 - z / map.box.size[2]) * (coverage.height-1));
       if (u >= 0 && u < coverage.width && v >= 0 && v < coverage.height) {
-        color.lerp(white, coverage.data[(v * coverage.width + u) * 4 + 3] / 255);
+        const sample=(i:number,j:number)=>coverage.data[(j*coverage.width+i)*4+3];
+        const alpha=sample(u,v);
+        // Keep the transition just inside the hardscape instead of a pale
+        // grass halo where the material filter still sees the white atlas.
+        const inner = alpha && u>0 && v>0 && u+1<coverage.width && v+1<coverage.height
+          ? Math.min(alpha,sample(u-1,v),sample(u+1,v),sample(u,v-1),sample(u,v+1)) : alpha;
+        color.lerp(white,(inner*.72+alpha*.28)/255);
       }
     }
     return color;
@@ -3615,6 +3621,13 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
     brush.clearRect(0, 0, size, size);
     drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
     const px:[number,number]=[size / map.box.size[0],size / map.box.size[2]];
+    if (zone.region?.kind==='path' && zone.edge==='round' && zone.materialId==='mandala-farm-earth') {
+      // One warm shoulder under the walk, with the identical stroke on both
+      // material channels. No bright unpainted strip at the tile/earth seam.
+      composite.globalCompositeOperation='source-over';
+      const border=channel==='bump' ? '#777777' : channel ? '#d8d8d8' : '#a46d3e';
+      drawSemanticPath(composite,map,{...zone.region,width:zone.region.width+.38},border,.66,size,size,true);
+    }
     const swatch=roomFinish(zone.materialId);
     const key=zone.coating ? zone.material+zone.coating : zone.materialId??'';
     let pattern=patterns.get(key);
@@ -3643,6 +3656,8 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
       }
       patterns.set(key,pattern);
     }
+    if (channel && zone.edge==='round' && zone.materialId==='mandala-farm-earth')
+      pattern=channel==='bump' ? '#858585' : '#d8d8d8';
     if (!pattern && swatch?.surface==='floor') {
       if (channel==='roughness') {
         const v=Math.round(swatch.roughness*255);
@@ -3677,7 +3692,9 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
   drawBowlMarkings(composite, map, size);
   ctx.drawImage(layer, 0, 0);
   // A catalog tile has its own albedo. Neutralize the native terrain tint under the same painted mask.
-  mask.width = mask.height = Math.min(256, size);
+  // Match the 512-sample tint lookup. A half-resolution, point-sampled
+  // alpha mask used to brighten bare ground along every diagonal edge.
+  mask.width = mask.height = Math.min(512, size);
   brush.drawImage(layer, 0, 0, mask.width, mask.height);
   authoredTerrainCoverage.set(ctx.canvas, brush.getImageData(0, 0, mask.width, mask.height));
 }
@@ -4623,7 +4640,21 @@ function drawSemanticPath(
   ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(points[0][0], points[0][1]);
-  points.slice(1).forEach((point) => ctx.lineTo(point[0], point[1]));
+  // Keep endpoints and straight runs registered to their editable axes.
+  // Ease only the turn, with a bounded radius even on very short legs.
+  for (let i=1;i<points.length;i++) {
+    const [x,z]=points[i];
+    if (!continuous || !ctx.quadraticCurveTo || !points[i+1]) {
+      ctx.lineTo(x,z);
+      continue;
+    }
+    const lead=([u,v]:number[])=>{
+      const t=Math.min(.46,region.width*pixelsPerMetre*.9/Math.max(.01,Math.hypot(u-x,v-z)));
+      return [x+(u-x)*t,z+(v-z)*t] as const;
+    };
+    ctx.lineTo(...lead(points[i-1]));
+    ctx.quadraticCurveTo(x,z,...lead(points[i+1]));
+  }
   ctx.strokeStyle = withOpacity(color, opacity * 0.3);
   ctx.lineWidth = Math.max(1, region.width * pixelsPerMetre);
   ctx.stroke();

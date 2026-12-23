@@ -221,14 +221,20 @@ type PlanPoint = [number, number];
 export type StreetAxis = { a: PlanPoint; b: PlanPoint; width: number };
 export function streetAxes(line: PlanPoint[], width: number) {
   const axes: StreetAxis[] = [];
-  let i = 0;
   for (let j = 1; j < line.length; j++) {
-    const a = line[i],
-      b = line[j];
-    if (j === line.length - 1 || Math.hypot(b[0] - a[0], b[1] - a[1]) >= 9) {
-      axes.push({ a, b, width });
-      i = j;
+    const a = line[j-1], b = line[j];
+    const dx = b[0]-a[0], dz = b[1]-a[1];
+    if (Math.hypot(dx,dz)<.001) continue;
+    // Preserve even short turns. Only coalesce forward collinear runs.
+    const prev = axes[axes.length-1];
+    if (prev) {
+      const u = a[0]-prev.a[0], v = a[1]-prev.a[1];
+      if (u*dx+v*dz>0 && Math.abs(u*dz-v*dx)<1e-6) {
+        prev.b = b;
+        continue;
+      }
     }
+    axes.push({a,b,width});
   }
   return axes;
 }
@@ -313,19 +319,13 @@ export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: numbe
       const yaw = Math.atan2(-nx, -nz);
       for (let j = 0; j < n; j++) {
         const k = j - (n - 1) / 2;
-        for (const extra of compact ? [0] : [0, 0.8, 1.6]) {
-          // The collision solver reserves the full rotated AABB, including on bends.
-          const retreat = Math.max(0.75, width * 0.5) + depth * 0.5 + setback + Math.abs(ex * ez) * pitch + extra;
-          const x = a[0] + ex * (base + k * pitch) + nx * retreat,
-            z = a[1] + ez * (base + k * pitch) + nz * retreat;
-          if (Math.abs(x - zone.x) > zone.width / 2 - 0.4 || Math.abs(z - zone.z) > zone.depth / 2 - 0.4) continue;
-          rows.push({
-            x,
-            z,
-            yaw,
-            rank: 1.8 * extra + Math.abs(k) * 0.13 + Math.hypot(x, z) * 0.018 - 0.055 * (hi - lo)
-          });
-        }
+        // The row, including its bend, shares a single setback. A blocked
+        // bay leaves a gap rather than starting a parallel row by itself.
+        const retreat = Math.max(.75, width / 2) + depth / 2 + setback + Math.abs(ex * ez) * pitch;
+        const x = a[0] + ex * (base + k * pitch) + nx * retreat,
+          z = a[1] + ez * (base + k * pitch) + nz * retreat;
+        if (Math.abs(x - zone.x) > zone.width / 2 - .4 || Math.abs(z - zone.z) > zone.depth / 2 - .4) continue;
+        rows.push({ x,z,yaw,rank: Math.abs(k)*.13 + Math.hypot(x,z)*.018 - .055*(hi-lo) });
       }
     }
   }

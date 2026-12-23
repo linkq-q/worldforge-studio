@@ -3,8 +3,13 @@ import { createEmptyMap, type MapAsset } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import type { ManduckZone } from '../src/shared/manduckPlan';
 import { furnishZone, type Furnishing, type FloorBox } from '../src/server/manduckFurnish';
-import { stationBudget } from '../src/server/manduckActivity';
+import { stationBudget, streetAxes } from '../src/server/manduckActivity';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+
+it('does not cut across a street corner when the first segment is short',()=>{
+  const axes=streetAxes([[9,28],[9,24],[9,21],[1,0]],4.4);
+  expect(axes.map(a=>[a.a,a.b])).toEqual([[[9,28],[9,21]],[[9,21],[1,0]]]);
+});
 
 const zone: ManduckZone = {
   id: 'court',
