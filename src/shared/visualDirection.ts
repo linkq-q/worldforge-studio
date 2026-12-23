@@ -55,6 +55,8 @@ export interface SceneVisualZone {
   marking?: 'skate-bowl' | 'ski-cruise' | 'ski-sport' | 'stone-paving' | 'chalk';
   /** Opaque paint over an authored hard surface, below its line markings. */
   coating?: string;
+  /** Continuous farm-style joins on newly laid outdoor ground. */
+  edge?: 'round';
   materialId?: string;
   id: string;
   tags: VisualZoneTag[];
@@ -290,6 +292,7 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     ...((region?.kind==='polygon' || region?.kind==='path' && material==='asphalt') && tags.includes('paving') && !raw.materialId &&
       typeof raw.coating==='string' && /^#[\da-f]{6}$/i.test(raw.coating) ? {coating:raw.coating} : {}),
     ...(region ? { region } : {}),
+    ...(raw.edge==='round' && region && region.kind!=='circle' ? {edge:'round' as const} : {}),
     ...((raw.marking==='ski-cruise'||raw.marking==='ski-sport') && region?.kind==='path' && tags.includes('snow')
       ? {marking:raw.marking} : {}),
     ...(raw.marking==='skate-bowl' && region?.kind==='polygon' ? {marking:'skate-bowl' as const} : {}),

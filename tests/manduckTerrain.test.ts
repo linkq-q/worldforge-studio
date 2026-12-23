@@ -344,7 +344,7 @@ it('ties a marked floor, its surround and adjoining aprons together without fill
   expect(next.find(z=>z.id===main.id)?.coating).toBe(get(main.id).coating);
 });
 
-it('preserves visible road width, district accents and separate hard and soft surfaces on a new site',()=>{
+it('keeps a single tiled finish, rounds exposed corners and connects through the farm earth network',()=>{
   const m=plain();
   const pad=(x:number, material:'brick-paver'|'compacted-earth')=>({
     id:'code:pad'+x,center:[x,0] as [number,number],radius:10,intensity:1,material,
@@ -358,17 +358,50 @@ it('preserves visible road width, district accents and separate hard and soft su
   m.visualSemantics.zones=[a,b,c,path];
   const result=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
   const find=(id:string)=>result.find(z=>z.id===id)!;
-  expect(find(path.id)).toMatchObject({material:'asphalt',region:path.region});
-  expect(find(path.id).coating).toBeTruthy();
-  expect(find(a.id).coating).not.toBe(find(b.id).coating);
-  expect(find(b.id).coating).not.toBe(find(path.id).coating);
+  expect(find(path.id)).toMatchObject({materialId:'room-floor-chilli',region:path.region,edge:'round'});
+  expect(find(path.id).coating).toBeUndefined();
+  expect(find(a.id).materialId).toBe('room-floor-chilli');
+  expect(find(a.id).materialId).toBe(find(b.id).materialId);
+  expect(find(b.id).edge).toBe('round');
+  expect(result.indexOf(find(path.id))).toBeLessThan(result.indexOf(find(a.id)));
   expect(find(c.id).materialId).toBe('mandala-farm-earth');
+  const lane={...path,material:c.material,tags:c.tags,region:{...path.region,points:[[-15,0],[0,0],[15,0]] as [number,number][]}};
+  const courts=[a,b,c].map(p=>({...p,tags:c.tags,material:c.material}));
+  m.visualSemantics.zones=[lane,...courts];
+  const plaza=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
+  const road=plaza.find(z=>z.id===lane.id)!;
+  expect(road.materialId).toBe('mandala-farm-earth');
+  for(const court of courts){
+    const finish=plaza.find(z=>z.id===court.id)!;
+    expect(finish.materialId).not.toBe(road.materialId);
+    expect(plaza.indexOf(finish)).toBeLessThan(plaza.indexOf(road));
+  }
+  const arrival={...lane,region:{...lane.region,points:[[-10,0],[0,0],[10,0]] as [number,number][]}};
+  m.visualSemantics.zones=[...courts,arrival];
+  const joined=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
+  const index=(id:string)=>joined.findIndex(z=>z.id===id);
+  expect(joined[index(arrival.id)].region).toEqual(arrival.region);
+  expect(index(b.id)).toBeLessThan(index(arrival.id));
+  expect(index(arrival.id)).toBeLessThan(Math.min(index(a.id),index(c.id)));
+  m.visualSemantics.zones=[...courts.slice(0,1),courts[2],arrival];
+  const pair=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
+  expect(pair.find(z=>z.id===a.id)?.materialId).toBe('room-floor-chilli');
+  expect(pair.find(z=>z.id===arrival.id)?.materialId).toBe('mandala-farm-earth');
+  // A grassy break must survive a compound plaza on uneven terrain.
+  const wash={...courts[1],id:'code:wash',radius:18,region:{kind:'polygon' as const,
+    points:[[-14,-5],[14,-5],[14,5],[-14,5]] as [number,number][]}};
+  m.terrain.heights[1]+=1;
+  m.visualSemantics.zones=[wash,...courts,arrival];
+  const split=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
+  expect(split.find(z=>z.id===wash.id)).toMatchObject({materialId:'mandala-farm-grass-fine',tags:['grass']});
+  expect(split.find(z=>z.id===arrival.id)?.region).toEqual(arrival.region);
+  expect(split.filter(z=>z.materialId==='room-floor-chilli')).toHaveLength(3);
   // A raised pad elsewhere shouldn't erase the other yards or paint over a dirt walk.
   m.terrain.heights[0]+=1;
   const walk={...path,tags:c.tags,material:c.material};
   m.visualSemantics.zones=[a,b,c,walk];
   const raised=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
-  expect(raised.find(z=>z.id===a.id)?.coating).toBe(find(a.id).coating);
+  expect(raised.find(z=>z.id===a.id)?.materialId).toBe(find(a.id).materialId);
   expect(raised.find(z=>z.id===walk.id)).toMatchObject({region:walk.region,material:'compacted-earth'});
 });
 

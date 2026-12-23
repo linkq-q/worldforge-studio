@@ -3620,7 +3620,7 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
     let pattern=patterns.get(key);
     if (!pattern && zone.coating) {
       pattern=channel==='roughness' ? '#dbdbdb' : channel==='bump' ? '#808080' : zone.coating;
-      if (channel!=='roughness') {
+      if (channel!=='roughness' && zone.edge!=='round') {
         // A seamless matte coat. The same fine aggregate drives bump and
         // albedo, independently of the outline and underlying slab boundaries.
         const cell=document.createElement('canvas');
@@ -4320,7 +4320,7 @@ function drawSemanticZoneShape(
   height: number
 ): void {
   if (zone.region?.kind === 'path') {
-    if (zone.material === 'mud' || zone.material === 'compacted-earth') {
+    if (zone.edge!=='round' && (zone.material === 'mud' || zone.material === 'compacted-earth')) {
       drawTaperedMudPath(
         ctx,
         map,
@@ -4332,11 +4332,11 @@ function drawSemanticZoneShape(
       );
       return;
     }
-    drawSemanticPath(ctx, map, zone.region, color, opacity, width, height);
+    drawSemanticPath(ctx, map, zone.region, color, opacity, width, height, zone.edge==='round');
     return;
   }
   if (zone.region?.kind === 'polygon') {
-    drawSemanticPolygon(ctx, map, zone.region, color, opacity, width, height, !!zone.coating);
+    drawSemanticPolygon(ctx, map, zone.region, color, opacity, width, height, !!zone.coating, zone.edge==='round' && !zone.coating);
     return;
   }
   const circle = zone.region?.kind === 'circle'
@@ -4612,7 +4612,8 @@ function drawSemanticPath(
   color: string,
   opacity: number,
   width: number,
-  height: number
+  height: number,
+  continuous = false
 ): void {
   const points = region.points.map((point) => surfaceCanvasPoint(map, point, width, height));
   if (points.length < 2) return;
@@ -4627,7 +4628,7 @@ function drawSemanticPath(
   ctx.lineWidth = Math.max(1, region.width * pixelsPerMetre);
   ctx.stroke();
   ctx.strokeStyle = withOpacity(color, opacity);
-  ctx.lineWidth *= 0.72;
+  ctx.lineWidth *= continuous ? 1 : 0.72;
   ctx.stroke();
   ctx.restore();
 }
@@ -4640,19 +4641,35 @@ function drawSemanticPolygon(
   opacity: number,
   width: number,
   height: number,
-  opaque = false
+  opaque = false,
+  rounded = false
 ): void {
   const points = region.points.map((point) => surfaceCanvasPoint(map, point, width, height));
   if (points.length < 3) return;
   ctx.save();
   ctx.beginPath();
-  ctx.moveTo(points[0][0], points[0][1]);
-  points.slice(1).forEach((point) => ctx.lineTo(point[0], point[1]));
+  const ppm=Math.min(width/map.box.size[0],height/map.box.size[2]);
+  if (rounded && ctx.quadraticCurveTo) {
+    const last=points[points.length-1];
+    ctx.moveTo((last[0]+points[0][0])/2,(last[1]+points[0][1])/2);
+    points.forEach(([x,z],i)=>{
+      const toward=([a,b]:number[])=>{
+        const k=Math.min(.46,1.35*ppm/Math.max(.01,Math.hypot(a-x,b-z)));
+        return [x+(a-x)*k,z+(b-z)*k] as const;
+      };
+      ctx.lineTo(...toward(points[(i+points.length-1)%points.length]));
+      ctx.quadraticCurveTo(x,z,...toward(points[(i+1)%points.length]));
+    });
+  } else {
+    ctx.moveTo(points[0][0], points[0][1]);
+    points.slice(1).forEach((point) => ctx.lineTo(point[0], point[1]));
+  }
   ctx.closePath();
-  ctx.fillStyle = withOpacity(color, opaque ? opacity : opacity * 0.82);
+  ctx.fillStyle = withOpacity(color, opaque || rounded ? opacity : opacity * 0.82);
   ctx.fill();
-  ctx.strokeStyle = withOpacity(color, opacity * 0.3);
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = withOpacity(color, rounded?opacity:opacity * 0.3);
+  if(rounded) ctx.lineJoin='round';
+  ctx.lineWidth = rounded ? Math.max(2,.7*ppm) : 2;
   ctx.stroke();
   ctx.restore();
 }

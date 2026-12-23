@@ -302,33 +302,107 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
   };
   // A local step can change elevation without changing the finish. Keep
   // geometric seam repair flat-only, but retain paved pads on dry terraces.
-  const districtFloor=!map.waterBodies.length && plan && pads.length>=2 && hard.length>0 &&
-    patches.some(z=>z.region?.kind==='path' && !stripe(z));
+  const yards=zones.filter(z=>z.region?.kind==='polygon' && z.id.startsWith('code:') &&
+    (z.tags.includes('paving') || z.tags.includes('soil')) && z.intensity>=.75).reverse();
+  const districtFloor=!map.waterBodies.length && plan && yards.length>=2 &&
+    zones.some(z=>z.region?.kind==='path' && !stripe(z));
+  // The plaza is one material family. Colour the actual marked activity
+  // surface separately; furniture palette accents do not imply extra paving.
+  // A lane painted through a sequence of earth aprons disappears on the
+  // same finish. Distinguish the assembled plaza, leaving isolated plots
+  // and freely spaced planting areas alone.
+  const dirt=pads.filter(z=>z.tags.includes('soil'));
+  const plaza=districtFloor && dirt.length>=2 && (coversMost(map,pads,true) || patches.some(z=>{
+    if(z.region?.kind!=='path') return false;
+    const line=z.region.points, touched=new Set<SceneVisualZone>();
+    for(let i=1;i<line.length;i++){
+      const [x,y]=line[i-1], dx=line[i][0]-x, dy=line[i][1]-y;
+      const steps=Math.min(120,Math.ceil(Math.hypot(dx,dy)));
+      for(let k=0;k<steps;k++) for(const p of dirt) {
+        if(!touched.has(p) && visualZoneWeight(p,x+dx*k/steps,y+dy*k/steps,.01)>.5) touched.add(p);
+        if(touched.size>=2) return true;
+      }
+    }
+    return false;
+  }));
+  const paving=plaza || hard.some(z=>z.material==='brick-paver')?'room-floor-chilli':'room-floor-marine';
+  // A broad soil wash *under* several furnished courts obscures both the
+  // green between them and the approaches. Recover that underlay only where
+  // the later footprints actually cover a majority of the wash.
+  const grassBelow=new Set<SceneVisualZone>();
+  if(plaza) for(const pad of dirt) {
+    const above=pads.slice(pads.indexOf(pad)+1);
+    if(above.length<2 || pad.materialId) continue;
+    const touched=new Set<SceneVisualZone>();
+    let covered=0,total=0;
+    for(let i=0;i<36;i++) for(let j=0;j<36;j++){
+      const x=((i+.5)/36-.5)*map.box.size[0], y=((j+.5)/36-.5)*map.box.size[2];
+      if(visualZoneWeight(pad,x,y,.01)<.5) continue;
+      total++;
+      const top=above.find(a=>visualZoneWeight(a,x,y,.01)>.5);
+      if(top){touched.add(top);covered++;}
+    }
+    if(total>72 && covered>total*.5 && touched.size>=2) grassBelow.add(pad);
+  }
   const links=new Set<SceneVisualZone>();
+  const walks=new Set<SceneVisualZone>();
+  const arrivals=new Set<string>();
+  const crossings=new Set<string>();
   const result=zones.map((z):SceneVisualZone => {
     if (coats.has(z)) {
-      return {...z,coating:main};
+      return {...z,coating:main,edge:'round'};
     }
     // Chalk-width strokes on a new yard cannot hold a pair of sidewalk slabs.
     if (z.id.startsWith('code:') && !z.id.startsWith('code:route:') && z.region?.kind==='path' &&
         z.region.width<=.6 && z.material==='concrete' && z.tags.includes('paving') && !z.materialId &&
         !Object.values(z.locks ?? {}).some(Boolean)) return {...z,marking:'chalk'};
-    if (!work(z)) return z;
+    const hardstand=districtFloor && z.id.startsWith('code:') && z.material==='asphalt' &&
+      z.tags.includes('paving') && !stripe(z) && z.intensity>=.75 && !Object.values(z.locks??{}).some(Boolean);
+    if ((!work(z) && !hardstand) || !z.region) return z;
     const region = z.region!;
-    if (districtFloor && !z.materialId && !z.coating && z.tags.includes('paving')) {
+    if (districtFloor && !z.materialId && !z.coating) {
       if (region.kind==='path') {
-        // A short paved link terminates inside the two yards. Underpaint
-        // the ends so they meet the edges cleanly without muddy brush tips.
-        const lane:SceneVisualZone={...z,material:'asphalt',coating:'#c7ae88'};
+        const lane:SceneVisualZone={...z,material:'compacted-earth',materialId:'mandala-farm-earth',edge:'round'};
         const pts=region.points;
         const length=pts.slice(1).reduce((s,[x,y],i)=>s+Math.hypot(x-pts[i][0],y-pts[i][1]),0);
-        const owner=([x,y]:[number,number])=>pads.find(p=>visualZoneWeight(p,x,y,.01)>.5);
+        const owner=([x,y]:[number,number])=>yards.find(p=>visualZoneWeight(p,x,y,.01)>.5);
         const a=owner(pts[0]), b=owner(pts[pts.length-1]);
-        if (flat && a && b && a!==b && length<4*region.width) links.add(lane);
+        if (a !== b && length<4*region.width) {
+          links.add(lane);
+          if (!z.tags.includes('soil') && a?.tags.includes('paving') && b?.tags.includes('paving')) {
+            lane.material='brick-paver';
+            lane.materialId=paving;
+          }
+        } else if (plaza) {
+          walks.add(lane);
+          // End a walk at the border of its receiving court. Intermediate
+          // crossings stay visible and the full path remains editable.
+          if (a!==b) for(const end of [a,b]) if(end && pads.includes(end) && !grassBelow.has(end))
+            arrivals.add(end.id);
+          for(const p of pts.slice(1,-1)){
+            const mid=owner(p);
+            if(mid && mid!==a && mid!==b) crossings.add(mid.id);
+          }
+        }
         return lane;
       }
-      if (!striped && region.kind==='polygon')
-        return {...z,material:'asphalt',coating:accent(z)};
+      if (region.kind==='polygon') {
+        if(grassBelow.has(z)) return {...z,material:undefined,tags:['grass'],materialId:'mandala-farm-grass-fine',edge:'round'};
+        if ([...coats].some(p=>region.points.every(([x,y])=>visualZoneWeight(p,x,y,.02)>.2)))
+          return {...z,material:'asphalt',coating:rim,edge:'round'};
+        // Narrow entrance aprons read as part of the walk.
+        if (z.tags.includes('soil') && (!plaza || [0,1].some(i=>{
+          const values=region.points.map(p=>p[i]);
+          return Math.max(...values)-Math.min(...values)<=4.5;
+        }))) return {...z,material:'compacted-earth',materialId:'mandala-farm-earth',edge:'round'};
+        let outline=region;
+        if(grassBelow.size && dirt.includes(z)) {
+          const mid=(axis:0|1)=>region.points.reduce((s,p)=>s+p[axis],0)/region.points.length;
+          const x=mid(0),y=mid(1);
+          outline={...region,points:region.points.map(([a,b])=>[a+Math.max(-1.3,Math.min(1.3,(x-a)*.16)),b+Math.max(-1.3,Math.min(1.3,(y-b)*.16))])};
+        }
+        return {...z,region:outline,material:'brick-paver',tags:z.tags.map(t=>t==='soil'?'paving':t),materialId:paving,edge:'round'};
+      }
     }
     if (striped && region.kind==='polygon' && !z.materialId && !z.coating) {
       const enclosed=[...coats].filter(p=>p.region?.kind==='polygon' &&
@@ -340,18 +414,21 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
         inner.points.some(([a,b])=>Math.hypot(x-a,y-b)<=3.5));
       const background=enclosed.length>0 || z.tags.includes('soil') || split && !side(z);
       const coating=frames ? rim : background ? accent(z) : secondary;
-      return {...z,material:'asphalt',coating,tags:z.tags.map(t=>t==='soil'?'paving':t)};
+      return {...z,material:'asphalt',coating,edge:'round',tags:z.tags.map(t=>t==='soil'?'paving':t)};
     }
     // Reshaping an individual member of a compound floor can open a new seam.
     const tidy = flat && pads.length<3 && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
     const paved = (joined || mixed) && hard.includes(z) && (!split || side(z)) || z === centre;
     const finish = z.material === 'concrete' ? 'room-floor-marine' : 'room-floor-chilli';
     const tags = z.tags.map(t => paved && t === 'soil' ? 'paving' as const : t);
-    return {...z,material:paved?'brick-paver':'compacted-earth',materialId:paved?finish:'mandala-farm-earth',
+    return {...z,material:paved?'brick-paver':'compacted-earth',materialId:paved?finish:'mandala-farm-earth',edge:'round',
       tags:tags.includes('clear') ? tags : [...tags,'clear'],
       ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
   });
-  const layers=links.size ? [...links,...result.filter(z=>!links.has(z))] : result;
+  for(const crossing of crossings) arrivals.delete(crossing);
+  const base=result.filter(z=>!links.has(z) && !walks.has(z));
+  const layers=links.size || walks.size ? [...links,...base.filter(z=>!arrivals.has(z.id)),...walks,
+    ...base.filter(z=>arrivals.has(z.id))] : result;
   return flat ? closePavingSeams(layers) : layers;
 }
 
