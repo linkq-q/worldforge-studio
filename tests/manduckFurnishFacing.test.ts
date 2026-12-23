@@ -13,6 +13,43 @@ const seat: Furnishing = {assetId:'seat',companion:true,role:'seat',hosts:['coun
 const back: Furnishing = {assetId:'locker',backing:true,role:'screen',hosts:['counter'],dimensions:[2.6,2,.8]};
 type Point = [number,number];
 
+it.each([true,false])('pairs explicit island backs across a reserved work strip, indoors %s',inside=>{
+  const size:[number,number,number]=[36,8,26];
+  const m=createEmptyMap('独立工位','test',size,'voxel',inside?'indoor':'outdoor',inside?size:undefined);
+  const space=compileManduckSpace({idea:'作业',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},m.sceneMode);
+  function run(part:Furnishing,cap=3){
+    const floor:FloorBox[]=[],work:FloorBox[]=[],notes:string[]=[];
+    const sites=furnishZone(m,zone,[{...desk,series:true,signature:true},seat,part],floor,'island',3,0,[-16,0],cap,
+      w=>work.push(w),n=>notes.push(n),{explicitCount:true,space,physical:[],limitRepeats:true,cadence:true});
+    return {floor,work,notes,hosts:sites.filter(s=>s.assetId==='counter'),backs:sites.filter(s=>s.backing),chairs:sites.filter(s=>s.companion)};
+  }
+  const {floor,work,hosts,backs,chairs}=run(back);
+  expect(hosts).toHaveLength(3);
+  expect(backs.length).toBeGreaterThan(0);
+  expect(chairs.length).toBeGreaterThanOrEqual(hosts.length);
+  for(const b of backs) expect(hosts.some(h=>Math.abs(Math.hypot(h.position[0]-b.position[0],h.position[1]-b.position[1])-2.65)<.01)).toBe(true);
+  for(const [i,b] of floor.entries()) for(const q of floor.slice(i+1).concat(work))
+    expect(Math.abs(b.x-q.x)>=b.dx+q.dx-.001 || Math.abs(b.z-q.z)>=b.dz+q.dz-.001).toBe(true);
+  expect(run({...back,hosts:undefined}).backs).toHaveLength(0);
+  expect(run({...back,hosts:['unrelated']}).backs).toHaveLength(0);
+  expect(run(back,1).backs).toHaveLength(1);
+  const missed=run({...back,dimensions:[44,2,1]});
+  expect(missed.hosts).toHaveLength(3);
+  expect(missed.notes.join('')).toContain('背件');
+});
+
+it('places a named side case by a shallow bench without promoting oversized or loose partners',()=>{
+  const m=createEmptyMap('庭院','test',[36,8,26],'voxel','outdoor');
+  const space=compileManduckSpace({idea:'休息',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},m.sceneMode);
+  const bench:Furnishing={...desk,series:true,signature:true,role:'seat',dimensions:[2.4,.84,.645]};
+  const bag:Furnishing={...seat,role:'prop',dimensions:[1.2,.8,.94]};
+  const run=(partner:Furnishing)=>furnishZone(m,zone,[bench,partner],[],'island',6,0,[-16,0],0,undefined,undefined,
+    {explicitCount:true,space,physical:[],limitRepeats:true,cadence:true,face:[0,22]}).filter(s=>s.companion);
+  expect(run(bag).length).toBeGreaterThan(0);
+  expect(run({...bag,hosts:undefined})).toHaveLength(0);
+  expect(run({...bag,dimensions:[1.2,.8,1.3]})).toHaveLength(0);
+});
+
 it('admits compact seats as independently equipped stations only for an explicit row',()=>{
   const m=createEmptyMap('庭院','test',[36,8,26],'voxel','outdoor');
   const space=compileManduckSpace({idea:'工位',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},m.sceneMode);

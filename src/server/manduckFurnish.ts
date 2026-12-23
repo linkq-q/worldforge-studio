@@ -530,6 +530,12 @@ function solveZone(
   };
   const alongX = directed?.rowX ?? (pattern === 'aisle' && !orderedRoom ? width < depth : width >= depth);
   const corridor = pattern === 'aisle' || pattern === 'stall';
+  // A freestanding island only gets the back specified by its own set.
+  // Tables encircling a focus and ranked seating keep their sightlines.
+  const pairedIsland = checks?.cadence && pattern==='island' && !directed && !around &&
+    shelves.some(c=>c.hosts?.length);
+  const allowedBack = (part:Furnishing,host:string) => corridor ? compatible(part,host)
+    : pairedIsland && part.hosts?.includes(host);
   const workspaces: FloorBox[] = [...passage];
   // Share each opening with later calls (including loose ground items) once.
   for (const b of passage) {
@@ -692,6 +698,12 @@ function solveZone(
     if (output.length < requested) notes.push('主件 ' + output.length + '/' + requested +
       (output.length === limit ? '，已达区域上限' : '，同区可用位置或净空不足'));
     const expected = output.filter(s=>wantsSide(s.assetId)).length * sideCount;
+    if (checks?.cadence && (corridor || pairedIsland) && maxBackings>0) {
+      const demand = output.filter(s=>shelves.some(b=>b.hosts?.includes(s.assetId))).length;
+      const count = backs.filter(s=>shelves.some(b=>b.assetId===s.assetId && b.hosts?.length)).length;
+      if (count<Math.min(demand,maxBackings))
+        notes.push('配套背件 '+count+'/'+Math.min(demand,maxBackings)+'，已保留工作面与通行净空');
+    }
     if (companions.length < expected)
       notes.push('配件 ' + companions.length + '/' + expected +
         (sides.length ? '，保留通行与主体' : '，缺少合适的小件'));
@@ -733,7 +745,11 @@ function solveZone(
         const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
         const dx = (w*c + d*s)/2, dz = (w*s + d*c)/2;
         const overhang = horizontal ? dz-host.dz : dx-host.dx;
-        if (!parallel && overhang > (pairedSeat ? .85 : 0)) continue;
+        // A named case at the short end of a bench can be a little deeper
+        // than the seat. Its entire footprint must still clear the aisle.
+        const endCase = checks?.cadence && front!==undefined && Math.abs(Math.sin(yaw-front))>Math.SQRT1_2 &&
+          item.role!=='seat' && item.hosts?.includes(hostId) && fronts.some(c=>c.assetId===hostId && c.role==='seat');
+        if (!parallel && overhang > (pairedSeat ? .85 : endCase ? .2 : 0)) continue;
         let x = host.x + (horizontal ? sign*(host.dx+dx+.24) : 0);
         let z = host.z + (horizontal ? 0 : sign*(host.dz+dz+.24));
         if (opening!==undefined && item.role==='seat') {
@@ -1122,8 +1138,8 @@ function solveZone(
         for (const host of primary ? [primary] : pool) {
           if (lines.length>=17) break;
           if (large.includes(host)) addLine(V-host.dimensions[2]/2-.4);
-          if (corridor && backs.length<maxBackings) for (const back of backRow) {
-            if (compatible(back,host.assetId)) addLine(V-host.dimensions[2]/2-1.35-back.dimensions[2]-.4);
+          if ((corridor || pairedIsland) && backs.length<maxBackings) for (const back of backRow) {
+            if (allowedBack(back,host.assetId)) addLine(V-host.dimensions[2]/2-1.35-back.dimensions[2]-.4);
           }
         }
       }
@@ -1217,9 +1233,9 @@ function solveZone(
             if (entry && !usable(entry)) continue;
             let shelf: {item:Furnishing; box:FloorBox} | undefined;
             let work: FloorBox | undefined;
-            if (corridor && backs.length < maxBackings) {
+            if ((corridor || pairedIsland) && backs.length < maxBackings) {
               for (const second of [...backRow].sort((a,b)=>specific(a,b) || preference(a)-preference(b))) {
-                if (!compatible(second,item.assetId) || second.assetId===item.assetId || second.fixed && yaw!==0 ||
+                if (!allowedBack(second,item.assetId) || second.assetId===item.assetId || second.fixed && yaw!==0 ||
                     usageOf(second)>=(second.remaining ?? Infinity)) continue;
                 const [sw,sh,sd] = second.dimensions;
                 const back = at(u,v+sign*(d/2+1.35+sd/2),sw,sd);
