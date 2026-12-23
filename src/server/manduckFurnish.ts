@@ -320,6 +320,8 @@ function solveZone(
   // A waiting island can be a run of benches even with no stage or table.
   // Only a named group may promote seats. Loose chairs remain companions.
   const facingSeats = rowsOnly || orderedRoom && (pattern === 'aisle' || around) || directed && pattern !== 'wall';
+  const yardGroup = checks?.cadence && checks.explicitCount && pattern==='yard' &&
+    !grove && !rowsOnly && zone.target[0]>0;
   // A paired seat can itself be the activity (e.g. a bench and a side
   // table). Only promote substantial seats explicitly offered as leads;
   // small chairs and any furniture supplied as companions stay secondary.
@@ -337,7 +339,7 @@ function solveZone(
     pattern==='aisle' && lead.role==='seat' && lead.series && lead.signature &&
     shelves.some(s=>s.hosts?.includes(lead.assetId) && (s.remaining??1)>0);
   fronts.push(...valid.filter(c => !c.backing && !c.companion && !c.portalOnly && c.role === 'seat' && (
-    facingSeats && (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom) ||
+    (facingSeats || yardGroup) && (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom) ||
     independentSeat(c) || fittedSeat(c) || checks?.cadence && c.series && c.signature &&
       (pattern === 'island' || pattern === 'wall' && checks.explicitCount && c.dimensions[0]>=1.6)
   )));
@@ -432,7 +434,15 @@ function solveZone(
   items.push(...compact);
   if (rowsOnly) items=fronts.filter(i=>i.planting);
   if (grove) items=fronts.filter(c=>c.dimensions[0]*c.dimensions[2]<25 && c.dimensions[1]>=.45);
-  const compactRow = shallowRow && items.length > 0;
+  // A requested group of waist-high equipment is useful on its own.
+  // Charge small stock instead of requiring a 4 m² host or scaling it up.
+  const smallKit=yardGroup && !items.length ? fronts.filter(c=>{
+    const [w,h,d]=c.dimensions;
+    const fixture=c.role==='host' || c.role==='screen' || c.role==='seat';
+    return fixture && h>=.55 && Math.min(w,d)>=.45 && w*d>=.65 && w*d<4;
+  }) : [];
+  items.push(...smallKit);
+  const compactRow = (shallowRow || !!smallKit.length) && items.length > 0;
   const ordinary = measuredRun ? requested : seatGroup ? Math.floor(zone.target[0]/2) :
     compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
   // A series can mix narrow and wide units. Each row spends only its own
@@ -443,7 +453,7 @@ function solveZone(
     if (requested > 0) report?.(zone.name + (compactRow ? ' 未规划小件位置，未追加浅柜。' : ' 已达中型物件上限，未追加主件。'));
     return output;
   }
-  const notes:string[] = compactRow && !measuredRun ? ['无中型候选，使用原尺寸浅柜或操作台，未计入中型'] : [];
+  const notes:string[] = compactRow && !measuredRun ? [smallKit.length ? '使用原尺寸小型设施组，未计入中型' : '无中型候选，使用原尺寸浅柜或操作台，未计入中型'] : [];
   if (!items.length && dedicatedPattern) {
     // Narrow upright cabinets often occupy less than 4 square metres. Report true area.
     items = fronts.filter(({dimensions:[w,h,d]}) => w*d >= .75 && w*d < 4 && h >= .55);
@@ -458,7 +468,17 @@ function solveZone(
     return output;
   }
   const room = map.sceneMode === 'indoor' ? map.room : null;
-  const floor = (x:number, z:number) => room ? decks ? zone.y : room.position[1] : sampleTerrainHeight(map, x, z);
+  // A row search reuses the same centres and corners for many proposals.
+  // Only the terrain is immutable during this solve. Never cache occupancy.
+  const heights=new Map<number,Map<number,number>>();
+  const floor = (x:number, z:number) => {
+    if(room) return decks ? zone.y : room.position[1];
+    let row=heights.get(x);
+    if(!row) heights.set(x,row=new Map());
+    let y=row.get(z);
+    if (y===undefined) row.set(z,y=sampleTerrainHeight(map,x,z));
+    return y;
+  };
   const indoors = room ? indoorFurnitureClearance(room) : undefined;
   const paced = !!checks?.cadence && !room;
   const margin = paced ? Math.min(1.65, Math.min(map.box.size[0],map.box.size[2])*.03) : .1;
@@ -603,7 +623,7 @@ function solveZone(
     for (const u of [-dx, 0, dx])
       for (const v of [-dz, 0, dz]) {
         if (
-          (!trunkTest && Math.abs(sampleTerrainHeight(map, x + u, z + v) - y) > 0.32) ||
+          (!trunkTest && Math.abs(floor(x + u, z + v) - y) > 0.32) ||
           wet(x + u, z + v)
         )
           return false;
@@ -1030,7 +1050,7 @@ function solveZone(
     // A mixed bank has no signature module. Reserve a single safe envelope
     // and assign the actual, unscaled seats before committing any work strips.
     if (plannedRoom && checks?.cadence && checks.explicitCount && checks.arc && target &&
-        pattern==='aisle' && !lead && !sides.length && !shelves.length && pool.length>1 &&
+        pattern==='aisle' && !lead && !sides.length && !shelves.length && pool.length>0 &&
         pool.every(s=>s.role==='seat' && !s.fixed && !s.hosts && !s.series && !large.includes(s))) {
       const size=(i:number)=>Math.max(...pool.map(s=>s.dimensions[i]));
       // For a measured bank, stationBudget already charged the largest module.
@@ -1115,7 +1135,8 @@ function solveZone(
     }
     const metric = (i:number) => series ? lead.dimensions[i] :
       items.map(c=>c.dimensions[i]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
-    const pitch = metric(0) + (island && !series ? 1.55 : .95);
+    const independent = checks?.cadence && !around && !service && !pairedTable && !rowsOnly && !grove;
+    const pitch = metric(0) + (independent ? 1.8 : island && !series ? 1.55 : .95);
     const rowDepth = metric(2);
     const bays = district && !directed && !around ? occupied.filter(b => b.canopy) : [];
     const frontage = plannedRoom && room ? indoorFrontage(room) : district ? (b:FloorBox) => {
@@ -1208,6 +1229,18 @@ function solveZone(
       // Compare only a bounded set of complete stations. A trial has no
       // side effects until the selected group passes the reachability check.
       const proposals:{score:number;commit:()=>boolean}[]=[];
+      // Compare complete stations against the floor still far from activity.
+      // Resample after admission, not for every item. This is a preference
+      // among legal sites only; route and work reservations remain binding.
+      const vacant: {x:number;z:number}[]=[];
+      if (coarse && frontage && independent) {
+        const solids=occupied.filter(b=>b.ceiling===undefined);
+        for(let x=1-width/2;x<width/2;x+=2) for(let z=1-depth/2;z<depth/2;z+=2) {
+          const px=x+zone.x,pz=z+zone.z;
+          if(!solids.some(b=>Math.max(0,Math.abs(px-b.x)-b.dx)**2+Math.max(0,Math.abs(pz-b.z)-b.dz)**2<=9))
+            vacant.push({x:px,z:pz});
+        }
+      }
       let tested = 0;
       search: for (const {v,columns:positionsInRow,axis=mainAxis,side} of rows) {
         const U = (axis ? width : depth)/2, V = (axis ? depth : width)/2;
@@ -1298,11 +1331,17 @@ function solveZone(
             };
             if (frontage && coarse) {
               const mass=large.includes(item) ? 10 : w*d>=4 ? 4 : 0;
-              let gap=3;
-              for (const b of occupied) if (b.ceiling===undefined) {
-                gap=Math.min(gap,Math.hypot(Math.max(0,Math.abs(host.x-b.x)-host.dx-b.dx),
-                  Math.max(0,Math.abs(host.z-b.z)-host.dz-b.dz)));
+              const kit=[...bodies,...slots.map(s=>s.box)];
+              let gap=4.5;
+              for (const b of occupied) if (b.ceiling===undefined) for (const part of kit) {
+                gap=Math.min(gap,Math.hypot(Math.max(0,Math.abs(part.x-b.x)-part.dx-b.dx),
+                  Math.max(0,Math.abs(part.z-b.z)-part.dz-b.dz)));
               }
+              let reach=0;
+              for(const p of vacant) if (kit.some(b=>Math.max(0,Math.abs(p.x-b.x)-b.dx)**2+
+                Math.max(0,Math.abs(p.z-b.z)-b.dz)**2<=9)) reach++;
+              const breathing=!independent ? Math.min(3,gap)*.43 :
+                reach*.5 + gap*.85 - Math.max(0,1.65-gap)*6;
               // Align occupied frontages into legible short runs. Keep each
               // row's profile close to the original primary where possible.
               const aligned = (corridor || service) && output.some(({position:[x,z],rotationY})=>Math.abs(rotationY-yaw)<.01 &&
@@ -1316,13 +1355,13 @@ function solveZone(
               const surround = around ? (output.some(h=>h.rotationY===yaw) ? 0 : 5)
                 - .65*Math.hypot(host.x-around.x,host.z-around.z) : 0;
               const rhythm = series && item===lead && !large.includes(item)
-                ? 4 + (aligned ? 4 : 0) + usageOf(item)*1.25 : 0;
+                ? 4 + (aligned ? independent ? 2 : 4 : 0) + usageOf(item)*1.25 : 0;
               const serving=service && Math.abs(service.toward)>=V
                 ? -Math.abs(v+service.sign*(V-d/2-1.45))*1.65 + (shelf ? 3 : 0) : 0;
               const continues = service && series && output.some(({position:[x,z],rotationY})=>
                 Math.abs(rotationY-yaw)<.01 && Math.abs(axis ? z-host.z : x-host.x)<.08);
               const score=mass + grouping + surround + rhythm + serving + (continues ? 5 : 0) +
-                frontage(host,h) + gap*.43 - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
+                frontage(host,h) + breathing - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
               proposals.push({score,commit});
               if (proposals.length>=80) break search;
             } else if (commit()) {

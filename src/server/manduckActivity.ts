@@ -131,7 +131,7 @@ export function stationBudget(
     zone.target[1] >= requested && planBounds(zone, focus) > 0;
   // With a shared focal point, several seat designs form one bank.
   // Count their footprints even when none is marked as the signature.
-  const bank = room && arc && explicitCount && !row && pattern==='aisle' && candidates.length>1 &&
+  const bank = room && arc && explicitCount && !row && pattern==='aisle' && candidates.length>0 &&
     candidates.every(s=>s.role==='seat' && !s.fixed && !s.hosts && !s.backing && !s.companion &&
       !s.portalOnly && !s.signature && !s.series && s.dimensions[0]*s.dimensions[2]<25);
   // Once the main bank exists, perimeter cabinets cost their own
@@ -140,9 +140,12 @@ export function stationBudget(
     !decks && zone.cover>=.15 && candidates.length>0 && candidates.every(c=>
       c.role==='screen' && !c.portalOnly && !c.companion && !c.backing &&
       c.dimensions[1]>=1.4 && c.dimensions[0]*c.dimensions[2]<4);
+  const openHall=room && !decks && Math.min(zone.width,zone.depth)>=9 && zone.target[1]>=4;
   const maxCover = surround || bank || fitted ? Math.min(.28,zone.cover) : row ? Math.min(.28, zone.cover + (primary||storage ? .05 : 0)) : room
-    ? Math.min(0.157, Math.max(0.115, zone.cover * 0.52))
-    : Math.min(0.26, Math.max(0.17, zone.cover * (series ? 1.08 : 0.9)));
+    ? openHall
+      ? Math.min(.215, Math.max(.115, zone.cover * .86))
+      : Math.min(.157, Math.max(.115, zone.cover * .52))
+    : Math.min(.26, Math.max(.17, zone.cover * (series ? 1.08 : .9)));
   // A building and its fitted foundation share one position on the same floor.
   const usage = new Map<string, number>();
   for (const b of physical) {
@@ -182,16 +185,19 @@ export function stationBudget(
   const desired = surround ? Math.floor(areaLeft / allowance) : Math.round(areaLeft / allowance);
   // Units in a series share a setback and access, unlike individual work bays.
   if (series) return Math.max(0, Math.min(requested, desired));
-  const bySpace = Math.round(usable / (room ? 46 : 36)) - Math.max(previous, Math.floor(existing * 0.65));
+  const bySpace = Math.round(usable / (openHall ? 34 : room ? 46 : 36)) -
+    Math.max(previous, Math.floor(existing * 0.65));
   const min =
     previous || usable <= 16 || areaLeft <= 0 ? 0 : room ? Number(!existing) : Math.min(6, Math.ceil(usable / 104));
   if (previous && !room && previous >= Math.ceil(usable / 68)) {
     // A run of narrow fixtures can exhaust the count while the requested
     // medium workstations still have space. Charge only the new function.
-    const fresh = explicitCount && candidates.some(c => !c.companion && !c.backing && !c.portalOnly &&
-      (c.role==='host' || c.role==='screen') && c.priorUses===0 &&
-      c.dimensions[0]*c.dimensions[2]>=4 && c.dimensions[0]*c.dimensions[2]<25);
-    return fresh ? Math.max(0, Math.min(requested, bySpace, zone.target[1]-existing, Math.floor(areaLeft/allowance))) : 0;
+    const fresh = explicitCount && candidates.filter(c => !c.companion && !c.backing && !c.portalOnly &&
+      (c.role==='host' || c.role==='screen' || c.role==='seat') && c.priorUses===0 &&
+      c.dimensions[0]*c.dimensions[2]<25);
+    if (!fresh || !fresh.length) return 0;
+    const stock=fresh.every(c=>c.dimensions[0]*c.dimensions[2]<4) ? zone.target[0] : zone.target[1]-existing;
+    return Math.max(0, Math.min(requested, bySpace, stock, Math.floor(areaLeft/allowance)));
   }
   if (previous && !room) return Math.max(0, Math.min(requested, bySpace, Math.ceil(desired * 0.75)));
   return Math.min(requested, Math.max(min, Math.min(desired, bySpace)));

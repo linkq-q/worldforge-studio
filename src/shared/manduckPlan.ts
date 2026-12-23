@@ -230,8 +230,15 @@ function terrainBlocksSight(map: EditableMap, origin: Vec3, delta: Vec3) {
 export function manduckWaterTest(map: EditableMap) {
   const oceans = map.waterBodies.filter(w => w.type === 'ocean');
   const boundaries = map.waterBodies.filter(w => w.type !== 'ocean').map(waterBoundaryPoints);
+  // Most proposed stations are far from shore. Cull whole polygons before
+  // testing each edge, retaining the boundary predicate's inclusive tolerance.
+  const lakes=boundaries.map(points=>{
+    const xs=points.map(p=>p[0]),zs=points.map(p=>p[1]);
+    return {points,loX:Math.min(...xs)-1e-6,hiX:Math.max(...xs)+1e-6,
+      loZ:Math.min(...zs)-1e-6,hiZ:Math.max(...zs)+1e-6};
+  });
   const wet = (x: number, z: number) => oceans.some(w => isPointInsideWaterBody(w, x, z, map)) ||
-    boundaries.some(p => waterBoundaryContainsPoint(p, x, z));
+    lakes.some(p => x>=p.loX && x<=p.hiX && z>=p.loZ && z<=p.hiZ && waterBoundaryContainsPoint(p.points,x,z));
   return { boundaries, wet };
 }
 

@@ -120,6 +120,12 @@ function plan(
   return { hosts: map.objects.map((o) => o.id), items, at, decor };
 }
 const pose = (v: MapObject[]) => v.map((o) => [o.parentId, o.assetId, o.transform]);
+it('does not stock a recess through the closed glass doors of a real catalogue asset',()=>{
+  const fridge=manduckSceneLibrary().find(a=>a.name==='饮料冷柜')!;
+  const m=hall(fridge.id,4);
+  m.assets=[...assets,fridge];
+  expect(fillSurfaces(m,[plan(m,'inside')],123,12)).toHaveLength(0);
+});
 it('lets each district keep its own small silhouette before repeating shared stock across the map',()=>{
   const m=hall('work',5);
   const choices:DressingPlan[]=[];

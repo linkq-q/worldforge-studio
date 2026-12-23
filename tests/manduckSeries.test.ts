@@ -493,6 +493,17 @@ it('avoids framing every workstation with a duplicate non-carrier while preservi
   expect(dining('chair').length).toBeGreaterThan(dining('bar').length);
 });
 
+it('uses the same freestanding fixtures after a change of theme without promoting companions',()=>{
+  const layout=(district:string)=>{
+    const result=run({pattern:'yard',items:['trunk','bench'],count:5},true,[16,4,0],{},district);
+    return ['trunk','bench'].flatMap(id=>result(id).map(o=>[id,...o.transform.position]));
+  };
+  const sites=layout('户外课程');
+  expect(sites.length).toBeGreaterThanOrEqual(3);
+  expect(layout('临时等候区')).toEqual(sites);
+  expect(()=>run({pattern:'yard',items:['chair','tool'],count:5},true)).toThrow('empty_map_code_plan');
+});
+
 it('uses the chosen small outdoor carrier for its actual floor area even when no medium alternative was offered', () => {
   const rows = run({ pattern: 'yard', series: true, signature: 'trunk', items: ['trunk'], count: 4 }, true);
   expect(rows('trunk')).toHaveLength(4);
@@ -583,6 +594,17 @@ it.each(['pew','bar'])('aims curved %s banks at the same real target with a clea
   expect(radii.size).toBeGreaterThanOrEqual(2);
   if(id==='bar') expect(rows('chair')).toHaveLength(hosts.length);
   expect(run(group)(id).map(t=>t.transform)).toEqual(hosts.map(t=>t.transform));
+});
+
+it('keeps curved wings when an access lane cuts through the inner pair',()=>{
+  const zone:ManduckZone={id:'q',name:'合练',x:0,z:4,y:0,width:36,depth:20,target:[24,16,0],cover:.2};
+  const legal=(p:{x:number;z:number;dx:number;dz:number})=>Math.abs(p.x)-p.dx>=4.8 &&
+    Math.abs(p.x)+p.dx<=18 && Math.abs(p.z-4)+p.dz<=10;
+  const bank=fanBlock(zone,[2.4,1.6,1.72],12,[0,-.6],legal,()=>true)!;
+  expect(bank?.seats.length).toBeGreaterThanOrEqual(6);
+  expect([...bank.seats,...bank.work].every(legal)).toBe(true);
+  expect(new Set(bank.seats.map(b=>b.z.toFixed(1))).size).toBeGreaterThanOrEqual(2);
+  expect(bank.seats.every(b=>b.yaw===Math.atan2(-b.x,-.6-b.z))).toBe(true);
 });
 
 it('only admits a complete supported arc with its work strips, regardless of stage orientation',()=>{

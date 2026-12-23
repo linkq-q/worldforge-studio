@@ -2,11 +2,19 @@ import { expect, it } from 'vitest';
 import { createEmptyMap, sampleTerrainHeight, type MapWaterBody } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { waterBoundaryPoints, waterBoundaryContainsPoint, waterBoundaryDistance } from '../src/shared/mapWater';
-import type { ManduckZone } from '../src/shared/manduckPlan';
+import { manduckWaterTest, type ManduckZone } from '../src/shared/manduckPlan';
 import { solveManduckMooring, type MooringPlacement } from '../src/server/manduckMooring';
 
 const dock: ManduckZone = {id:'dock', name:'dock', x:0,z:0,width:24,depth:14,y:0,target:[0,0,0],cover:0};
 const plan = {zones:[dock],clear:[]};
+it('retains the exact shoreline and its inclusive edge when skipping distant polygons',()=>{
+  const map=lake();
+  const {boundaries:[edge],wet}=manduckWaterTest(map);
+  for (const [x,z] of edge) for (const offset of [-10,-.0000005,0,.0000005,10]) {
+    expect(wet(x+offset,z)).toBe(waterBoundaryContainsPoint(edge,x+offset,z));
+    expect(wet(x,z+offset)).toBe(waterBoundaryContainsPoint(edge,x,z+offset));
+  }
+});
 const dim = () => [4,1.5,2];
 function item(name:string, x=0,z=0): MooringPlacement {
   return {name,assetId:name,referenceId:name,designGroupId:'dock',position:[x,4,z],rotationY:0,

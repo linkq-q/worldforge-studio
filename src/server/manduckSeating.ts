@@ -48,7 +48,7 @@ export function seatingBlock(
     far = depth / 2 - d / 2 - 0.14;
   const stride = pitch;
   for (const aisle of [2, 2.1, 2.5, 2.9, 3.35, 4.25]) {
-    for (const gap of [1.18, 0.2]) {
+    for (const gap of [1.65, 1.18, 0.2]) {
       const axis = (w + aisle) / 2;
       const lanes = Array.from({ length: 4 }, (_, i) => axis + i * (w + gap)).filter((u) => u <= span / 2);
       if (!lanes.length) continue;
@@ -92,7 +92,7 @@ export function seatingBlock(
             Math.abs(rows[0].v + rows.at(-1)!.v) * 0.055 -
             Math.abs(rows.length - width) * 0.14 -
             Math.abs(aisle - 2.55) * 0.1 +
-            (gap > 1 && n > 1 ? 0.22 : 0) -
+            (gap > 1 && n > 1 ? gap*.28 : 0) -
             Math.max(0, spread - (rows.length - 1) * stride) * 0.02;
           proposals.push({ score, columns, rows: rows.length });
           // A side aisle may clip the tips of a bank. Keep the rectangular
@@ -281,7 +281,49 @@ export function fanBlock(
     return extra ? [{seats:[...bank.seats,...extra.seats],work:[...bank.work,...extra.work],
       rows:bank.rows+1,columns:bank.columns}] : [];
   });
-  for (const layout of [...banks,...extended].sort((a,b)=>b.seats.length-a.seats.length)) {
+  const complete=[...banks,...extended].sort((a,b)=>b.seats.length-a.seats.length);
+  for (const layout of complete) {
+    if (layout.seats.length<limit*.7) break;
     if (admit(layout.seats,layout.work)) return layout;
   }
+  // The aisle may be wider than the inner pair, or intersect the focus.
+  // Fit short wings around the actual opening, keeping both sides of a
+  // pair together. The front strip always points towards the same focus.
+  const sx=Math.sin(bearing), sz=Math.cos(bearing);
+  const span=(Math.abs(sz)*zone.width+Math.abs(sx)*zone.depth)/2;
+  const far=distance+(Math.abs(sx)*zone.width+Math.abs(sz)*zone.depth)/2;
+  const pitch=Math.hypot(w,d)+1.45;
+  const wings:Arc[]=complete.filter(p=>p.seats.length<limit*.7);
+  for (const bend of [.38,.22]) for (const inset of [0,.25,.5,.75]) {
+    const seats:Arc['seats']=[],work:FloorBox[]=[];
+    let rows=0,columns=0;
+    for (let r=Math.max(2,2*distance-far);r<=far && seats.length+4<=limit;r+=.45) {
+      const start=seats.length;
+      for (let u=1+w/2+inset*pitch;u<=span && seats.length+2<=limit;u+=pitch) {
+        const v=r-bend*u*u/span;
+        if (v<1.4) break;
+        const pair=[-1,1].map(sign=>{
+          const x=fx-sx*v+sz*u*sign,z=fz-sz*v-sx*u*sign;
+          const yaw=Math.atan2(fx-x,fz-z), a=Math.cos(yaw), b=Math.sin(yaw);
+          const dx=(Math.abs(a)*w+Math.abs(b)*d)/2,dz=(Math.abs(a)*d+Math.abs(b)*w)/2;
+          const front=Math.abs(a)>=Math.abs(b) ? {x,z:z+Math.sign(a)*(dz+.64),dx:Math.min(.8,dx),dz:.6}
+            : {x:x+Math.sign(b)*(dx+.64),z,dx:.6,dz:Math.min(.8,dz)};
+          return {body:{x,z,dx,dz,yaw},front};
+        });
+        if (overlap(pair[0].body,pair[1].body,.16) || pair.some(({body,front},i)=>
+          overlap(pair[1-i].body,front) || seats.some(s=>overlap(s,body,1.3) || overlap(s,front)) ||
+          work.some(f=>overlap(f,body)) || !legal(body,h,false) || !legal(front,1.8,true))) continue;
+        for (const {body,front} of pair) { seats.push(body); work.push(front); }
+      }
+      if (seats.length-start<4) { seats.length=work.length=start; continue; }
+      rows++;
+      columns=Math.max(columns,seats.length-start);
+      r+=d+.85;
+    }
+    if (rows) wings.push({seats,work,rows,columns});
+  }
+  // Prefer two or more rows over a single row when they fit the same count.
+  wings.push(...singles.filter(p=>p.columns>=4));
+  for (const layout of wings.sort((a,b)=>b.seats.length-a.seats.length || b.rows-a.rows))
+    if (admit(layout.seats,layout.work)) return layout;
 }

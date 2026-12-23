@@ -221,6 +221,18 @@ function* partSites(g: Geometry, model: MapAsset, at: Surface, part: string | un
   }
 }
 
+// A closed cabinet can look like a valid four-sided recess. Check the path
+// from the local front to each opening, so neighbouring open bays still work.
+function displayDoors(model:MapAsset, g:Geometry) {
+  type Node = { id:string; name?:string; parent?:string; mesh?:{material?:{materialId?:string}} };
+  const nodes=(model.modelJson as {nodes?:Node[]})?.nodes;
+  if (!Array.isArray(nodes)) return [];
+  const doors=new Set(nodes.filter(n=>/柜门|玻璃门|移门|door/i.test(n.name??n.id)).map(n=>n.id));
+  const panels=new Set(nodes.filter(n=>doors.has(n.id) || doors.has(n.parent??'') ||
+    /glass/i.test(n.mesh?.material?.materialId??'')).map(n=>n.id));
+  return g.parts.filter(p=>p.nodeId && panels.has(p.nodeId) && depth(p)<Math.min(height(p),width(p))*.35);
+}
+
 function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, carrier: boolean, start?: Site, stocked = false) {
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
@@ -397,6 +409,7 @@ function solver(map: EditableMap, seed: number) {
       )
     )
       return;
+    const doors=info.at==='inside' ? displayDoors(model,g) : [];
     const tabletop = (info.at==='top' || info.at==='inside') &&
       (item.tags?.includes('place-surface') || item.libraryMetadata?.tags?.includes('place-surface'));
     if (item.light) {
@@ -484,6 +497,8 @@ function solver(map: EditableMap, seed: number) {
         };
         const allowed = spread ? [...candidates].sort((a, b) => distance(b) - distance(a)) : candidates;
         for (const s of allowed) {
+          if (doors.some(p=>p.max[2]>s.z && p.max[1]>s.y+.04/sy && p.min[1]<s.y+h/sy &&
+            p.max[0]>s.x-dx/sx && p.min[0]<s.x+dx/sx)) continue;
           let x = ox + s.x * sx * cos + s.z * sz * sin,
             z = oz + s.z * sz * cos - s.x * sx * sin,
             y = oy + s.y * sy;
