@@ -109,6 +109,43 @@ it.each(['pew', 'bank'])('recognizes a repeated viewing front %s even among unre
   expect(columns.size).toBeGreaterThanOrEqual(2);
   expect(rows.size * columns.size).toBe(seats.length);
 });
+it('keeps explicitly mixed performers in a directed series without admitting unrelated fixtures',()=>{
+  const size:[number,number,number]=[60,13.5,28.32];
+  const m=createEmptyMap('展示厅','test',size,'voxel','indoor',size);
+  const levelDesign=JSON.stringify({idea:'两队',zones:[
+    ['a','队列',[0,6.58,32,15.16],0,[40,8,0],21],
+    ['b','主持区',[0,-6,32,10],0,[8,4,1],16]],
+    watch:[2,0,-5],routes:[['one','fast','a','b'],['two','hide','b','a']]});
+  const crowd=['role-screen','standing-crowd'];
+  const assets=[unit('a1','甲队',3.72,2.24,1.58,crowd),unit('a2','乙队',3.84,2.13,1.62,crowd),
+    unit('big','远景',8,4,5,crowd),unit('panel','布屏',3.72,2,1.58,['role-screen'])];
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.compose([{zone:'a',pattern:'aisle',arc:true,face:'b',series:true,
+      signature:'a1',items:['a1','a2','big','panel'],count:14}])
+  }`,m,assets,{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',
+    manduckIntent:'展示厅',levelDesign,spatialPolicy:'diagnose'});
+  const placed=applyMapOperations({...m,assets},operations).objects.filter(o=>o.assetId);
+  expect(new Set(placed.map(o=>o.assetId))).toEqual(new Set(['a1','a2']));
+  expect(placed.length).toBeGreaterThanOrEqual(8);
+});
+
+it('fits a shallow waiting row against a solid wall when a centre route leaves a narrow strip',()=>{
+  const size:[number,number,number]=[60,13.5,28.32];
+  const m=createEmptyMap('等候厅','test',size,'voxel','indoor',size);
+  const levelDesign=JSON.stringify({idea:'候车',zones:[
+    ['a','等候',[0,11.08,28,6.16],0,[17,3,0],20],['b','出发',[0,0,28,16],0,[9,0,0],3]],
+    watch:[0,0,0],routes:[['one','fast','a','b'],['two','hide','b','a']]});
+  const assets=[unit('bank','三人长椅',3.8,1.4,1.754,['role-seat','carry-seat','repeatable'])];
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.route({id:'hall',points:[[-15,11.08],[15,11.08]],width:2.1,surface:'none'});
+    api.compose([{zone:'a',pattern:'aisle',face:'b',series:true,signature:'bank',items:['bank'],count:4}])
+  }`,m,assets,{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',
+    manduckIntent:'等候厅',levelDesign,spatialPolicy:'diagnose'});
+  const seats=applyMapOperations({...m,assets},operations).objects.filter(o=>o.assetId==='bank');
+  expect(seats.length).toBeGreaterThanOrEqual(3);
+  for(const s of seats) expect(s.transform.position[2]-.877).toBeGreaterThanOrEqual(12.13);
+});
+
 it('keeps a real walk behind free rows while fitted units stay at the wall',()=>{
   const size:[number,number,number]=[60,13.5,28.32];
   const m=createEmptyMap('交流厅','test',size,'voxel','indoor',size);

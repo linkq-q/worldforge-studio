@@ -199,7 +199,10 @@ export function furnishZone(
     if (row.standing && !row.fixed && requested >= 3 && candidates.length === 1 &&
         (pattern === 'aisle' || pattern === 'yard')) {
       const [w,h,d] = row.dimensions;
-      const tilt = .12, drift = .19;
+      // Keep directed ranks inside their measured aisle. They only need
+      // a small variation in stance, not the full scatter of a loose crowd.
+      const ranked = options.face && pattern==='aisle';
+      const tilt = ranked ? .03 : .12, drift = ranked ? .04 : .19;
       const padded: Vec3 = [w + d * tilt + 2 * drift, h, d + w * tilt + 2 * drift];
       if (footprintClass(padded[0],padded[2]) !== 'large') {
         const boxes = [...occupied], work: FloorBox[] = [], messages: string[] = [];
@@ -1189,6 +1192,19 @@ function solveZone(
         lines.splice(0,lines.length,...Array.from({length:rows},(_,i)=>(i-(rows-1)/2)*step));
       }
       if (plannedRoom && coarse) {
+        // In a shallow bay a through aisle can leave exactly one row
+        // between itself and a solid wall. Test the actual wall face,
+        // never the edge of an internal district or a reserved rear walk.
+        if (!perimeterWalk && !decks && room && directed && series && pattern==='aisle' &&
+            axis===directed.rowX && lead && (lead.role==='seat' || lead.standing) &&
+            !sides.length && !shelves.length) {
+          const dim=axis?2:0, sign=directed.sign;
+          const wall=room.position[dim]+sign*(room.size[dim]/2-room.wallThickness);
+          const edge=wall-(axis?zone.z:zone.x);
+          const d=lead.dimensions[2];
+          if (Math.abs(edge)<=V+.01 && Math.abs(edge)>d/2+.08)
+            lines.push(edge-sign*(d/2+.08));
+        }
         // The generic row pitch knows nothing about the depth of this kit.
         // Try aligning its back to the outer edge while drawing the front in.
         const addLine=(v:number)=>{

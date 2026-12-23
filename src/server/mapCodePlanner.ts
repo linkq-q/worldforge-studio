@@ -4209,13 +4209,30 @@ function executeMapCodePlanInternal(
           ? counterOpening(asset,scale) : undefined;
         return [{assetId, remaining, hosts, spacing, planting, trunk, neighbors, series, displayOffset, signature:owner===zone.id || series, priorUses:sharedUses(zone.id,placements,assetId), dimensions:meters,
           standing:series && role==='screen' && (tags.includes('carry-head') || tags.includes('standing-crowd')),
+          rowKind:reusable && (!owner || owner===zone.id) && asset?.libraryMetadata?.rotation!=='fixed'
+            ? role==='seat' ? 'seat' : role==='screen' && tags.includes('standing-crowd') ? 'crowd' : undefined
+            : undefined,
           repeatable, detail:profile?.detail ?? 0, backing, companion, fixed:asset?.libraryMetadata?.rotation==='fixed',
           role}];
       });
       const primary = selected ? [selected,...sets.items] : sets.items;
       let fronts=candidates(primary.slice(0,32),false);
       const repeated=fronts.find(f=>f.series);
-      if (repeated && input.series===true) fronts=[repeated];
+      // A signature defines the rhythm. For unpaired, facing modules keep
+      // the author's compatible cast in discovery as well as final placement.
+      const mixedRow=indoorRoom && isManduckDraft && repeated && input.series===true &&
+        input.pattern==='aisle' && input.face && !input.sets?.length && !sets.companions.length &&
+        !backingIds.length && !repeated.fixed && repeated.remaining===undefined &&
+        (repeated.role==='seat' || repeated.standing)
+        ? fronts.filter(f=>f!==repeated && f.remaining===undefined &&
+            f.rowKind===(repeated.role==='seat'?'seat':'crowd') &&
+            f.dimensions.every((n,i)=>n>=.8*repeated.dimensions[i] && n<=1.25*repeated.dimensions[i]))
+        : [];
+      if (repeated && input.series===true) {
+        // Test against the largest extent in each axis. No model is rescaled.
+        const dimensions=repeated.dimensions.map((n,i)=>Math.max(n,...mixedRow.map(f=>f.dimensions[i]))) as Point3;
+        fronts=mixedRow.length ? [{...repeated,dimensions}] : [repeated];
+      }
       const sides = candidates(sets.companions,false,true);
       const backs = candidates(backingIds,true);
       if (repeated && !input.series) {
@@ -4342,6 +4359,12 @@ function executeMapCodePlanInternal(
         const directions=new Set(row.map(s=>s.rotationY.toFixed(3))).size;
         recordGenerationTrace('map.seating',{zone:zone.id,requested:'arc',count:row.length,directions,
           layout:row.length===0?'omitted':directions>=2?'arc':'straight'});
+      }
+      if (repeated && mixedRow.length) {
+        const modules=[repeated,...mixedRow];
+        let index=0;
+        for (const s of sites) if (s.assetId===repeated.assetId && !s.backing && !s.companion)
+          s.assetId=modules[index++ % modules.length].assetId;
       }
       const original = sites.map(site=>site.assetId);
       const hosts = sites.map(({assetId,position,rotationY},index) => {
