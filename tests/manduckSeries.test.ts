@@ -20,6 +20,47 @@ function unit(id: string, name: string, w: number, h: number, d: number, tags: s
     colliderPlan: { version: 1, boxes: [], sourceMeshCount: 1, candidateCount: 1, fallbackUsed: false }
   };
 }
+it('keeps an audience on the sideline of opposed focal objects and preserves a usable bank',()=>{
+  const size:[number,number,number]=[60,14,60];
+  const map=createEmptyMap('场内对练','test',size,'voxel','outdoor',size);
+  const assets=[unit('stand','候场排座',3.65,1.1,1.75,['role-seat','carry-seat','repeatable']),
+    unit('marker','对练靶',1.8,3,1.6,['role-screen'])];
+  const levelDesign=JSON.stringify({idea:'相向',zones:[
+    ['a','活动场',[0,0,36,42],0,[24,10,1],20],['b','集合区',[0,-25,36,8],0,[4,1,0],12]],
+    watch:[-22,0,0],routes:[['one','fast','a','b'],['two','hide','b','a']]});
+  const {operations}=executeMapCodePlan(`function plan(api){
+    api.place({assetId:'marker',position:[-12,8],groupId:'a',facing:{target:[12,8]}});
+    const end=api.place({assetId:'marker',position:[12,8],groupId:'a',facing:{target:[-12,8]}});
+    api.compose([{zone:'a',pattern:'aisle',series:true,face:end,signature:'stand',items:['stand'],count:6}])
+  }`,map,assets,{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',manduckIntent:'对练',levelDesign});
+  const seats=applyMapOperations({...map,assets},operations).objects.filter(o=>o.assetId==='stand');
+  expect(seats.length).toBeGreaterThanOrEqual(4);
+  for(const s of seats){
+    expect(s.transform.position[2]).toBeLessThan(8-5.7);
+    expect(Math.cos(s.transform.rotation[1])).toBeCloseTo(1);
+  }
+});
+
+it('uses the interior lawn for scatter after furniture consumed the medium count, excluding the painted walk',()=>{
+  const map=createEmptyMap('绿地','test',[60,14,60]);
+  map.visualSemantics.zones=[
+    {id:'code:lane',center:[0,0],radius:30,intensity:1,tags:['soil'],region:{kind:'path',points:[[-28,0],[28,0]],width:4}},
+    {id:'code:paving',center:[0,16],radius:30,intensity:1,tags:['paving'],region:{kind:'polygon',points:[[-30,8],[30,8],[30,30],[-30,30]]}}];
+  const zone:ManduckZone={id:'a',name:'林下',x:0,z:0,width:44,depth:50,y:0,target:[12,2,0],cover:.18};
+  const sites=furnishZone(map,zone,[{assetId:'plant',dimensions:[2.6,4,2.6],repeatable:true}],[],'grove',5,6,
+    undefined,0,undefined,undefined,{cadence:true,explicitCount:true,limitRepeats:true,grove:{scatter:true,width:0,points:[]}});
+  expect(sites).toHaveLength(5);
+  expect(sites.some(s=>s.position.every(v=>Math.abs(v)<10))).toBe(true);
+  for (const {position:[x,z]} of sites){
+    expect(Math.abs(z)).toBeGreaterThan(2);
+    expect(z).toBeLessThan(8);
+    for(const other of sites){
+      const [u,v]=other.position;
+      if (u!==x || v!==z) expect(Math.hypot(u-x,v-z)).toBeGreaterThan(3.6);
+    }
+  }
+});
+
 it('allows explicit long seat runs in multiple outdoor areas and keeps real aisles',()=>{
   const size:[number,number,number]=[60,14,60];
   const m=createEmptyMap('码头','test',size,'voxel','outdoor',size);

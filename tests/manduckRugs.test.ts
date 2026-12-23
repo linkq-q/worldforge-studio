@@ -53,6 +53,15 @@ function fixture() {
   return { map, boxes, add, pick: () => manduckRugs(map, boxes) };
 }
 
+it('covers the entire linear reading group and avoids isolated decorative circles',()=>{
+  const {map,add,pick}=fixture();
+  map.lighting.indoorPreset='clean-daylight';
+  map.designSemantics.groups[0].name='听故事 · 绘本毯';
+  for (const x of [-14,-10,-6,-2]) add('软坐墩','a','role-seat',x,0,1,1);
+  expect(pick()[0]).toMatchObject({shape:'rectangle',units:'m',center:[-.4,0]});
+  expect(pick()[0].size[0]).toBeGreaterThan(14);
+});
+
 it('grounds a promised round rug among loose seats without needing a table or exhibition preset',()=>{
   const {map,add,pick,boxes}=fixture();
   map.lighting.indoorPreset='clean-daylight';

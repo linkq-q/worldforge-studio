@@ -2394,6 +2394,10 @@ function executeMapCodePlanInternal(
       const axial = turning ? side*t+apron*c : apron;
       const box: FloorBox = {x,z,dx:(width*c+depth*t)/2+lateral,dz:(width*t+depth*c)/2+axial,ceiling,
         deck: physicalOnly && deck ? { top:p.position[1], outline:deckPlacementOutline(p) } : undefined};
+      if (isManduckDraft && !indoorRoom && zone && p.assetId && !p.foundation) {
+        const source=sourceByAssetId.get(p.assetId) ?? assetById.get(p.assetId);
+        if (source && grovePlant(source.name,source.tags??[])==='tree') box.crown=true;
+      }
       const local = zone && spatialPlan && p.assetId && !p.foundation &&
         zoneAt(spatialPlan.zones,p.position,p.designGroupId)===zone;
       if (!physicalOnly && isManduckDraft && !map.objects.length && !p.foundation && p.assetId &&
@@ -4211,8 +4215,9 @@ function executeMapCodePlanInternal(
         const repeatable = natural && plant==='tree' && !rare && asset?.libraryMetadata?.repeatable!==false;
         const equipment=isManduckDraft && companion && role==='prop' && tags.includes('no-carry') &&
           !tags.includes('repeatable') && Math.max(meters[0],meters[2])>=1.6;
-        const spacing=options.manduckIntent===undefined ? undefined : planting || series ? 0 :
-          repeatable ? Math.max(3.2,Math.min(meters[0],meters[2])+.85) : motor ? 12 :
+        const spacing=options.manduckIntent===undefined ? undefined :
+          repeatable ? Math.max(3.2,Math.max(meters[0],meters[2])+1.2) :
+          planting || series ? 0 : motor ? 12 :
           Math.max(equipment ? 6.5 : 0,furnishingGap(label,tags,role,profile?.detail??0,companion || backing));
         const neighbors=spacing ? placements.filter(p=>p.assetId===assetId && !p.attachment &&
           (p.heightMode==='terrain'||Math.abs(p.position[1]-zone.y)<1.6)).map((p):Point2=>[p.position[0],p.position[2]]) : undefined;
@@ -4326,6 +4331,26 @@ function executeMapCodePlanInternal(
           message:zone.name+' 朝向目标「'+faceId+'」不明确，保留自动排布。'});
         else recordGenerationTrace('map.group-front',{zone:zone.id,faceId,face,derived:!input.face});
       }
+      // Opposed landmarks with the same asset define an activity between
+      // them. A bank watching that activity belongs at the side, rather than
+      // facing one endpoint from the middle of the action.
+      let audienceLane: FloorBox | undefined;
+      if (face && faceId && isManduckDraft && !indoorRoom && input.pattern==='aisle' &&
+          items.some(c=>c.role==='seat' && c.series) && !input.arc) {
+        const a=placements.find(p=>p.referenceId===faceId && p.assetId && !p.attachment);
+        if (a && a.designGroupId===zone.id) for (const b of placements) {
+          if (a===b || a.assetId!==b.assetId || b.designGroupId!==zone.id || b.attachment) continue;
+          const dx=b.position[0]-a.position[0], dz=b.position[2]-a.position[2], span=Math.hypot(dx,dz);
+          const toward=(p:PlacementIntent)=>Math.sin(p.rotationY)*dx+Math.cos(p.rotationY)*dz;
+          if (span<10 || toward(a)<span*.96 || toward(b)>-span*.96 || Math.min(Math.abs(dx),Math.abs(dz))>1) continue;
+          const x=a.position[0]+dx/2, z=a.position[2]+dz/2;
+          const r=Math.min(6,.24*span);
+          audienceLane={x,z,dx:Math.max(Math.abs(dx)/2,r),dz:Math.max(Math.abs(dz)/2,r)};
+          face=Math.abs(dx)>Math.abs(dz) ? [zone.x,z] : [x,zone.z];
+          recordGenerationTrace('map.paired-focus',{zone:zone.id,faceId,face,span});
+          break;
+        }
+      }
       const sameArcFocus = input.pattern==='aisle' && input.arc && face && input.around===faceId;
       if (indoorRoom && isManduckDraft && input.around && !around && !sameArcFocus) reportIssue({
         key:'island:'+zone.id,code:'code.geometry-unresolved',repaired:false,
@@ -4343,6 +4368,7 @@ function executeMapCodePlanInternal(
       if (accepted < count) reportIssue({
         key:'reserve:'+zone.id+':'+spatialQueryCount,code:'scene.object-budget',message:zone.name+' 已为主要设施、边距和变身预留空间，自动组数上限 '+count+' → '+accepted+'。',repaired:false
       });
+      if (audienceLane) occupied.push(audienceLane);
       const sites = arrange(layout,extent,items,occupied,input.pattern,accepted,existing,
         entry?.point,backLimit,b => levelWork.push(b), (message: string) => reportIssue({
           key:'furnish:'+zone.id+':'+message,code:'scene.object-budget',message,repaired:false
@@ -4359,7 +4385,7 @@ function executeMapCodePlanInternal(
         for (const site of sites) if (!site.backing && !site.companion) views.push([site.position,[around.x,around.z]]);
         islandViews.set(zone.id,views);
       }
-      if (!upperDecks) furnished.push(...occupied.slice(reserved));
+      if (!upperDecks) furnished.push(...occupied.slice(reserved+(audienceLane ? 1 : 0)));
       stationCounts.set(zone.id,(stationCounts.get(zone.id)??0)+sites.filter(s=>!s.companion&&!s.backing).length);
       if (isManduckDraft && input.pattern==='stall' && face) {
         recordGenerationTrace('map.service-front',{zone:zone.id,requested:input.count,

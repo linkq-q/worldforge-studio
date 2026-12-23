@@ -37,7 +37,8 @@ export function seatingBlock(
   type Column = { u: number; seats: FloorBox[]; work: FloorBox[] };
   // Keep the 1.20 m working strip plus clearance at both lips, even in
   // the most compact bank. Rows used to lose a full rank to accumulated padding.
-  const pitch = d + 1.32,
+  const roomyBank=w>=3 && d>=1.4 && limit<=2*Math.floor(depth/(d+1.9));
+  const pitch = d + (roomyBank ? 1.9 : 1.32),
     span = across - w - 0.4;
   if (limit < 4 || span < w + 1.15 || depth < pitch * 2) return;
   const proposals: { score: number; columns: Column[]; rows: number }[] = [];
@@ -46,9 +47,9 @@ export function seatingBlock(
   // only the rows that the route (or another protected area) really cuts.
   const near = -depth / 2 + d / 2 + 1.27,
     far = depth / 2 - d / 2 - 0.14;
-  const stride = pitch;
+  const stride=pitch;
   for (const aisle of [2, 2.1, 2.5, 2.9, 3.35, 4.25]) {
-    for (const gap of [1.65, 1.18, 0.2]) {
+    for (const gap of [1.65,1.18,.2]) {
       const axis = (w + aisle) / 2;
       const lanes = Array.from({ length: 4 }, (_, i) => axis + i * (w + gap)).filter((u) => u <= span / 2);
       if (!lanes.length) continue;
@@ -163,14 +164,14 @@ export function seatingBlock(
       }
       // Reserve a real longitudinal aisle. Other columns may share a short bank.
       const max = Math.min(6, Math.floor(limit / rows));
-      for (let start = 0; start < columns.length; start++) {
+      for (let count = max; count>=2; count--) for (let start = 0; start <= columns.length-count; start++) {
         const chosen = [columns[start]];
         for (const next of columns.slice(start + 1)) {
-          if (next.u - chosen.at(-1)!.u < w + (chosen.length === Math.floor(max / 2) ? 2 : 0.42)) continue;
+          if (next.u - chosen.at(-1)!.u < w + (chosen.length === Math.floor(count / 2) ? 2 : w>=1.6 ? 1.45 : .42)) continue;
           chosen.push(next);
-          if (chosen.length === max) break;
+          if (chosen.length === count) break;
         }
-        if (chosen.length < 2) break;
+        if (chosen.length < count) break;
         const left = chosen[0].u,
           right = chosen.at(-1)!.u;
         if (!chosen.some((c, k) => k && c.u - chosen[k - 1].u >= w + 2)) continue;
@@ -179,6 +180,7 @@ export function seatingBlock(
           Math.abs(left + right) * 0.22 -
           Math.abs(first + ((rows - 1) * step) / 2) * 0.05 -
           (right - left - (chosen.length - 1) * w) * 0.04 -
+          Math.max(0,...chosen.slice(1).map((c,j)=>c.u-chosen[j].u-w-5))*.27 -
           Math.abs(rows - chosen.length) * 0.11;
         proposals.push({ score, columns: chosen, rows });
       }

@@ -134,7 +134,7 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[], 
   // building. A traversable stripe can separate seating banks without props.
   const banks = new Map<string, typeof pieces>();
   for (const p of pieces) {
-    if (!p.ordered) continue;
+    if (!p.ordered || /餐|食堂|取盘|供餐|dining|canteen/i.test(groups.get(p.zone)?.name ?? '')) continue;
     // Matching units in different colours or styles can share an aisle.
     // Do not join unrelated seating with a different footprint or heading.
     const row = p.seat
@@ -208,42 +208,38 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[], 
           : ['#982f40', '#631f2c', '#edc47b']
     });
   }
-  // A dry sitting circle need not include a table or a formal aisle.
-  // Keep the rug between the seats, clear of partitions and entries.
-  const promised=(name:string)=>Number(/圆毯|地毯|地垫|\brug\b/i.test(name));
+  // Size to the participating furniture, including its outer seats. Never
+  // put a small medallion under an arbitrary pair from a much larger set.
+  const promised=(name:string)=>Number(/圆毯|地毯|绘本毯|地垫|\brug\b/i.test(name));
   for (const [id,group] of [...groups].sort((a,b)=>promised(b[1].name)-promised(a[1].name))) {
-    if (!group.region || runner?.zone===id ||
-        !/圆毯|地毯|地垫|静读|共读|阅读|讲故事|围坐|围谈|亲子|reading|storytelling|\brug\b/i.test(group.name) ||
+    const region=group.region;
+    if (!region || runner?.zone===id ||
+        !(promised(group.name) || /静读|共读|阅读|[讲听]故事|围坐|围谈|亲子|reading|storytelling/i.test(group.name)) ||
         /不铺|不要|无毯|无地毯|清洗|湿区|洗浴|厨房|诊疗|装卸/.test(group.name)) continue;
     const members=pieces.filter(p=>p.zone===id && (p.seat || p.table));
     if (members.length<2 || !members.some(p=>p.seat)) continue;
-    const center=hull(members.map(o=>o.box));
-    let best: {score:number; x:number; z:number; diameter:number}|undefined;
-    const anchors=members.slice(0,24);
-    for(const [i,p] of anchors.entries()) for(const q of anchors.slice(i+1)) {
-      if (gap(p,q)>6) continue;
-      const x=(p.x+q.x)/2,z=(p.z+q.z)/2;
-      for (const diameter of [6.4,5.2,4.2,3.4,2.8]) {
-        const r={x,z,w:diameter,d:diameter,round:true};
-        if (!fits(group.region,r) || !roomContainsPoint(room,x,z,diameter/2+.3) ||
-          blocked.some(o=>clearance(r,o)<.22) ||
-          pieces.some(o=>clearance(r,o)<.1 && !members.includes(o))) continue;
-        const close=members.filter(o=>clearance(r,o)<.8).length;
-        if (close<2) continue;
-        const score=close+diameter*.45-Math.hypot(x-center.x,z-center.z)*.32;
-        if(!best || score>best.score) best={score,x,z,diameter};
-        break;
-      }
+    const base=hull(members.map(o=>o.box)), {x,z}=base;
+    const round=/圆毯|round rug/i.test(group.name) ||
+      /围坐|围谈|环坐/.test(group.name) && Math.max(base.w,base.d)<1.3*Math.min(base.w,base.d);
+    for (const pad of [2.8,1.8,1.2]) {
+      const w=round ? Math.hypot(base.w,base.d)+pad : base.w+pad;
+      const d=round ? w : base.d+pad;
+      const r={x,z,w,d,round};
+      if (w*d>width*depth*.2 || !fits(region,r) ||
+          [-1,1].some(i=>[-1,1].some(j=>!roomContainsPoint(room,x+i*w/2,z+j*d/2,.25))) ||
+          (runner && gap(r,runner.form)<.65) || blocked.some(o=>clearance(r,o)<.22) ||
+          pieces.some(o=>o.zone!==id && clearance(r,o)<.1)) continue;
+      return [...ribbon,{id:'seating',units:'m',pattern:round?'blossom':'inlay',shape:round?'round':'rectangle',
+        layer:ribbon.length,seed:map.seed>>>0,rotation:0,center:[(x-cx)*2/width,(z-cz)*2/depth],
+        size:[w,d],palette:['#a44837','#d48a4d','#f8d69a']}];
     }
-    if(best) return [...ribbon,{id:'circle',units:'m',pattern:'blossom',shape:'round',layer:ribbon.length,
-      seed:map.seed>>>0,rotation:0,center:[(best.x-cx)*2/width,(best.z-cz)*2/depth],
-      size:[best.diameter,best.diameter],palette:['#a44837','#d48a4d','#f8d69a']}];
   }
   if (preset !== 'gallery' && preset !== 'warm-workshop') return ribbon;
   const choices: Choice[] = [];
   for (const a of pieces) {
     const region = groups.get(a.zone)?.region;
     if (!region || !(a.exhibit || a.table) || runner?.zone === a.zone) continue;
+    if (!a.exhibit && /餐|食堂|就餐|取盘|供餐|dining|canteen/i.test(groups.get(a.zone)?.name ?? '')) continue;
     const near = pieces.filter((b) => b !== a && b.zone === a.zone && gap(a, b) < 3.2);
     const seats = near.filter((b) => b.seat && !b.table && gap(a, b) < 1.35);
     if (!a.exhibit && !seats.length && !a.seat && !/组|连|围座/.test(a.name)) continue;
@@ -259,6 +255,7 @@ export function manduckRugs(map: EditableMap, visual: readonly MapObjectAabb[], 
         [false, 3],
         [false, 2.4]
       ] as const) {
+        if (round && !a.exhibit && !/圆毯|围坐|围谈|环坐|round rug/i.test(groups.get(a.zone)?.name ?? '')) continue;
         const diameter = Math.max(Math.hypot(base.w, base.d) + pad, Math.min(width, depth) * 0.168);
         const w = round ? diameter : Math.max(base.w + pad, (rotate ? depth : width) * 0.168);
         const d = round ? diameter : Math.max(base.d + pad, (rotate ? width : depth) * 0.168);

@@ -27,7 +27,15 @@ it.each([true,false])('pairs explicit island backs across a reserved work strip,
   expect(hosts).toHaveLength(3);
   expect(backs.length).toBeGreaterThan(0);
   expect(chairs.length).toBeGreaterThanOrEqual(hosts.length);
-  for(const b of backs) expect(hosts.some(h=>Math.abs(Math.hypot(h.position[0]-b.position[0],h.position[1]-b.position[1])-2.65)<.01)).toBe(true);
+  for (const b of backs) {
+    const h = hosts.find(s => Math.abs(Math.hypot(s.position[0]-b.position[0],s.position[1]-b.position[1])
+      - (desk.dimensions[2]+back.dimensions[2])/2 - 1.85) < .01);
+    expect(h).toBeDefined();
+    const [x,z] = h!.position;
+    expect(work.some(w => Math.abs(Math.hypot(w.x-x,w.z-z)-desk.dimensions[2]/2-.925)<.01 &&
+      Math.abs(Math.hypot(w.x-b.position[0],w.z-b.position[1])-back.dimensions[2]/2-.925)<.01 &&
+      Math.abs(Math.min(w.dx,w.dz)*2-1.85)<.01)).toBe(true);
+  }
   for(const [i,b] of floor.entries()) for(const q of floor.slice(i+1).concat(work))
     expect(Math.abs(b.x-q.x)>=b.dx+q.dx-.001 || Math.abs(b.z-q.z)>=b.dz+q.dz-.001).toBe(true);
   expect(run({...back,hosts:undefined}).backs).toHaveLength(0);

@@ -74,6 +74,9 @@ export function groveSites(zone: Zone, line: GroveLine, seed: number, span = 3.2
         side = dx * a.v - dz * a.u;
         angle = Math.atan2(ox, oz);
       }
+      // A round end cap is not a shoulder. Keep the approach clear even
+      // when the nearest candidate lies beyond the last point of a trail.
+      if ((arc <= .001 || arc >= length-.001) && Math.abs(side) < half+.75) continue;
       const offset = Math.sqrt(best) - half;
       if (offset < 0.75 || offset > size * 3.6) continue;
       // Stagger pockets on the two sides; vary their setback instead of
