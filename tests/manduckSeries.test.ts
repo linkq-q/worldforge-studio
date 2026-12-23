@@ -41,6 +41,15 @@ it('keeps an audience on the sideline of opposed focal objects and preserves a u
   }
 });
 
+it('limits a scattered perimeter clump including trees already placed by hand',()=>{
+  const map=createEmptyMap('绿地','test',[60,14,60]);
+  const zone:ManduckZone={id:'a',name:'休息区',x:-20,z:0,width:20,depth:24,y:0,target:[12,13,0],cover:.26};
+  const old=[-4,4].map(z=>({x:-21,z,dx:1.4,dz:1.4,crown:true}));
+  const sites=furnishZone(map,zone,[{assetId:'plant',dimensions:[2.6,4,2.6],repeatable:true}],old,'grove',12,2,
+    undefined,0,undefined,undefined,{cadence:true,explicitCount:true,limitRepeats:true,grove:{scatter:true,width:0,points:[]}});
+  expect(sites.length).toBeLessThanOrEqual(6);
+  expect(sites.length).toBeGreaterThan(1);
+});
 it('uses the interior lawn for scatter after furniture consumed the medium count, excluding the painted walk',()=>{
   const map=createEmptyMap('绿地','test',[60,14,60]);
   map.visualSemantics.zones=[

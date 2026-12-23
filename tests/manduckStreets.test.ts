@@ -28,6 +28,20 @@ it('does not invent roads in empty activities or impose another grid on an exist
     region:{kind:'path',points:[[-20,z],[20,z]],width:3}});
   expect(serviceStreets(built,zones,groups,[])).toEqual([]);
 });
+it('keeps an authored circuit with multiple feeder links free of redundant shortcuts',()=>{
+  const park=structuredClone(map);
+  for(const sign of [-1,1]) park.visualSemantics.zones.push({
+    id:'code:'+sign,tags:['soil'],intensity:1,center:[0,0],radius:27,
+    region:{kind:'path',points:[[1,-24],[sign*16,-12],[sign*18,14],[1,24]],width:3}
+  });
+  expect(serviceStreets(park,zones,groups,[])).toEqual([]);
+});
+it('finds the facing bank when the road itself belongs to the neighbouring district',()=>{
+  const axes=streetAxes([[-26,7.75],[-9,7.75]],3);
+  const sites=streetFronts(zones[2],axes,5,2);
+  expect(sites.length).toBeGreaterThanOrEqual(3);
+  expect(sites.every(s=>s.z>=10 && Math.cos(s.yaw)<-.99)).toBe(true);
+});
 it('slides the entire frontage on alternate trials while keeping real orientation',()=>{
   const axes=streetAxes([[-27,18],[-7,18]],3);
   const first=streetFronts(zones[2],axes,5,2,false,0);

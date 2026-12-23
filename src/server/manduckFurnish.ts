@@ -540,9 +540,11 @@ function solveZone(
     return { line: mapGuidePolyline(g, 48), radius, sight: shared ? Math.max(radius, passing + .2) : radius };
   });
   // Painted service lanes and hidden chase paths share floor clearance.
-  const network=paced && map.visualSemantics.zones.some(s=>s.id.startsWith('code:crosswalk-'));
-  if (network) for (const s of map.visualSemantics.zones) {
-    if (s.region?.kind!=='path'||s.region.width<1.8||s.intensity<.5||!s.tags.some(t=>t==='soil'||t==='paving')) continue;
+  const walks=paced && !room ? map.visualSemantics.zones.filter(s=>s.region?.kind==='path' &&
+    s.region.width>=1.8 && s.intensity>=.5 && s.tags.some(t=>t==='soil'||t==='paving')) : [];
+  const network=walks.length>1;
+  if (network) for (const s of walks) {
+    if (s.region?.kind!=='path') continue;
     const radius=Math.max(.95,Math.min(1.75,s.region.width/2-.18));
     lanes.push({line:s.region.points,radius,sight:radius});
   }
@@ -925,12 +927,26 @@ function solveZone(
       if (placed<flanks.length) notes.push('通往 '+link.b+' 的隔断实放 '+placed+'/'+flanks.length+'，缺少适配的屏风或安全位置');
     }
   };
+  // Compare complete stations against all previous districts. Members of
+  // the same set may sit together, including the chairs and rear display.
+  const tooClose=(parts:FloorBox[],clearance:number)=>parts.some(part=>
+    occupied.some(b=>!b.access && (b.ceiling===undefined || b.ceiling<=zone.y+.1) &&
+      !checks?.workAreas?.includes(b) && b.dx+b.dz>=.6 &&
+      Math.hypot(Math.max(0,Math.abs(part.x-b.x)-part.dx-b.dx),
+        Math.max(0,Math.abs(part.z-b.z)-part.dz-b.dz))<clearance));
   if (grove && checks?.grove) {
     const spans=items.map(i=>Math.max(i.dimensions[0],i.dimensions[2])).sort((a,b)=>a-b);
     const picks=groveSites(zone, checks.grove, seed, spans[Math.floor(spans.length/2)]);
     // Spread crowns across the still available land, not just within the
     // current species. Keep designed avenues on their authored path.
     const scatter=checks.grove.scatter;
+    // A repeated scatter on a lawn shares the crown budget with existing
+    // trees. Production stands and explicit avenues keep their own cadence.
+    const managed=/采摘|种植|果林|果园|苗圃|林地|树丛|森林|密林|树林|种苗|林场|orchard|forest|nursery|plantation/i.test(zone.name);
+    const local=occupied.filter(b=>b.crown && Math.abs(b.x-zone.x)<width/2 && Math.abs(b.z-zone.z)<depth/2);
+    const shadeLimit=scatter && !managed && items.every(i=>i.repeatable && i.dimensions[1]>=2)
+      ? Math.min(limit,Math.max(0,Math.ceil(width*depth/62)-local.length)) : limit;
+    if(shadeLimit<limit) notes.push('同一片散植区已有树冠计入遮荫密度，保留活动空间');
     const surfaces=map.visualSemantics.zones.filter(z=>z.region && z.intensity>.4 &&
       (z.tags.includes('soil') || z.tags.includes('paving') || z.tags.includes('grass')));
     // Position by the visible ground, not only the invisible chase guides.
@@ -948,7 +964,7 @@ function solveZone(
       return Math.min(score,6)*.6 + Math.min(edge,12)*.42 + nearest*.62 + (open.has(p)?7:0);
     };
     let placed=-1;
-    while (candidates.length && output.length<limit) {
+    while (candidates.length && output.length<shadeLimit) {
       if (scatter && placed!==output.length) {
         placed=output.length;
         for(const p of candidates) p.rank=clearance(p);
@@ -970,7 +986,7 @@ function solveZone(
         break;
       }
     }
-    if (output.length < requested) notes.push('林带可用坡肩不足，保留运动面和足够的树冠间距');
+    if (output.length < shadeLimit) notes.push('林带可用空间不足，保留运动面和足够的树冠间距');
     return finish();
   }
   // Rank rows between compatible activity edges before trying loose goods.
@@ -1045,16 +1061,30 @@ function solveZone(
     });
     const axes = streets.length ? streets : lanes.flatMap((l,i) => {
       const g = map.guides[i];
-      return (along ? g.id===along : g.id!=='cut') ? streetAxes(l.line,l.radius*2) : [];
+      return g && (along ? g.id===along : g.id!=='cut') ? streetAxes(l.line,l.radius*2) : [];
     });
     const sorted=(axis:number)=>items.map(a=>a.dimensions[axis]).sort((a,b)=>a-b)[Math.floor(items.length/2)];
-    const pitch = Math.max(2.5, sorted(0) + 1.55), frontageDepth = sorted(2);
+    const kitWidth = checks?.streetPhase && sides.length
+      ? Math.min(...sides.map(s=>Math.min(s.dimensions[0],s.dimensions[2])))+.25 : 0;
+    const pitch = Math.max(2.5, sorted(0) + kitWidth + 1.55), frontageDepth = sorted(2);
     let staggered = false;
+    let alternate = false;
     function* rows() {
       yield* streetFronts(zone, axes, pitch, frontageDepth,false,checks?.streetPhase);
       // Shift a whole line towards its own pavement only when the original
       // setback fitted nothing. Never thread extra shops between existing ones.
       if (street && !output.length) yield* streetFronts(zone, axes, pitch, frontageDepth,true,checks?.streetPhase);
+      // For a generated street with a saturated frontage keep the entire
+      // module inside its original district and facing another painted walk.
+      // Never reinterpret a named guide if it did not resolve.
+      if (network && street && along && streets.length && checks?.streetPhase && checks.limitRepeats) {
+        const others=walks.flatMap(z=>z.region?.kind==='path' && z.id!==along &&
+          z.id!=='code:'+along.toLowerCase() && z.id!=='code:route:'+along && !z.id.startsWith('code:crosswalk-')
+          ? streetAxes(z.region.points,z.region.width) : []);
+        const start=output.length;
+        yield* streetFronts(zone,others,pitch,frontageDepth,false,checks.streetPhase);
+        alternate=output.length>start;
+      }
       // A narrow shop can trade length for depth. Try a whole wider module
       // with a portable cabinet just behind one end, never a shifted wall.
       if (!street || output.length || items.length !== 1 || !items[0].series) return;
@@ -1083,7 +1113,13 @@ function solveZone(
         const backsAt=candidates.sort(candidateOrder).flatMap(p=>{
           if(p.fixed&&yaw!==0 || item.assetId===p.assetId)return [];
           if (staggered && (p.fixed || p.role!=='host' || !p.hosts?.includes(item.assetId))) return [];
-          const d=(item.dimensions[2]+p.dimensions[2])/2+(staggered ? -.24 : 1.4);
+          const back=footprint(p);
+          // Rotation expands both axis-aligned collision boxes. Reserve the
+          // working aisle in the same frame as the standing-player checks.
+          const separation=Math.min((host.dx+back.dx+1.2)/Math.max(s,.001),
+            (host.dz+back.dz+1.2)/Math.max(c,.001));
+          const depth=(item.dimensions[2]+p.dimensions[2])/2;
+          const d=staggered ? depth-.24 : Math.max(depth+1.4,separation);
           const offset=staggered ? (item.dimensions[0]+p.dimensions[0])/2+.24 : 0;
           const b=footprint(p,x-Math.sin(yaw)*d+Math.cos(yaw)*offset,z-Math.cos(yaw)*d-Math.sin(yaw)*offset);
           if(Math.abs(b.x-x)<b.dx+host.dx && Math.abs(b.z-z)<b.dz+host.dz ||
@@ -1102,6 +1138,7 @@ function solveZone(
         const bodies=[host,...(shelf?[shelf.b]:[]),...(slot?[slot.box]:[])];
         if (bodies.some(b=>Math.abs(work.x-b.x)<b.dx+.6 && Math.abs(work.z-b.z)<b.dz+.6) ||
           !clear(work.x,work.z,.6,.6,1.8,'approach')) continue;
+        if(checks?.limitRepeats && tooClose(bodies,1.25))continue;
         if(!admit(bodies,[work]))continue;
         workspaces.push(work);
         reserveWork?.({...work});
@@ -1112,6 +1149,7 @@ function solveZone(
       }
     }
     if (street || output.length) {
+      if (alternate) notes.push('原临街面不足，整组改向同区另一条实铺路，保留通行面');
       if (staggered && output.length) notes.push('整排后柜错开半步放在摊位侧后方，保留街面和配件');
       if(output.length < requested) notes.push(axes.length ? '沿街门面或操作位不足，未拆散其余整组设施' : '找不到对应街段，未散放设施');
       return finish();
@@ -1474,11 +1512,7 @@ function solveZone(
             // short intentional gap between a seat and its own worktop.
             const clearance = checks?.limitRepeats && (independent || service) && !decks && !pairedSmall.length
               ? (service ? 1.22 : h>=1.4 || shelf ? 1.65 : 1.42) : plannedRoom && item===pairedTable ? 1.2 : 0;
-            if (clearance && [...bodies,...slots.map(s=>s.box)].some(part=>
-              occupied.some(b=>!b.access && (b.ceiling===undefined || b.ceiling<=zone.y+.1) &&
-                !checks?.workAreas?.includes(b) && b.dx+b.dz>=.6 &&
-                Math.hypot(Math.max(0,Math.abs(part.x-b.x)-part.dx-b.dx),
-                  Math.max(0,Math.abs(part.z-b.z)-part.dz-b.dz))<clearance))) continue;
+            if (clearance && tooClose([...bodies,...slots.map(s=>s.box)],clearance)) continue;
             const commit=()=>{
               if (!admit([...bodies,...slots.map(s=>s.box)],approaches)) {
                 if (paired || seatGroup || item===lowSet || pairedSmall.length || !slots.length || !admit(bodies,approaches)) return false;

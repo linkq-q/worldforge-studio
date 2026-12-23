@@ -295,33 +295,33 @@ export function streetFronts(zone: ManduckZone, axes: StreetAxis[], pitch: numbe
     if (compact && setback >= 0.75) continue;
     const ex = vx / length,
       ez = vz / length;
-    let lo = 0,
-      hi = length;
-    for (const [x, c, r, t] of [
-      [a[0], zone.x, zone.width / 2, ex],
-      [a[1], zone.z, zone.depth / 2, ez]
-    ]) {
-      if (Math.abs(t) < 1e-8) {
-        if (Math.abs(x - c) > r) hi = -1;
-        continue;
+    // A shared street runs on the seam between districts. Clip each
+    // bank at its own setback, not at the centre of the carriageway.
+    const retreat = Math.max(.75, width / 2) + depth / 2 + setback + Math.abs(ex * ez) * pitch;
+    for (const sign of [1,-1]) {
+      const nx=ez*sign, nz=-ex*sign;
+      let lo = 0, hi = length;
+      for (const [x, c, r, t] of [
+        [a[0]+nx*retreat, zone.x, zone.width / 2, ex],
+        [a[1]+nz*retreat, zone.z, zone.depth / 2, ez]
+      ]) {
+        if (Math.abs(t) < 1e-8) {
+          if (Math.abs(x - c) > r) hi = -1;
+          continue;
+        }
+        const u = (c - r - x) / t,
+          v = (c + r - x) / t;
+        lo = Math.max(lo, Math.min(u, v));
+        hi = Math.min(hi, Math.max(u, v));
       }
-      const u = (c - r - x) / t,
-        v = (c + r - x) / t;
-      lo = Math.max(lo, Math.min(u, v));
-      hi = Math.min(hi, Math.max(u, v));
-    }
-    if (hi - lo < pitch * 0.6) continue;
-    const n = Math.min(30, Math.max(1, Math.floor((hi - lo + 0.6) / pitch)));
-    const base = (lo + hi) / 2;
-    for (const sign of [1, -1]) {
-      const nx = ez * sign,
-        nz = -ex * sign;
+      if (hi - lo < pitch * 0.6) continue;
+      const n = Math.min(30, Math.max(1, Math.floor((hi - lo + 0.6) / pitch)));
+      const base = (lo + hi) / 2;
       const yaw = Math.atan2(-nx, -nz);
       for (let j = 0; j < n; j++) {
         const k = j - (n - 1) / 2 + phase*sign;
         // The row, including its bend, shares a single setback. A blocked
         // bay leaves a gap rather than starting a parallel row by itself.
-        const retreat = Math.max(.75, width / 2) + depth / 2 + setback + Math.abs(ex * ez) * pitch;
         const x = a[0] + ex * (base + k * pitch) + nx * retreat,
           z = a[1] + ez * (base + k * pitch) + nz * retreat;
         if (Math.abs(x - zone.x) > zone.width / 2 - .4 || Math.abs(z - zone.z) > zone.depth / 2 - .4) continue;

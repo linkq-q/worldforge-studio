@@ -18,9 +18,13 @@ export function serviceStreets(map:EditableMap,zones:ManduckZone[],groups:Furnis
   const paths=map.visualSemantics.zones.flatMap(z=>z.region?.kind==='path' && z.intensity>.45 &&
     z.region.width>=1.8 && (z.tags.includes('soil') || z.tags.includes('paving')) ? [z.region] : []);
   if (map.visualSemantics.zones.some(s=>s.marking || s.region?.kind==='path' && s.region.width<.6)) return streets;
-  const axes=paths.flatMap(p=>streetAxes(p.points,p.width));
+  // A developed network already gives the designer control over the
+  // junctions. Short disconnected spurs don't count as through streets.
+
   const reach=([x,z]:Point,[u,v]:Point)=>Math.hypot(x-u,z-v);
   const length=(p:Street)=>p.points.slice(1).reduce((n,q,i)=>n+reach(q,p.points[i]),0);
+  if(paths.filter(p=>length(p)>=Math.min(map.box.size[0],map.box.size[2])*.46).length>=3) return streets;
+  const axes=paths.flatMap(p=>streetAxes(p.points,p.width));
   const main=paths.sort((a,b)=>length(b)-length(a))[0];
   if(!main || length(main)<20) return streets;
   // If the surfaced route and a detour already share their ends, a distinct
