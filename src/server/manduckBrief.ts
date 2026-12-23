@@ -2,6 +2,7 @@ import knowledge from '../../docs/manduck-knowledge/knowledge.json';
 import type { MapRoom } from '../shared/map';
 import type { ManduckPlan } from '../shared/manduckPlan';
 import type { Vec3 } from '../shared/protocol';
+import { compositionBrief } from './manduckComposition';
 
 // Never send source documents, tool proposals, or audit-only criteria into a planning call.
 export function designCards(mode: 'indoor'|'outdoor', stage: 'plan'|'layout', vertical: boolean) {
@@ -56,6 +57,8 @@ export const planShape = [
 
 export function briefForLayout(plan: ManduckPlan, size: Vec3) {
   const notes: string[] = [];
+  const study=compositionBrief(plan,size);
+  if(study) notes.push(study);
   // A cheap, shared frame of reference before the one-shot script. This is
   // a sample of the brief's extents, not a claim about built or walkable space.
   if (plan.zones.length > 1 && plan.zones.length <= 26) {
@@ -144,7 +147,7 @@ export function activityTools(theme: string, indoor: boolean) {
 
 export const moduleGuide = [
   '保留主题、地标、楼层、路线端点和必经区、clear留白。一个 plan(api) 分两段。先按人如何使用场地组织设施：服务排用 stall 的 face 指向相邻客区，工具沿共边定朝向；停留区让成套家具向内成组，给组间留通路。大区按一组的宽×深和覆盖预算安排多组，用实背设施分隔相邻活动，入口能看见下一处。最后声明小物附着位置。',
-  '先做地形、必要地标和可落脚的高低活动面，区域中心与路线端点预留给玩家，不能摆地标。放组团之前每条路线调用 api.connect({id})。按策划区中心自动串联起点、必经区、终点，返回ID，默认宽1.6米。可加 width 或室外 surface。需精确对齐桥面、转角、观察点时改用 api.route({id,points:[[x,z],...],width:1.6,surface:"none"})，通过所有必经区，快慢线共享实际起终点，cut从watch起。不要重复画线。门口、落点和视点前后留净空。',
+  '先定地形和室内外主要活动组，预留必经点、门口和观察位。每条动线在 compose 前画一次。api.connect({id}) 默认连各区中心，适合空通路；若会切穿活动组，用 api.route({id,points:[[x,z],...],width:2,surface:"none"}) 沿组侧偏折，经过必经区，快慢线共享实际起终点，cut从watch起。过道共用同一带，不让三条斜线割碎场地。室外可给实际道路选 surface。',
   '一次编排多个活动区（有夹层时先按区标高铺板） api.compose([{zone:"区ID",pattern,items:[主体资产ID,...],companions:[座椅或矮箱ID,...],count:主体数},...])。给 zone 和 items 或 sets。返回已放主体与配套物ID数组，可能为空。一批内交齐每个活动的备选。只在区内挑位置和朝向，可省次件，缺口不硬填。不要用一堆手写坐标覆盖已成组的地方。',
   '同款成组用 series:true，signature 选主体资产ID。成套用 sets:[{host:桌ID,companions:[椅ID],backs:[薄隔断ID]}]。每工位按主体和背板中较宽者留位，宽柜跨多组时单独沿墙摆。backs 只遮背面，需要包围的隔间优先用带侧板的成套单元。不同设施省略 series，各给配套。非功能性重复的车辆、个性道具和地标不成排。多区共用同款时，各组都写 series:true 和相同的 signature。其余 signature 专属本区。',
   '观众组用 {zone:"区ID",pattern:"aisle",series:true,signature:排座ID,items:[排座ID],face:舞台区ID或已放地标返回值,count:模块数}。按可用宽深与实际排座尺寸定模块数，每条连座算一组。混排用 items 列同用途款式，共用 face 与过道。短台围观、互见时加 arc:true 排扇形，宽台直排，散坐交流用围桌组。目标在座区外。多排多列，前方+Z，过半空座留给变身。两边各有目标就分组指定 face。',

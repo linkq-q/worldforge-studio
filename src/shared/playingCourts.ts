@@ -17,6 +17,15 @@ export interface PlayingCourt {
   sport:CourtSport; x:number; y:number; z:number; yaw:number; width:number; length:number;
 }
 
+export function netEnvelope(sport:'volleyball'|'badminton',a:number,b:number) {
+  if (Math.max(a,b)<4 || Math.min(a,b)>2) return;
+  const w=sport==='volleyball'?9:6.1;
+  const d=sport==='volleyball'?18:13.4;
+  const scale=Math.max(.65,Math.min(sport==='volleyball'?1.05:1.48,
+    (Math.max(a,b)-(sport==='volleyball'?.8:.15))/w));
+  return {width:w*scale,length:d*scale};
+}
+
 /** The marking belongs to a fixture, so the stored map needs no duplicate coordinates. */
 export function playingCourts(map:EditableMap) {
   const fixtures=map.objects.filter(o=>o.courtSport && o.visible && !o.parentId);
@@ -48,13 +57,10 @@ export function playingCourts(map:EditableMap) {
       const bounds=asset && getMapAssetLocalBounds(asset);
       const span=(i:0|2)=>bounds ? (bounds.max[i]-bounds.min[i])*Math.abs(t.scale[i]*t.size[i]) : t.size[i];
       const a=span(0),b=span(2);
-      if (Math.max(a,b)<4 || Math.min(a,b)>2) continue;
+      const net=netEnvelope(sport,a,b);
+      if (!net) continue;
       if (b>a) yaw+=Math.PI/2;
-      width=sport==='volleyball'?9:6.1;
-      length=sport==='volleyball'?18:13.4;
-      const scale=Math.max(.65,Math.min(sport==='volleyball'?1.05:1.48,
-        (Math.max(a,b)-(sport==='volleyball'?.8:.15))/width));
-      width*=scale;length*=scale;
+      width=net.width;length=net.length;
     }
     const floor=map.room?.position[1]??sampleTerrainHeight(map,x,z);
     if (Math.abs(y-floor)>.25 || map.visualSemantics.zones.some(s=>s.marking==='chalk' ||

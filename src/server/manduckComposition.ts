@@ -1,0 +1,85 @@
+import type { ManduckPlan, ManduckZone } from '../shared/manduckPlan';
+import type { Vec3 } from '../shared/protocol';
+import type { FloorBox } from './manduckFurnish';
+
+const tenth=(n:number)=>Math.round(n*10)/10;
+
+// Introduce the scale of a whole activity before asking for rectangles.
+// The inner third is a measuring window, never a mandatory central object.
+export function programmeScale([w,,d]:Vec3, theme:string) {
+  const games=[
+    /羽毛球|badminton/i.test(theme) && '羽毛球6.1×13.4',
+    /排球|volleyball/i.test(theme) && '排球9×18'
+  ].filter(Boolean);
+  const sport=games.length ? games.join('、')+'米净场。按实需片数加缓冲，场地贴色不计件，球网只算窄实体；多片共用轮换、器材或裁判区，场内各有活动者。' : '';
+  return [
+    '先按人数和一整套活动的占地切空间，再连动线。'+sport,
+    '全图'+Math.round(w*d)+'㎡，中央三分之一区域宽深'+tenth(w/3)+'×'+tenth(d/3)+'米。先让两种相互关联的活动在这里相接，各有能近身绕行的实体，向外展开成不同进深。可偏心或错落，按场景决定主次。各区名指出真实主件。外围以辅助、回转为主。',
+    '估算排数×整套宽深（含操作面），避免以空地代替使用面积。低覆盖活动按需要收紧，宽出一排的位置交给相邻活动。把内部活动和绿荫一起分区，林带只占局部。通路贴活动侧面。明确指定的空场、水域、净场及用户布局优先。'
+  ].join('');
+}
+
+function coreArea(z:ManduckZone,[w,,d]:Vec3) {
+  const span=(c:number,l:number,total:number)=>Math.max(0,Math.min(total/6,c+l/2)-Math.max(-total/6,c-l/2));
+  return span(z.x,z.width,w)*span(z.z,z.depth,d);
+}
+
+// Measure proposal pressure, not free space: the terrain and props don't exist yet.
+export function compositionBrief(plan:ManduckPlan,size:Vec3) {
+  const core=size[0]*size[2]/9;
+  if (!(core>0) || plan.zones.length<2) return '';
+  const active=plan.zones.filter(z=>z.cover>0 && !plan.clear?.includes(z.id));
+  const centre=active.map(z=>({z,share:coreArea(z,size)/core})).filter(({share})=>share>.04)
+    .sort((a,b)=>b.share-a.share);
+  if (!centre.length) return '';
+  const notes=['腹地相交 '+centre.map(({z,share})=>z.id+' '+Math.round(share*100)+'%').join('、')+'。'];
+  const {z,share}=centre[0];
+  if (share>.5 && z.cover<.12) {
+    notes.push(z.id+' 占腹地过半而实体预算仅'+Math.round(z.cover*100)+'%。先定必要净场，沿较宽一侧布置场内参与者以外的配套活动组，布置在界外靠近内场，不能全贴外围。');
+  } else if (share>.75) {
+    notes.push(z.id+' 独占大部分腹地，安排两种相互关联的组，使用面相接，组间开口。');
+  } else {
+    notes.push('上列区各自从靠近交接处的一套主体向外排，成套活动先于边墙陈列。');
+  }
+  // A programme estimate helps expose the common "large area, two tiny props"
+  // mismatch. It never authorizes more objects than the script requests.
+  const capacity=active.map(a=>{
+    const area=a.width*a.depth;
+    const floor=Math.max(0,area*a.cover-25*a.target[2]);
+    const count=Math.min(Math.round(floor/6),a.target[1],Math.floor(area/32));
+    return count>=3 ? a.id+'≈'+count : '';
+  }).filter(Boolean);
+  if(capacity.length) notes.push('每套投影6㎡含过道占32㎡时可参考的中型组数 '+capacity.join(' ')+'，按实际套件折算。每组只计主体一次，分给各自服务面。');
+  return notes.join('');
+}
+
+// Find alternative places for a complete activity within its own district.
+// Only propose centres. All final kit, route, sight and access checks still run.
+export function floorPockets(zone:ManduckZone, size:Vec3, w:number,d:number, occupied:FloorBox[],
+  allows:(x:number,z:number)=>boolean) {
+  const spanX=zone.width-w, spanZ=zone.depth-d;
+  if (Math.min(spanX,spanZ)<0) return [];
+  const n=Math.min(14,Math.max(1,Math.ceil(spanX/2))),m=Math.min(14,Math.max(1,Math.ceil(spanZ/2)));
+  const candidates:{x:number;z:number;score:number}[]=[];
+  const blockers=occupied.filter(b=>!b.access && (b.ceiling===undefined || b.ceiling<=zone.y+.1));
+  for(let i=0;i<n;i++) for(let j=0;j<m;j++) {
+    const x=zone.x+((i+.5)/n-.5)*spanX,z=zone.z+((j+.5)/m-.5)*spanZ;
+    const perimeter=Math.min(size[0]/2-Math.abs(x)-w/2,size[2]/2-Math.abs(z)-d/2);
+    if(perimeter<1.55) continue;
+    let space=7;
+    for(const b of blockers){
+      const gap=Math.hypot(Math.max(0,Math.abs(b.x-x)-b.dx-w/2),Math.max(0,Math.abs(b.z-z)-b.dz-d/2));
+      space=Math.min(space,gap);
+      if(space<1.35) break;
+    }
+    if(space<1.35 || !allows(x,z)) continue;
+    const inner=Math.max(0,1-Math.max(Math.abs(x)/size[0],Math.abs(z)/size[2])*4);
+    candidates.push({x,z,score:Math.min(5,space)+Math.min(6,perimeter)*.4+inner*5});
+  }
+  const best:typeof candidates=[];
+  for(const p of candidates.sort((a,b)=>b.score-a.score)) {
+    if(best.every(b=>Math.abs(p.x-b.x)>w+.8 || Math.abs(p.z-b.z)>d+.8)) best.push(p);
+    if(best.length===5) break;
+  }
+  return best;
+}

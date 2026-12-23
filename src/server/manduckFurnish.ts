@@ -12,6 +12,7 @@ import { groveGround, groveSites, type GroveLine, type GroveTrunk } from './mand
 import { fieldRow, streetAxes, streetFronts, surfaceAxes, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
 import { fanBlock, seatingBlock, seatingWing } from './manduckSeating';
+import { floorPockets } from './manduckComposition';
 
 type Point = [number, number];
 interface PlacementChecks {
@@ -1102,6 +1103,12 @@ function solveZone(
     let alternate = false;
     function* rows() {
       yield* streetFronts(zone, axes, pitch, frontageDepth,false,checks?.streetPhase);
+      if (street && network && checks?.limitRepeats && checks.streetPhase && output.length<limit) {
+        // A corner, customer or entrance can consume one of the pitch samples.
+        // Slide whole kits along this same kerb before considering a side street.
+        for(const phase of [0,-checks.streetPhase,2*checks.streetPhase])
+          yield* streetFronts(zone,axes,pitch,frontageDepth,false,phase);
+      }
       // Shift a whole line towards its own pavement only when the original
       // setback fitted nothing. Never thread extra shops between existing ones.
       if (street && !output.length) yield* streetFronts(zone, axes, pitch, frontageDepth,true,checks?.streetPhase);
@@ -1427,6 +1434,18 @@ function solveZone(
         if (n<1 || gap < rowDepth/2 + .65) continue;
         const columns = Array.from({length:n},(_,i) => u+(i-(n-1)/2)*pitch);
         for (const side of [1,-1]) rows.push({axis:spanX,v:v+gap*side,side,columns});
+      }
+      if (!coarse && independent && !decks && !directed && !bays.length &&
+          checks?.limitRepeats && zone.cover>=.12 && width*depth>=120 &&
+          (!series || !output.length) && Math.min(width,depth)>=7) {
+        const w=metric(0),d=metric(2),h=metric(1);
+        const sx=axis?w:d,sz=axis?d:w;
+        for (const p of floorPockets(zone,map.box.size,sx,sz,occupied,
+          (x,z)=>clear(x,z,sx/2,sz/2,h))) {
+          const u=axis ? p.x-zone.x : p.z-zone.z;
+          const v=axis ? p.z-zone.z : p.x-zone.x;
+          rows.push({v,columns:[u]});
+        }
       }
       rows.push(...lines.map(v=>({v,columns:sites})));
       if (primary && coarse && room && lanes.length>1) {

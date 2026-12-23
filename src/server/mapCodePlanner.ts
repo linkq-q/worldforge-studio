@@ -55,7 +55,7 @@ import { fixtureCount } from './manduckLibrary';
 import { choosePropLooks } from '../shared/manduckPropLook';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { serviceStreets } from './manduckStreets';
-import { courtSport } from '../shared/playingCourts';
+import { courtSport, netEnvelope } from '../shared/playingCourts';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
@@ -82,6 +82,7 @@ import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
 import { galleryRails } from './galleryRails';
 import { deckAccessories } from './deckAccessories';
 import { manduckStructure } from './manduckStructure';
+import { programmeScale } from './manduckComposition';
 import { assetKit, assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
 import { mapAssetSupportSurface, planMapObjectAttachment } from '../shared/mapAttachment';
 import { buildRawIndoorSceneCodeSystemPrompt, buildRawSceneCodeSystemPrompt } from './teacherCodePlanPrompts';
@@ -1044,6 +1045,7 @@ async function generateMapCodeInner(
       { role: 'system', content: [
         '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，数值写计算结果，不写算式和 Markdown。最多 1500 字符。',
         planShape,
+        programmeScale(size,intentText),
         party,
         shelf.length ? '库存目录stockIndex每行是用途键、款数和名称举例。占地另抽少量实测样本，未列出不代表缺货。可在策划 JSON 顶层加 stock 数组，选最多5个相关用途键，优先承载家具和配套小件。别为用库存改变主题，独特主角可新建。' : '',
         indoorRoom ? indoorStudy(indoorRoom,map.seed,prompt) : siteStudy(map.seed,intentText),
@@ -1208,7 +1210,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       'Reserve two distinct routes to important elevated areas, sightline breaks and believable groups of disguise props. Prioritize usable paths over decoration. Vary clusters between areas. Count nested placements and companions, reserve a budget for each activity, do not fill spare capacity with a single furniture kit.',
       map.sceneMode === 'outdoor' ? 'Use api.cluster only on empty dry ground, never on platforms or ships. On raised floors use api.place with explicit [x,y,z] and terrain:false. Deck posts default to "none"; "corners" or "terrain" are opt-in. For floating venues, provide a real walkable foundation with support:"deck", posts:"none" under the spawn. Call api.spawn([x,z],yawDegrees) on a clear part of that deck, 2 m from props, edges and overlapping floors. A hull model alone is insufficient.' : ''
     ].join(' ') : '',
-    designPlan ? '执行重点：除过桥等特殊动线外，使用 api.connect({id})。'+
+    designPlan ? '执行重点：先保主要活动组的完整进深，再沿组侧安排连续通路。直连不切组时用 api.connect({id})。'+
         (indoorRoom?'':(manduck?'connect 默认只留通行引导。用可见路网组织室外设施。多处客流用主街与相交的支街或回路，按服务面连接，surface:"soil"。安静自然区才用单径。若路线穿过专用场面，只在场外用 api.surface 铺实际路段，其余追逃线保持隐形。':'')+'先用 api.spawn([x,z],yawDegrees) 选择开阔落脚点并朝向场内地标（0° 朝 -Z，-90° 朝 +X，180° 朝 +Z），再布置成套设施。')+
         '普通设施（含已建夹层）交给 api.compose([...]) 批量布置，不写避障算法、备用点阵或独立摆满几十件的循环。地标、地形和特色结构由你设计。按前面的分区用款数选择库存，用 sets 绑定相配的主件和小件。一批不超过24组，同一功能区不要用第二轮 compose 补量。避免挤占出发点和落脚位。组团短缺时不补无关散件。' : '',
     scopePrompt,
@@ -2402,6 +2404,21 @@ function executeMapCodePlanInternal(
       }
       const local = zone && spatialPlan && p.assetId && !p.foundation &&
         zoneAt(spatialPlan.zones,p.position,p.designGroupId)===zone;
+      // A marked playing area consumes floor space, not a furniture slot.
+      // The net itself remains a real obstacle in the physical pass. Only
+      // reserve the envelope against automatic furniture, never the players.
+      if (!physicalOnly && zone && isManduckDraft && indoorRoom && !map.objects.length &&
+          p.assetId && !p.foundation && !upperY && Math.abs(p.position[1]-zone.y)<.25 &&
+          Math.max(width,depth)>=4 && Math.min(width,depth)<=2) {
+        const a=sourceByAssetId.get(p.assetId) ?? assetById.get(p.assetId);
+        const sport=courtSport(p.name??'',a?.prompt??'',options.manduckIntent!,a?.name);
+        const net=(sport==='badminton'||sport==='volleyball') && netEnvelope(sport,width,depth);
+        if(net){
+          const u=width>=depth?net.width:net.length, v=width>=depth?net.length:net.width;
+          occupied.push(box,{x,z,dx:(u*c+v*t)/2+.55,dz:(v*c+u*t)/2+.55,access:true});
+          continue;
+        }
+      }
       if (!physicalOnly && isManduckDraft && !map.objects.length && !p.foundation && p.assetId &&
           !p.contact && !p.cableRotation && width*depth>=12 && Math.min(width,depth)>=2 &&
           (!zone || Math.abs(p.position[1]-zone.y)<1 || p.heightMode==='terrain')) {
