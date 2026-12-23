@@ -17,6 +17,8 @@ import { inspectModelSpace } from '../src/shared/modelBounds';
 import { displayReserve } from '../src/shared/displayReserve';
 import { fillSurfaces, shuffleDressing, isAutomaticDetail, type DressingPlan } from '../src/shared/mapDressing';
 import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
+import { offerDetailAlternatives } from '../src/server/manduckDetailOffers';
+import { manduckProps } from '../src/server/manduckProps';
 import { seatingBlock } from '../src/server/manduckSeating';
 import { bindDressing, contactHint } from '../src/server/manduckDressing';
 import { shelterClearance } from '../src/shared/manduckShelter';
@@ -118,6 +120,67 @@ function plan(
   return { hosts: map.objects.map((o) => o.id), items, at, decor };
 }
 const pose = (v: MapObject[]) => v.map((o) => [o.parentId, o.assetId, o.transform]);
+it('lets each district keep its own small silhouette before repeating shared stock across the map',()=>{
+  const m=hall('work',5);
+  const choices:DressingPlan[]=[];
+  m.assets=[...assets];
+  for(const [i,o] of m.objects.entries()){
+    o.designGroupId='bay'+i;
+    const id='local'+i;
+    m.assets.push(asset(id,[[0,0,0,.6+i*.04,.14,.21]]));
+    choices.push({hosts:[o.id,o.id+'-other'],items:['a',id],at:'top'});
+  }
+  m.objects.push(...m.objects.map(o=>{
+    const sibling=structuredClone(o);
+    sibling.id+='-other';
+    sibling.transform.position[2]=-5;
+    return sibling;
+  }));
+  const items=fillSurfaces(m,choices,9,5);
+  expect(items).toHaveLength(5);
+  for(const [i,p] of choices.entries())
+    expect(items.find(t=>p.hosts.includes(t.parentId!))?.assetId).toBe('local'+i);
+  expect(fillSurfaces(m,choices.map(p=>({...p,items:['a']})),9,5)).toHaveLength(5);
+});
+it('counts existing floor stock before offering the same prop for a surface',()=>{
+  const m=hall('work',1), request=plan(m);
+  const a=createMapObject('on the floor','a');
+  a.transform.position=[-25,0,5];
+  m.objects.push(a);
+  for(let seed=0;seed<10;seed++)expect(fillSurfaces(m,[request],seed,1)[0]?.assetId).toBe('b');
+});
+it('only widens repeated loose choices from eligible stock, keeping precise placements and restrictions',()=>{
+  const m=hall('work',6), props=manduckSceneLibrary();
+  const basket=props.find(a=>a.name==='姜黄边鲜果筐')!;
+  const apple=props.find(a=>a.name==='一个苹果')!;
+  const tomato=props.find(a=>a.name==='西红柿')!;
+  const choices=[basket.id,'a'];
+  const supply=new Map([...assets,basket].map(a=>[a.id,a]));
+  const run=(p:DressingPlan,text='采摘区')=>{
+    offerDetailAlternatives([p],supply,[apple,tomato,{...apple,id:'off',libraryMetadata:{...apple.libraryMetadata!,enabled:false}}],text,7);
+    return p.items;
+  };
+  expect(run(plan(m,'top',choices))).toEqual([...choices,apple.id]);
+  expect(run(plan(m,'top',[basket.id]))).toEqual([basket.id]);
+  expect(run(plan(m,'mount',choices))).toEqual(choices);
+  expect(run(plan(m,'top',choices),'只放果筐')).toEqual(choices);
+  expect(run(plan(m,'top',choices),'不要苹果')).toEqual(choices);
+});
+it('bounds handheld counter stock in a display, without shrinking loose objects or a saved shuffle',()=>{
+  const m=hall('work',3);
+  const cup=manduckProps(true).find(a=>a.name==='红盖保温杯')!;
+  const saved=JSON.stringify(cup);
+  m.assets=[...assets,cup];
+  const placements=fillSurfaces(m,[plan(m,'top',[cup.id])],31,8);
+  expect(placements.length).toBeGreaterThan(0);
+  m.objects.push(...placements);
+  const s=getObjectWorldTransforms(m).get(placements[0].id)!.scale[0];
+  expect(s*.85).toBeLessThanOrEqual(.47);
+  expect(s*.85).toBeGreaterThan(.35);
+  shuffleDressing(m,27);
+  expect(getObjectWorldTransforms(m).get(placements[0].id)?.scale[0]).toBeCloseTo(s);
+  expect(JSON.stringify(cup)).toBe(saved);
+});
 it('uses the actual top of a marked low mat and keeps floor-level goods out of lanes',()=>{
   const m=hall('mat');
   const patch=asset('mat',[[0,0,0,3.25,.085,2.65]],['carry-top']);

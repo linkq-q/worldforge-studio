@@ -23,6 +23,8 @@ import { mapApproaches } from './manduckEntrances';
 import { shelterClearance } from './manduckShelter';
 
 export interface DressingPlan {
+  /** Local alternatives only apply after the planner's original offer. */
+  alternatives?: string[];
   part?: string;
   /** Library-provided accessories supplement an already furnished display. */
   accessory?: boolean;
@@ -419,7 +421,12 @@ function solver(map: EditableMap, seed: number) {
     if (wallItem && (info.at!=='hang' || !info.part || depth(b)*natural>.5 || depth(b)>width(b)/2)) return;
     const previous = old && worlds.get(old.id);
     if (old && !previous) return;
-    const scale = previous?.scale[0] ?? natural;
+    // The bundled counter tray was authored for standalone display. Size
+    // handheld props for the supporting surface before testing clearance.
+    const handheld=item.id.endsWith('-stock-v1') && item.tags?.includes('use-counter') &&
+      (info.at==='top'||info.at==='seat'||info.at==='inside');
+    const scale = previous?.scale[0] ?? (handheld ?
+      Math.min(natural,.46/height(b),.62/Math.max(width(b),depth(b))) : natural);
     const named = info.at==='mount' || info.at==='hang' || info.at==='suspend';
     if (named && (!info.part || model.tags?.includes('wall-mounted') || model.libraryMetadata?.tags?.includes('wall-mounted'))) return;
     const crowns = info.at === 'head' ? headPatches(g, model, world.scale) : undefined;
@@ -618,12 +625,12 @@ function solver(map: EditableMap, seed: number) {
     if (heights.length < 2) return 0;
     return Math.min(5, heights.length * (width(g.localBounds) * sx >= 2.3 ? 2 : 1));
   }
-  return { draw, assets, objects, place, surfaceArea, shelfCapacity, mix };
+  return { draw, assets, objects, place, surfaceArea, shelfCapacity, mix, geometry };
 }
 
 export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: number, limit: number) {
   const result: MapObject[] = [];
-  const { draw, assets, objects, place, surfaceArea, shelfCapacity, mix } = solver(map, seed);
+  const { draw, assets, objects, place, surfaceArea, shelfCapacity, mix, geometry } = solver(map, seed);
   // Give every selected area a first pass before adding depth to a large
   // surface. In particular, a bank of counters must not spend the whole
   // detail allowance before the other zones get a turn.
@@ -660,17 +667,27 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const active =
       hosts.length <= 1 ? hosts.length : Math.min(hosts.length - 1, Math.max(1, Math.round(hosts.length * ratio)));
     const info = { at: plan.at, ...(plan.part?{part:plan.part}:{}), hosts, ...(plan.decor ? { decor: true as const } : {}) };
-    return { order, items, info, active, areas, shelves, accessory:plan.accessory, finished: 0, recess: plan.recess && plan.at === 'top' };
+    return { order, items, info, active, areas, shelves, alternatives:plan.alternatives, accessory:plan.accessory, finished: 0, recess: plan.recess && plan.at === 'top' };
   });
   // A shared assortment can go on many counters. Give an equally ranked
   // piece with just one permitted host first refusal on that host.
   const soleHost = new Map<string, string | null>();
+  const districts = new Map<string,Set<string>>();
+  const uses = new Map<string,number>();
   for (const { items, order } of groups) {
     if (!order.length) continue;
+    const zones = order.map(id=>objects.get(id)?.designGroupId).filter((z):z is string=>!!z);
     for (const id of items) {
+      const scope=districts.get(id) ?? new Set<string>();
+      for (const zone of zones) scope.add(zone);
+      districts.set(id,scope);
       const previous = soleHost.get(id);
       soleHost.set(id, order.length===1 && (previous===undefined || previous===order[0]) ? order[0] : null);
     }
+  }
+  for (const o of map.objects) {
+    if(!o.visible || !o.assetId || o.foundation || !districts.has(o.assetId)) continue;
+    uses.set(o.assetId,(uses.get(o.assetId)??0)+1);
   }
   type Display = { host: MapObject; group: (typeof groups)[number]; placed: Set<string>; max: number; count: number };
   const displays: Display[] = [];
@@ -678,8 +695,27 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
     const { host, group, placed } = display;
     const priority = (id:string) => Number(!display.count && (surface.at==='top' || surface.at==='inside') &&
       soleHost.get(id) === host.id);
+    // Prefer a distinctive silhouette from this activity's own offer before
+    // using items shared by many districts. Never borrow from another host.
     const offered = shuffle(group.items, draw)
-      .map(id => ({id, cost:mix.cost(host.id, id)})).filter(o=>Number.isFinite(o.cost))
+      .map(id => {
+        const span=districts.get(id)?.size ?? 0;
+        const count=uses.get(id) ?? 0;
+        const asset=assets.get(id);
+        const direct=asset?.tags?.includes('place-ground') && ['top','seat','inside'].includes(surface.at);
+        // Keep a substantial first object on broad counters. A loose item
+        // can accompany the filled tray, but shouldn't usually replace it.
+        const area=group.areas.get(host.id)??0;
+        const bounds=asset && !display.count && surface.at==='top' && area>=2 && group.alternatives ?
+          geometry(asset).localBounds : undefined;
+        const tiny=bounds && width(bounds)*depth(bounds)*(asset?.libraryMetadata?.recommendedScale??1)**2<Math.min(.19,area*.045);
+        const cost=mix.cost(host.id,id) + (direct ? .65 : 0) + (group.alternatives?.includes(id) ? .85 : 0) + (tiny?1.8:0);
+        const shared=span>1 && host.designGroupId && group.items.length>1;
+        // Keep the first piece and any deliberate single-item display.
+        // Optional copies of an already ubiquitous detail can stay empty.
+        if (shared && display.count && span>=3 && count>=Math.max(4,Math.ceil(Math.sqrt(limit/3)))) return {id,cost:Infinity};
+        return {id,cost:cost+(shared ? .15*(span-1) : 0)+count*.45};
+      }).filter(o=>Number.isFinite(o.cost))
       .sort((a,b) => a.cost - b.cost || priority(b.id) - priority(a.id));
     for (const {id:itemId} of offered) {
       if (placed.has(itemId)) continue;
@@ -688,6 +724,7 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
       const child = place(host, item, surface);
       if (!child) continue;
       display.count++;
+      uses.set(itemId,(uses.get(itemId)??0)+1);
       placed.add(itemId);
       result.push(child);
       return true;
@@ -723,6 +760,8 @@ export function fillSurfaces(map: EditableMap, plans: DressingPlan[], seed: numb
         else if (area >= 1.55) display.max = 1 + Number(draw() < .75);
       } else if (at === 'seat' && area >= 1.5) display.max = 1 + Number(draw() < 0.22);
       if (group.accessory) display.max = Math.min(2, display.max);
+      // More choice should not turn an originally sparse display into a full shelf.
+      if(group.alternatives)display.max=Math.min(display.max,group.items.filter(id=>!group.alternatives!.includes(id)).length);
       displays.push(display);
     }
     if (!pending) break;

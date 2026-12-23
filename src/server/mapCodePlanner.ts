@@ -49,6 +49,7 @@ import { manduckRugs } from './manduckRugs';
 import { bindDressing, carrierModelHint, contactHint, type NestRequest } from './manduckDressing';
 import { hangingSites, type HangingRequest } from './manduckHanging';
 import { fillSurfaces } from '../shared/mapDressing';
+import { offerDetailAlternatives } from './manduckDetailOffers';
 import { counterOpening, furnishDisplays } from './manduckDisplays';
 import { choosePropLooks } from '../shared/manduckPropLook';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
@@ -281,6 +282,7 @@ type CodeAssetRole = 'structure' | 'environment' | 'functional' | 'decor';
 type CodeSceneIntent = 'natural' | 'authored';
 
 interface LayoutPreferences {
+  detailStock?: readonly MapAsset[];
   currentToolkit?: boolean;
   dressingSeed?: number;
   roleBracketLines?:number[];
@@ -1084,6 +1086,9 @@ async function generateMapCodeInner(
   }
   if(shelf.length) recordGenerationTrace('map.library',{available:availableAssets.length,shortlist:reusableAssets.map(a=>a.id)});
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
+    ...(shelf.length && options.revisionMode==='first-pass' && !map.objects.length ?
+      {detailStock:availableAssets.filter(a=>sceneEntry(a) && a.tags?.includes('place-surface') &&
+        !(indoorRoom ? a.tags.includes('exterior') : a.tags.includes('interior')))} : {}),
     manduckIntent: intentText,
     currentToolkit: !options.approvedCode && options.revisionMode==='first-pass',
     dressingSeed: options.layoutPreferences?.dressingSeed ?? Math.floor(Math.random()*0x100000000),
@@ -6046,6 +6051,13 @@ function executeMapCodePlanInternal(
     }
   }
   if (requests.length && finalLayout) {
+    if (isManduckDraft && options.detailStock?.length && !map.objects.length) {
+      const extra=offerDetailAlternatives(requests,assetById,options.detailStock,options.manduckIntent!,seed);
+      for(const a of extra) if(!assetById.has(a.id)) {
+        planningMap.assets!.push(a);
+        assetById.set(a.id,a);
+      }
+    }
     const scene=applyMapOperations(planningMap,operations);
     const roomLeft=MAX_MAP_CODE_PLACEMENTS-operations.filter(op=>op.type==='object.add').length;
     const additions=fillSurfaces(scene,requests,seed,Math.min(roomLeft,96));
@@ -6763,6 +6775,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
     const first=[...grouped.keys()].find(k=>k.endsWith('.Mhost'))??grouped.keys().next().value;
     rows.push('同用途候选可整组选用。下列 stock 行格式 [assetId,名称,宽,高,深,细节,...额外标签]。组名=用途.实际占地档+空间角色，大小写照抄。api.stock("组名") 返回该组全部ID数组，第二参数可用空格分隔的名称片段，保留含任一片段的项。给 compose 作候选（items / companions / backs），不直接摆整组。例 api.stock("'+first+'")。整组不全合题就用第二参数筛选或用单个ID。');
     for(const [key,list] of grouped){
+      if(key.startsWith('counter.'))rows.push('以下为备用随身物。只在确有对应活动的一区补选。其他区优先使用该区的专属用品。');
       rows.push('stock '+key);
       for(const asset of list){
         const {dimensions}=assetPlacementSize(asset);

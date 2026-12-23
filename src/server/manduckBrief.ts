@@ -68,7 +68,7 @@ export function briefForLayout(plan: ManduckPlan, size: Vec3) {
   const budgets = plan.zones.filter(z=>!plan.clear?.includes(z.id) && z.target[1]>0)
     .map(z=>z.id+':'+Math.max(0,Math.floor(z.width*z.depth*z.cover-z.target[2]*25)));
   if (budgets.length) notes.push('各区按覆盖率扣除大件最低占地后，余下家具投影估算（㎡） '+budgets.join(' ')+
-    '。按宽×深算上配套及超出25㎡的部分，超出预算就选紧凑款或少摆整组。留出通道');
+    '。用实物宽×深核算整组。投影明显不足，先给活动配宽体主件或展开多排，避免小物凑数。超额则减整组。留出通道');
   for (const z of plan.zones) {
     if (Math.abs(z.x)+z.width/2>size[0]/2 || Math.abs(z.z)+z.depth/2>size[2]/2)
       notes.push(z.id+' 部分越界，设施限于界内');
@@ -109,10 +109,11 @@ export function activityPlan(indoor: boolean) {
 }
 
 export function activityTools(theme: string, indoor: boolean) {
+  const disguise='每区先想玩家会变成什么、混在哪里。相邻区换一种藏法和轮廓，如混入同类整物、接在设备局部、靠墙挂、贴地或藏进陈列。成套主体可重复。小物跟活动走，各区选自己的用品，通用随身物只留在最合适的一处。多选池允许工具补同用途库存，指定款用单选池，留出能混入的空位。';
   const common='先用一两种主色和大轮廓认区，再用配套物交代用途。把大留白集中给确有用途的活动面，沿边接整组设施，其他区疏密交替。主通廊净宽至少2米，高柜夹道留2.4米，转角用矮件看清去向。按整套实寸和区域纵深定排数，count 是主体数上限。重复主体就选一款，内容可变，不为数量再发第二批填空或循环铺货。';
-  if (indoor) return common+' 工位按套对齐，保留每种活动的接近面。接待与展陈可由系统依据实际落点加地毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
+  if (indoor) return common+disguise+' 工位按套对齐，保留每种活动的接近面。接待与展陈可由系统依据实际落点加地毯。若有二楼，先用 api.gallery 或 deck 安排楼板再布置家具。工具会自动装配宽梯，不用另画斜坡。';
   return [
-    common,
+    common+disguise,
     'api.compose 沿面成组。先画街面，再让沿街设施引用同一个 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',
     '需要连续阵列的同类单元用 {zone,pattern:"field",items:[可重复单元ID,变体ID],count:数量}，只用标了 repeatable 的单元，每排同款、排间换款留通道。田畦等用完整单元。成套家具用 island 或 aisle，棚下长椅用 island 配 series 和 signature，正面朝候用空间。货物随载体用 sets:[{host,goods:[物品ID]}]，避免给空架与内容物分别占地。车辆、工具车、售卖点不混入阵列。',
     '林缘用 {zone,pattern:"grove",along:"路径、河道或活动道ID",items:[单树ID,另一树ID,矮岩ID],count:6}，无需逐株给坐标。沿线只指一条已画的线，可用 route 或 surface 的 path，避免重名。树用独立树干，树冠宽约2–3米，净干约1米，不带共用底板。树丛和成排作物可标 repeatable。',
