@@ -109,6 +109,33 @@ it.each(['pew', 'bank'])('recognizes a repeated viewing front %s even among unre
   expect(columns.size).toBeGreaterThanOrEqual(2);
   expect(rows.size * columns.size).toBe(seats.length);
 });
+it('keeps a real walk behind free rows while fitted units stay at the wall',()=>{
+  const size:[number,number,number]=[60,13.5,28.32];
+  const m=createEmptyMap('交流厅','test',size,'voxel','indoor',size);
+  const levelDesign=JSON.stringify({idea:'展示',zones:[
+    ['a','主厅',[0,-5.5,32,17.32],0,[40,10,0],25],
+    ['b','演示区',[0,9,32,10],0,[8,4,1],16],
+    ['c','储物区',[23,-6.16,14,16],0,[12,4,0],20]],
+    watch:[0,0,10], routes:[['one','fast','a','b'],['two','hide','b','c']]});
+  const assets=[unit('seat','双座',3.1,1.5,1.92,['role-seat','repeatable']),
+    unit('case','矮柜',2.1,1.36,1.2,['role-host','carry-top'])];
+  const {operations}=executeMapCodePlan(`function plan(api){api.compose([
+    {zone:'a',pattern:'aisle',arc:true,face:'b',series:true,signature:'seat',items:['seat'],count:24},
+    {zone:'a',pattern:'wall',items:['case'],count:2},
+    {zone:'c',pattern:'wall',items:['case'],count:2}])}`,m,assets,
+    {scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',manduckIntent:'交流厅',levelDesign,spatialPolicy:'diagnose'});
+  const all=applyMapOperations({...m,assets},operations).objects;
+  const seats=all.filter(o=>o.assetId==='seat');
+  expect(all.filter(o=>o.assetId==='case').every(o=>o.transform.position[0]>16)).toBe(true);
+  expect(seats.length).toBeGreaterThanOrEqual(8);
+  for (const o of seats) {
+    const yaw=o.transform.rotation[1];
+    const dz=1.55*Math.abs(Math.sin(yaw))+.96*Math.abs(Math.cos(yaw));
+    expect(14+o.transform.position[2]-dz).toBeGreaterThanOrEqual(1.64);
+  }
+  expect(all.filter(o=>o.assetId==='case').some(o=>Math.min(14-Math.abs(o.transform.position[2]),
+    29.84-Math.abs(o.transform.position[0]))<.85)).toBe(true);
+});
 it('reserves multi-column seating around an offset through aisle before scattering accessories', () => {
   const size: [number, number, number] = [60, 13.5, 28.32];
   const map = createEmptyMap('听讲厅', 'spec', size, 'voxel', 'indoor', size);
@@ -684,6 +711,20 @@ it('opens a broad bank around crossing aisles without narrowing a route or losin
     expect(legal(s,1.03,false)).toBe(true);
     expect(s.yaw).toBeCloseTo(Math.atan2(focus[0]-s.x,focus[1]-s.z));
     for(const t of [...bank.seats,...bank.work]) if(s!==t)
+      expect(Math.abs(s.x-t.x)>=s.dx+t.dx || Math.abs(s.z-t.z)>=s.dz+t.dz).toBe(true);
+  }
+});
+
+it('keeps usable seats on the open wing when a side aisle cuts the other wing short',()=>{
+  const zone:ManduckZone={id:'bank',name:'侧厅',x:0,z:7,y:0,width:34,depth:14,target:[24,24,0],cover:.3};
+  const legal=({x,z,dx,dz}:FloorBox)=>x-dx>=-17 && x+dx<=6 && z-dz>=0 && z+dz<=14-1.65;
+  const bank=fanBlock(zone,[2.5,1.2,1.6],24,[0,0],legal,()=>true)!;
+  expect(bank.seats.length).toBeGreaterThanOrEqual(10);
+  expect(bank.seats.some(s=>s.x < -10)).toBe(true);
+  expect([...bank.seats,...bank.work].every(legal)).toBe(true);
+  for (const s of bank.seats) {
+    expect(s.yaw).toBeCloseTo(Math.atan2(-s.x,-s.z));
+    for (const t of [...bank.seats,...bank.work]) if (s!==t)
       expect(Math.abs(s.x-t.x)>=s.dx+t.dx || Math.abs(s.z-t.z)>=s.dz+t.dz).toBe(true);
   }
 });

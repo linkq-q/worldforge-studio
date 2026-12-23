@@ -287,17 +287,22 @@ export function fanBlock(
     if (admit(layout.seats,layout.work)) return layout;
   }
   // The aisle may be wider than the inner pair, or intersect the focus.
-  // Fit short wings around the actual opening, keeping both sides of a
-  // pair together. The front strip always points towards the same focus.
+  // Prefer symmetric wings. A diagonal passage may clip only one side of
+  // a row. Keep a shortened wing if it still forms a row facing the focus.
   const sx=Math.sin(bearing), sz=Math.cos(bearing);
   const span=(Math.abs(sz)*zone.width+Math.abs(sx)*zone.depth)/2;
   const far=distance+(Math.abs(sx)*zone.width+Math.abs(sz)*zone.depth)/2;
-  const pitch=Math.hypot(w,d)+1.45;
+  const pitch=Math.hypot(w,d)+1.32;
   const wings:Arc[]=complete.filter(p=>p.seats.length<limit*.7);
-  for (const bend of [.38,.22]) for (const inset of [0,.25,.5,.75]) {
+  for (const clip of [false,true]) for (const reverse of [false,true])
+  for (const bend of [.38,.22,.12]) for (const inset of [0,.125,.25,.5,.75]) {
     const seats:Arc['seats']=[],work:FloorBox[]=[];
     let rows=0,columns=0;
-    for (let r=Math.max(2,2*distance-far);r<=far && seats.length+4<=limit;r+=.45) {
+    // A rear passage can clip a forward-grown bank. Search from that
+    // boundary too, preserving full pairs and their clear approaches.
+    const near=Math.max(2,2*distance-far);
+    const step=reverse ? -1 : 1;
+    for (let r=reverse ? far : near;r>=near && r<=far && seats.length+2<=limit;r+=step*.32) {
       const start=seats.length;
       for (let u=1+w/2+inset*pitch;u<=span && seats.length+2<=limit;u+=pitch) {
         const v=r-bend*u*u/span;
@@ -310,15 +315,17 @@ export function fanBlock(
             : {x:x+Math.sign(b)*(dx+.64),z,dx:.6,dz:Math.min(.8,dz)};
           return {body:{x,z,dx,dz,yaw},front};
         });
-        if (overlap(pair[0].body,pair[1].body,.16) || pair.some(({body,front},i)=>
-          overlap(pair[1-i].body,front) || seats.some(s=>overlap(s,body,1.3) || overlap(s,front)) ||
-          work.some(f=>overlap(f,body)) || !legal(body,h,false) || !legal(front,1.8,true))) continue;
-        for (const {body,front} of pair) { seats.push(body); work.push(front); }
+        if (overlap(pair[0].body,pair[1].body,.16)) continue;
+        const valid=pair.filter(({body,front},i)=>
+          !overlap(pair[1-i].body,front) && !seats.some(s=>overlap(s,body,1.3) || overlap(s,front)) &&
+          !work.some(f=>overlap(f,body)) && legal(body,h,false) && legal(front,1.8,true));
+        if (!clip && valid.length<2) continue;
+        for (const {body,front} of valid) { seats.push(body); work.push(front); }
       }
-      if (seats.length-start<4) { seats.length=work.length=start; continue; }
+      if (seats.length-start<(rows ? 2 : 4)) { seats.length=work.length=start; continue; }
       rows++;
       columns=Math.max(columns,seats.length-start);
-      r+=d+.85;
+      r+=step*(d+.98);
     }
     if (rows) wings.push({seats,work,rows,columns});
   }

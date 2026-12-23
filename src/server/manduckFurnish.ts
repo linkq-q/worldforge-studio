@@ -129,11 +129,11 @@ export function indoorFurnitureClearance(room: NonNullable<EditableMap['room']>)
       dx: along ? half : run, dz: along ? run : half
     });
   }
-  return (x: number, z: number, dx: number, dz: number, height: number) => {
+  return (x: number, z: number, dx: number, dz: number, height: number, clearance=.04) => {
     if (height + room.wallThickness > room.size[1]) return false;
     if (doors.some(b => Math.abs(x - b.x) < dx + b.dx && Math.abs(z - b.z) < dz + b.dz)) return false;
     for (const u of [-dx, dx]) for (const v of [-dz, dz])
-      if (!roomContainsPoint(room, x + u, z + v, .04)) return false;
+      if (!roomContainsPoint(room, x + u, z + v, clearance)) return false;
     return true;
   };
 }
@@ -480,6 +480,16 @@ function solveZone(
     return y;
   };
   const indoors = room ? indoorFurnitureClearance(room) : undefined;
+  // Only free-standing banks in a roomy, new ground-floor plan imply
+  // circulation behind them. Fitted furniture uses the wall solver instead.
+  const perimeterWalk = plannedRoom && checks?.cadence && !decks &&
+    pattern==='aisle' && Math.min(zone.width,zone.depth)>=7;
+  const fittedRow = perimeterWalk && !directed && !sides.length && !shelves.length &&
+    items.length===1 && items[0].series && (items[0].role==='host' || items[0].role==='screen');
+  const walkGap=1.65;
+  const fitted=(x:number,z:number,dx:number,dz:number)=>fittedRow && room &&
+    (Math.abs(room.size[0]/2-room.wallThickness-Math.abs(x-room.position[0])-dx-.1)<.01 ||
+      Math.abs(room.size[2]/2-room.wallThickness-Math.abs(z-room.position[2])-dz-.1)<.01);
   const paced = !!checks?.cadence && !room;
   const margin = paced ? Math.min(1.65, Math.min(map.box.size[0],map.box.size[2])*.03) : .1;
   const shore = paced ? Math.min(2.55,Math.min(zone.width,zone.depth)*.21) : 0;
@@ -616,7 +626,9 @@ function solveZone(
     if (!grove && Math.abs(y - groundY) > 1.25 && !contiguousGround(x,z,y)) return false;
     if (indoors && room) {
       if (decks && !onDeck(decks,x,z,dx,dz)) return false;
-      return indoors(x,z,dx,dz,Math.max(decks ? 1.8 : 0,height)+y-room.position[1]);
+      const flush=use==='normal' && fitted(x,z,dx,dz);
+      const free=perimeterWalk && !flush && (use==='normal' || use==='singleRow');
+      return indoors(x,z,dx,dz,Math.max(decks ? 1.8 : 0,height)+y-room.position[1],free ? walkGap : .04);
     }
     if (boundaries.some(line => line.some((p,i) =>
       crossesFloorBox(x,z,dx+shore,dz+shore,line[(i || line.length)-1],p)))) return false;
@@ -717,6 +729,23 @@ function solveZone(
   const wantsSide = (host:string) => candidates.some(c=>c.companion && compatible(c,host) && c.assetId!==host);
   const sideCount = pattern === 'island' && !seatGroup ? 2 : 1;
   const finish = () => {
+    // Later groups see these strips too. Otherwise a wall fixture can fill
+    // the passage the preceding bank just left behind its last row.
+    if (perimeterWalk && room && directed && reserveWork && hostBoxes.length>=2 &&
+        (checks.arc || items.every(item=>item.role==='seat'))) {
+      const axis=directed.rowX ? 2 : 0, sign=directed.sign;
+      const inner=room.position[axis]+sign*(room.size[axis]/2-room.wallThickness);
+      const coord=directed.rowX ? zone.z : zone.x;
+      const extent=directed.rowX ? depth : width;
+      if (sign*(inner-coord)<=extent/2+.01) {
+        const across=directed.rowX ? zone.x : zone.z;
+        const half=(directed.rowX ? width : depth)/2;
+        // Later placements also add the standard .18 m obstacle margin.
+        const r=(walkGap-.18)/2, edge=inner-sign*r;
+        reserveWork(directed.rowX ? {x:across,z:edge,dx:half,dz:r}
+          : {x:edge,z:across,dx:r,dz:half});
+      }
+    }
     if (short) {
       const count=output.filter(s=>stations.some(c=>c.assetId===s.assetId)).length;
       if (count) notes.push('中型款式不足，安排了 '+count+' 件小型家具，按真实占地统计');
@@ -1184,6 +1213,19 @@ function solveZone(
       const columns = Math.max(1, Math.min(60, Math.floor((2*U+.1)/step)));
       const sites = Array.from({length:columns}, (_,i)=>(i-(columns-1)/2)*step)
         .sort((a,b)=>Math.abs(a)-Math.abs(b));
+      if (perimeterWalk && room && coarse) {
+        // Offer positions exactly on the inside edge of the walk as well
+        // as the regular grid. Keep local routes and the complete kit checks.
+        const offer=(points:number[],coord:0|2,extent:number,half:number,gap=walkGap+.01)=>{
+          const centre=room.position[coord]-(coord===0 ? zone.x : zone.z);
+          const span=room.size[coord]/2-room.wallThickness-gap-extent/2;
+          for (const v of [centre-span,centre+span]) if (Math.abs(v)+extent/2<=half &&
+              !points.some(p=>Math.abs(p-v)<.05)) points.push(v);
+        };
+        offer(lines,axis?2:0,rowDepth,V);
+        if (fittedRow) offer(lines,axis?2:0,rowDepth,V,.1);
+        offer(sites,axis?0:2,metric(0),U);
+      }
       // Intersecting routes can leave a usable pocket inside the hall while
       // the first row only fits against an outer wall. Probe the centre and
       // four sides of a possible central spawn, with the same access tests.
@@ -1360,7 +1402,8 @@ function solveZone(
                 ? -Math.abs(v+service.sign*(V-d/2-1.45))*1.65 + (shelf ? 3 : 0) : 0;
               const continues = service && series && output.some(({position:[x,z],rotationY})=>
                 Math.abs(rotationY-yaw)<.01 && Math.abs(axis ? z-host.z : x-host.x)<.08);
-              const score=mass + grouping + surround + rhythm + serving + (continues ? 5 : 0) +
+              const alignWall=fitted(host.x,host.z,host.dx,host.dz) && frontage(host,h)>-4;
+              const score=mass + grouping + surround + rhythm + serving + (continues ? 5 : 0) + (alignWall ? 8 : 0) +
                 frontage(host,h) + breathing - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
               proposals.push({score,commit});
               if (proposals.length>=80) break search;
