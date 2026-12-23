@@ -344,7 +344,28 @@ it('ties a marked floor, its surround and adjoining aprons together without fill
   expect(next.find(z=>z.id===main.id)?.coating).toBe(get(main.id).coating);
 });
 
-it('closes only enclosed tapered seams and keeps district pigment, intentional openings and outlines',()=>{
+it('preserves visible road width, district accents and separate hard and soft surfaces on a new site',()=>{
+  const m=plain();
+  const pad=(x:number, material:'brick-paver'|'compacted-earth')=>({
+    id:'code:pad'+x,center:[x,0] as [number,number],radius:10,intensity:1,material,
+    tags:material==='brick-paver'?['paving' as const]:['soil' as const],
+    region:{kind:'polygon' as const,points:[[x-4,-4],[x+4,-4],[x+4,4],[x-4,4]] as [number,number][]}
+  });
+  const a=pad(-10,'brick-paver'), b=pad(0,'brick-paver'), c=pad(10,'compacted-earth');
+  const path={...a,id:'code:route:walk',region:{kind:'path' as const,points:[[-7,0],[-3,0]] as [number,number][],width:2.8}};
+  const plan={tones:{main:'jade',a:'honey'} as const,idea:'',watch:[0,0,0] as [number,number,number],ignoredRoutes:[],routes:[],
+    zones:[{id:'a',name:'庭院',x:-10,z:0,y:0,width:8,depth:8,target:[4,2,0] as [number,number,number],cover:.2}]};
+  m.visualSemantics.zones=[a,b,c,path];
+  const result=applyMapOperations(m,manduckGroundBase(m,'',[],'活动区','jade',plan)).visualSemantics.zones;
+  const find=(id:string)=>result.find(z=>z.id===id)!;
+  expect(find(path.id)).toMatchObject({material:'asphalt',region:path.region});
+  expect(find(path.id).coating).toBeTruthy();
+  expect(find(a.id).coating).not.toBe(find(b.id).coating);
+  expect(find(b.id).coating).not.toBe(find(path.id).coating);
+  expect(find(c.id).materialId).toBe('mandala-farm-earth');
+});
+
+it('closes only enclosed tapered seams and keeps intentional openings and outlines',()=>{
   const m=plain();
   const pad=(id:string,points:[number,number][])=>({
     id:'code:'+id,center:points[0],radius:12,intensity:1,tags:['paving' as const],

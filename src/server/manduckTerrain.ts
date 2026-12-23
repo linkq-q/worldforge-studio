@@ -300,6 +300,9 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
     return {honey:'#bb9b75',cream:'#cab896',coral:'#bf8065',plum:'#a38084',
       ink:'#64818d',marine:'#6e96a9',moss:'#94a676',jade:'#6ba59c'}[color];
   };
+  const districtFloor=flat && plan && pads.length>=2 && hard.length>0 &&
+    patches.some(z=>z.region?.kind==='path' && !stripe(z));
+  const links=new Set<SceneVisualZone>();
   const result=zones.map((z):SceneVisualZone => {
     if (coats.has(z)) {
       return {...z,coating:main};
@@ -310,6 +313,21 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
         !Object.values(z.locks ?? {}).some(Boolean)) return {...z,marking:'chalk'};
     if (!work(z)) return z;
     const region = z.region!;
+    if (districtFloor && !z.materialId && !z.coating && z.tags.includes('paving')) {
+      if (region.kind==='path') {
+        // A short paved link terminates inside the two yards. Underpaint
+        // the ends so they meet the edges cleanly without muddy brush tips.
+        const lane:SceneVisualZone={...z,material:'asphalt',coating:'#c7ae88'};
+        const pts=region.points;
+        const length=pts.slice(1).reduce((s,[x,y],i)=>s+Math.hypot(x-pts[i][0],y-pts[i][1]),0);
+        const owner=([x,y]:[number,number])=>pads.find(p=>visualZoneWeight(p,x,y,.01)>.5);
+        const a=owner(pts[0]), b=owner(pts[pts.length-1]);
+        if (a && b && a!==b && length<4*region.width) links.add(lane);
+        return lane;
+      }
+      if (!striped && region.kind==='polygon')
+        return {...z,material:'asphalt',coating:accent(z)};
+    }
     if (striped && region.kind==='polygon' && !z.materialId && !z.coating) {
       const enclosed=[...coats].filter(p=>p.region?.kind==='polygon' &&
         p.region.points.every(([x,y])=>visualZoneWeight(z,x,y,.02)>.1));
@@ -331,7 +349,8 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
       tags:tags.includes('clear') ? tags : [...tags,'clear'],
       ...(tidy ? {region:{kind:'polygon',points:tidy}} : {})};
   });
-  return flat ? closePavingSeams(result) : result;
+  const layers=links.size ? [...links,...result.filter(z=>!links.has(z))] : result;
+  return flat ? closePavingSeams(layers) : layers;
 }
 
 // Most hand-drawn yards have tiny accidental jogs. Keep indents, diagonal

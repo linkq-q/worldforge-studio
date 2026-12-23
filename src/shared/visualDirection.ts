@@ -287,7 +287,7 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     ...(material && material !== 'default' ? { material } : {}),
     ...(getMandalaMaterial(raw.materialId) || roomFinish(raw.materialId)?.surface==='floor'
       ? { materialId: String(raw.materialId) } : {}),
-    ...(region?.kind==='polygon' && tags.includes('paving') && !raw.materialId &&
+    ...((region?.kind==='polygon' || region?.kind==='path' && material==='asphalt') && tags.includes('paving') && !raw.materialId &&
       typeof raw.coating==='string' && /^#[\da-f]{6}$/i.test(raw.coating) ? {coating:raw.coating} : {}),
     ...(region ? { region } : {}),
     ...((raw.marking==='ski-cruise'||raw.marking==='ski-sport') && region?.kind==='path' && tags.includes('snow')
