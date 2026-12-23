@@ -51,6 +51,7 @@ export function shelterClearance(
   assets: ReadonlyMap<string, MapAsset>, worlds?: ReadonlyMap<string, WorldTransform>
 ) {
   const roofs = new Map<string, FloorBox[]>();
+  const partial = new Map<string,() => ReturnType<typeof transformBounds>[]>();
   for (const o of map.objects) {
     const a = o.assetId && assets.get(o.assetId);
     if (!a || o.parentId || o.foundation ||
@@ -61,9 +62,32 @@ export function shelterClearance(
     const shell = { x:world.position[0], z:world.position[2], dx:(b.max[0]-b.min[0])/2, dz:(b.max[2]-b.min[2])/2 };
     const roof = shelterFloor(shell, world.rotation[1], world.position[1], world.scale, a, false);
     if (roof) roofs.set(o.id, roof);
+    else partial.set(o.id,()=>{
+      const visual=inspectModelSpace(a.modelJson).parts;
+      const solid=getMapObjectAabbs({...map,objects:[o],assets:[a]});
+      if (!visual.length || !solid.length || visual.length>2048) return [];
+      return [...solid,...visual.map(p=>transformBounds(p,world))];
+    });
   }
-  return (id: string, box: MapObjectAabb, gap = 0) => {
+  const supports=new Map(map.objects.filter(o=>o.dressing && o.parentId).map(o=>[o.id,o.parentId!]));
+  const pieces=new Map<string,ReturnType<typeof transformBounds>[]>();
+  return (id: string, box: MapObjectAabb, gap = 0, support?: MapObjectAabb) => {
     const roof = roofs.get(id);
+    // The two centre lines can both hit offset posts, even when a table
+    // already fits under the canopy. Test only the new item's local volume.
+    // Never use that result to certify a walking path or admit more furniture.
+    const inspect=partial.get(id);
+    if (inspect) {
+      // During lint the saved parent is available instead of the proposed one.
+      support ??= bounds.get(supports.get(box.objectId) ?? '');
+      if (!support) return false;
+      const shell=bounds.get(id);
+      if (!shell || box.max[1]>=shell.max[1] || [0,2].some(i=>box.min[i]<shell.min[i] || box.max[i]>shell.max[i] ||
+          support.min[i]>=shell.max[i] || support.max[i]<=shell.min[i])) return false;
+      const parts=pieces.get(id) ?? inspect();
+      pieces.set(id,parts);
+      return parts.length>0 && parts.every(p=>p.max.some((n,i)=>n+gap<=box.min[i] || box.max[i]+gap<=p.min[i]));
+    }
     if (!roof || box.max[1] + gap >= roof[0].ceiling!) return false;
     return !roof.some(b => !b.canopy && box.max[0] + gap > b.x-b.dx && box.min[0] - gap < b.x+b.dx &&
       box.max[2] + gap > b.z-b.dz && box.min[2] - gap < b.z+b.dz);

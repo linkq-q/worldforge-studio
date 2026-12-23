@@ -19,6 +19,8 @@ import { fillSurfaces, shuffleDressing, isAutomaticDetail, type DressingPlan } f
 import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { seatingBlock } from '../src/server/manduckSeating';
 import { bindDressing, contactHint } from '../src/server/manduckDressing';
+import { shelterClearance } from '../src/shared/manduckShelter';
+import { getMapObjectVisualAabbs } from '../src/shared/map';
 
 function asset(id: string, parts: number[][], tags: string[] = []): MapAsset {
   return {
@@ -116,6 +118,74 @@ function plan(
   return { hosts: map.objects.map((o) => o.id), items, at, decor };
 }
 const pose = (v: MapObject[]) => v.map((o) => [o.parentId, o.assetId, o.transform]);
+it('uses the actual top of a marked low mat and keeps floor-level goods out of lanes',()=>{
+  const m=hall('mat');
+  const patch=asset('mat',[[0,0,0,3.25,.085,2.65]],['carry-top']);
+  m.assets=[...assets,patch];
+  const run=()=>fillSurfaces(m,[plan(m,'top')],42,5);
+  const out=run();
+  expect(out.length).toBeGreaterThan(0);
+  expect(out.every(o=>Math.abs(o.transform.position[1]-.085)<.001)).toBe(true);
+  expect(pose(run())).toEqual(pose(out));
+  m.assets=[...assets,{...patch,tags:[]}];
+  expect(run()).toHaveLength(0);
+  m.assets=[...assets,patch];
+  m.spawnPoints=[[-21,0,5]];
+  m.assets=[...assets,asset('mat',[[0,0,0,1.15,.08,1.15]],['carry-top'])];
+  expect(run()).toHaveLength(0);
+});
+
+it('fits small props below a real table overhang without treating the table as walkable',()=>{
+  const m=hall('table');
+  const top=[0,.9,0,4.4,.2,2.1],leg=[-2,0,0,.15,.9,.15];
+  const run=(parts:number[][],tags=['carry-under'])=>{
+    m.assets=[...assets,asset('table',parts,tags)];
+    return fillSurfaces(m,[plan(m,'under')],29,5);
+  };
+  const under=run([top,leg]);
+  expect(under.length).toBeGreaterThan(0);
+  expect(under.every(o=>o.transform.position[1]===0 && Math.abs(o.transform.position[0])>.8)).toBe(true);
+  expect(run([top,leg],['carry-top'])).toHaveLength(0);
+  expect(run([top,[0,0,0,4.4,.9,2.1]])).toHaveLength(0);
+  expect(run([[0,.26,0,4.4,.2,2.1],leg])).toHaveLength(0);
+});
+
+it('uses the gap between real open shelves only for an explicitly marked rack',()=>{
+  const m=hall('shelf');
+  const base=[0,.45,0,2.8,.12,1],cap=[0,1.5,0,2.8,.1,1],leg=[-1.35,0,0,.1,1.5,.1];
+  const run=(parts:number[][],tags=['carry-inside'])=>{
+    m.assets=[...assets,asset('shelf',parts,tags)];
+    return fillSurfaces(m,[plan(m,'inside')],42,5);
+  };
+  expect(run([base,cap,leg])[0]?.transform.position[1]).toBeCloseTo(.57);
+  expect(run([base,cap,leg],['carry-top'])).toHaveLength(0);
+  expect(run([base,leg])).toHaveLength(0);
+  expect(run([base,cap,leg,[0,.57,.48,2.8,.95,.04]])).toHaveLength(0);
+});
+
+it('tests local clearance for a table under a canopy with offset posts, including solid colliders',()=>{
+  const m=hall('tray');
+  const tent=asset('tent',[[0,2.8,0,6,.2,6],[0,0,-2.8,.18,2.8,.18],[2.8,0,0,.18,2.8,.18]],['carry-under']);
+  const tray=asset('tray',[[0,0,0,2,.9,1]],['carry-top']);
+  const shelter=createMapObject('roof','tent');
+  shelter.heightMode='fixed';
+  shelter.transform.position=[-21,0,5];
+  m.assets=[...assets,tray,tent];
+  const request=plan(m,'top');
+  m.objects.push(shelter);
+  tent.colliderPlan.boxes=[{min:[-3,2.8,-3],max:[3,3,3]}];
+  const out=fillSurfaces(m,[request],13,4);
+  expect(out.length).toBeGreaterThan(0);
+  const saved={...m,objects:[...m.objects,...out]};
+  const check=()=>{
+    const boxes=new Map(getMapObjectVisualAabbs(saved).map(b=>[b.objectId,b]));
+    return shelterClearance(saved,boxes,new Map(saved.assets!.map(a=>[a.id,a])))(shelter.id,boxes.get(out[0].id)!);
+  };
+  expect(check()).toBe(true);
+  tent.colliderPlan.boxes.push({min:[-3,0,-3],max:[3,2.8,3]});
+  expect(check()).toBe(false);
+  expect(fillSurfaces(m,[request],13,4)).toHaveLength(0);
+});
 it('binds thin fittings to exposed rigid panels only and keeps wall items fixed when shuffling',()=>{
   const map=hall('divider',5);
   const panel=asset('divider',[[0,0,0,2,2,.18]],['role-screen']);

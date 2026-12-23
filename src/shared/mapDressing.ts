@@ -219,11 +219,13 @@ function* partSites(g: Geometry, model: MapAsset, at: Surface, part: string | un
   }
 }
 
-function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, lowDeck: boolean, start?: Site, stocked = false) {
+function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, draw: () => number, carrier: boolean, start?: Site, stocked = false) {
   const bounds = g.localBounds!;
   const [sx, sy, sz] = world.scale;
   const [w, h, d] = child;
+  const lowDeck = at==='top' && carrier;
   if (at === 'under') {
+    const lowBay=carrier && height(bounds)*sy<=1.8;
     // Place a side bay under a real overhang, preserving a walkable centre line.
     const halfX = (width(bounds) * sx) / 2,
       halfZ = (depth(bounds) * sz) / 2;
@@ -234,7 +236,10 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
         for (const offset of [0.8, 0.5, 0.15]) {
           const x = (sign * (w / 2 + 0.65 + offset * (usable - w / 2 - 0.65))) / sx;
           const v = (z * halfZ) / sz;
-          if (!g.parts.some((p) => p.min[1] * sy > Math.max(1.8, h + 0.1) && covers(p, x, v))) continue;
+          if (!g.parts.some((p) => lowBay
+            ? p.flatBoxTop && p.min[1]*sy>=Math.max(.45,h+.05) &&
+              covers(p,x-w/(2*sx),v-d/(2*sz)) && covers(p,x+w/(2*sx),v+d/(2*sz))
+            : p.min[1] * sy > Math.max(1.8, h + 0.1) && covers(p, x, v))) continue;
           const plinth = g.parts
             .filter(
               (p) =>
@@ -244,7 +249,9 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
                 covers(p, x + w / (2 * sx), v + d / (2 * sz))
             )
             .reduce((y, p) => Math.max(y, p.max[1]), 0);
-          yield { x, y: plinth, z: v };
+          if (!lowBay || plinth===0 || g.parts.some(p=>p.flatBoxTop && (p.min[1]-plinth)*sy>=h+.05 &&
+              covers(p,x-w/(2*sx),v-d/(2*sz)) && covers(p,x+w/(2*sx),v+d/(2*sz))))
+            yield { x, y: plinth, z: v };
         }
       }
     }
@@ -258,7 +265,8 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
     const y = p.max[1] * sy;
     if (at === 'seat') return y >= 0.23 && y <= 1.12 && (y <= 0.72 || y < height(bounds) * sy - 0.08);
     if (at === 'inside') return y > 0.015 && y < height(bounds) * sy - 0.05;
-    return y >= (lowDeck ? 0.2 : 0.28) && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
+    const minTop = lowDeck ? (height(bounds)*sy<=.2 ? .025 : .2) : .28;
+    return y >= minTop && (y <= 2 || (y >= height(bounds) * sy - 0.05 && height(bounds) * sy < 2.6));
   };
   const options = [...surfaces, ...joinedBoards(surfaces, world.scale, child)].filter(fits);
   if (!options.length && lowDeck && at==='top')
@@ -308,7 +316,16 @@ function* sites(g: Geometry, at: Surface, child: Vec3, world: WorldTransform, dr
     for (const [i, j] of positions) {
       const site = { x: x0 + i * u, y: p.max[1], z: z0 + j * v };
       if (at === 'inside') {
-        if (!recessed(g, site, false, p)) continue;
+        if (!recessed(g, site, false, p)) {
+          // A rack can be open on all four sides. Require a marked carrier,
+          // a real shelf above the whole item, and a clear access face.
+          const left=site.x-w/(2*sx), right=site.x+w/(2*sx);
+          if (!carrier || !surfaces.some(q=>(q.min[1]-site.y)*sy>=h+.025 &&
+              width(q)>=.7*width(p) && depth(q)>=.7*depth(p) &&
+              covers(q,left,site.z-d/(2*sz)) && covers(q,right,site.z+d/(2*sz)))) continue;
+          if (g.parts.some(q=>q.max[0]>left && q.min[0]<right && q.max[1]>site.y+.04/sy &&
+              q.min[1]<site.y+h/sy && q.max[2]>site.z && q.min[2]<p.max[2]+.04/sz)) continue;
+        }
         // Keep the entrance axis usable on full-size, walk-in shells.
         if (width(p) * sx >= 4 && depth(p) * sz >= 2.4 && Math.abs(site.x - x0) * sx < w / 2 + 0.65) continue;
       }
@@ -422,8 +439,8 @@ function solver(map: EditableMap, seed: number) {
       // only fit the accessory, never the actor or a hand-placed object.
       else if (fit >= .7*scale && fit < scale) sizes.push(fit);
     }
-    const lowDeck =
-      info.at === 'top' && !!(model.tags?.includes('carry-top') || model.libraryMetadata?.tags?.includes('carry-top'));
+    const carrier = !!(model.tags?.includes('carry-'+info.at) || model.libraryMetadata?.tags?.includes('carry-'+info.at));
+    const mat = carrier && info.at==='top' && height(g.localBounds)*sy<=.2;
     // Try the original heading first. A quarter turn can fit a long item on
     // a narrow shelf, but not under a nonuniformly scaled parent.
     const canTurn =
@@ -449,7 +466,7 @@ function solver(map: EditableMap, seed: number) {
           dz = (Math.abs(cos) * d + Math.abs(sin) * w) / 2;
         const candidates = named ? partSites(g,model,info.at,info.part,[w,h,d],world.scale,draw)
           : crowns ? headSites(crowns, w, d, world.scale, draw)
-          : sites(g, info.at, [w, h, d], world, draw, lowDeck, placed[0], stocked);
+          : sites(g, info.at, [w, h, d], world, draw, carrier, placed[0], stocked);
         const spread =
           placed.length &&
           (info.at === 'inside' ||
@@ -473,7 +490,8 @@ function solver(map: EditableMap, seed: number) {
           const ground = map.room?.position[1] ?? sampleTerrainHeight(map, x, z);
           if (info.at==='suspend' && y-ground<1.95) continue;
           if (entries.some(a=>y<a.y+1.95 && y+h>a.y && Math.abs(x-a.x)<dx+a.dx && Math.abs(z-a.z)<dz+a.dz)) continue;
-          if (info.at === 'under' || (named && y-ground<1.95)) {
+          if (mat && isNearWater(map,x,z,Math.hypot(dx,dz))) continue;
+          if (mat || info.at === 'under' || (named && y-ground<1.95)) {
             const radius = Math.hypot(dx, dz);
             if (
               map.spawnPoints.some((p) => Math.abs(p[1] - y) < 1.8 && Math.hypot(x - p[0], z - p[2]) < radius + 1.1) ||
@@ -523,7 +541,7 @@ function solver(map: EditableMap, seed: number) {
           let taken = false;
           for (const p of blockers.values()) {
             if (p.objectId !== host.id && p.objectId !== old?.id && intersects(box, p, 0.03)) {
-              if (fitsBelow(p.objectId, box, .03)) continue;
+              if (fitsBelow(p.objectId, box, .03, blockers.get(host.id))) continue;
               taken = true;
               break;
             }
