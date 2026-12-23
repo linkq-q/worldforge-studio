@@ -355,10 +355,13 @@ function solveZone(
   if (shallowRow) {
     // A run of upright cabinets or work surfaces can form a usable edge even if
     // each unit has a small footprint. Loose props must not qualify by area alone.
-    items = fronts.filter(({ dimensions: [w, h, d], role }) => {
+    items = fronts.filter(({ dimensions: [w, h, d], role, signature, series }) => {
       const frontage = Math.max(w, d), thickness = Math.min(w, d);
       if (w * d < 1 || w * d >= 4 || frontage < 1.5 || thickness < .4) return false;
-      const upright = h >= 1.4;
+      // A wide, torso-high screen can define a row just as well as a tall
+      // cabinet. Keep the stricter rule for loose props and inferred rows.
+      const upright = h >= 1.4 || (checks?.cadence && checks.explicitCount && series && signature &&
+        role==='screen' && h>=1 && w*d>=2 && thickness>=.8);
       const worktop = h >= .65 && (role === 'host' || (pattern === 'stall' && (shelves.length || sides.length)));
       return upright || worktop || (role === 'seat' && h >= .55);
     });

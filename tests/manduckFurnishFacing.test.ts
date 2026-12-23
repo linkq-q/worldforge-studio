@@ -13,6 +13,18 @@ const seat: Furnishing = {assetId:'seat',companion:true,role:'seat',hosts:['coun
 const back: Furnishing = {assetId:'locker',backing:true,role:'screen',hosts:['counter'],dimensions:[2.6,2,.8]};
 type Point = [number,number];
 
+it('keeps an explicitly scheduled run of broad low screens at the measured size',()=>{
+  const m=createEmptyMap('户外设施','test',[36,8,26],'voxel','outdoor');
+  const space=compileManduckSpace({idea:'寄存',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},m.sceneMode);
+  const row=(role:Furnishing['role'],series=true)=>furnishZone(m,zone,[
+    {assetId:'station',series,role,signature:true,dimensions:[2,1.12,1.67]}
+  ],[],'aisle',4,0,[-16,0],0,undefined,undefined,
+    {explicitCount:true,space,physical:[],limitRepeats:true,cadence:true});
+  expect(row('screen')).toHaveLength(4);
+  expect(row('screen',false)).toHaveLength(0);
+  expect(row('prop')).toHaveLength(0);
+});
+
 it.each([true,false])('fits paired seats by their occupied footprint, including a host narrower than a seat (outdoor %s)',outside=>{
   const size:[number,number,number]=[36,8,26];
   const m=createEmptyMap('休息区','test',size,'voxel',outside?'outdoor':'indoor',outside?undefined:size);
