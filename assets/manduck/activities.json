@@ -1,0 +1,252 @@
+[
+  {
+    "terms": ["桥梁", "过桥", "桥面", "过河", "两岸", "桥头", "双桥", "骑行桥", "木桥", "bridge"],
+    "related": {
+      "asset-81b26c9c-32518770-md1": "低拱木桥"
+    }
+  },
+  {
+    "terms": ["早餐", "市集", "摊棚", "摆摊", "早市", "露天摊", "集市", "菜市"],
+    "related": {
+      "asset-b1ab09a2-bf152441-md1": "麦黄敞篷铺"
+    }
+  },
+  {
+    "terms": ["就餐", "用餐", "合餐", "餐桌", "拼桌", "餐馆", "食堂", "餐区", "dining"],
+    "related": {
+      "asset-64f12287-40104157-md1": "折叠拼餐桌",
+      "asset-b4a85bf6-0cdf09b7-md1": "椅子"
+    }
+  },
+  {
+    "terms": ["围坐", "围桌", "矮桌", "茶席", "儿童阅读"],
+    "related": {
+      "asset-be270e7c-de317d5f-md1": "围炉矮桌"
+    }
+  },
+  {
+    "terms": ["凳子", "矮凳", "圆凳", "单凳", "坐凳"],
+    "related": {
+      "asset-4d2d6ee3-7fafdf07-md1": "蓝边圆凳"
+    }
+  },
+  {
+    "terms": ["洗衣", "干洗", "洗烘", "洗晒", "晾衣", "烘衣", "衣物洗护", "布草", "折衣", "laundry"],
+    "specific": {
+      "asset-53016833-15c646ab-md1": "滚筒洗衣机组",
+      "asset-5f56fb75-686b48f8-md1": "宽面折衣台",
+      "asset-ea41f78f-6bc6b2a4-md1": "风干柜",
+      "asset-b18bb3f2-dc9cdca1-md1": "白巾晾衣屏"
+    },
+    "tags": ["clean-laundry"]
+  },
+  {
+    "terms": ["理发", "剪发", "美发", "洗发", "发廊", "造型师", "barber", "salon"],
+    "specific": {
+      "asset-62081d95-8f3c1e5a-md1": "升降理发椅"
+    },
+    "related": {
+      "asset-9e38c930-52909f5f-md1": "拱镜梳妆台"
+    }
+  },
+  {
+    "terms": ["唱片", "黑胶", "音像", "唱机", "唱碟", "试听", "record-store", "vinyl"],
+    "specific": {
+      "asset-93f44085-e7f65f7a-md1": "新碟展岛",
+      "asset-cd1a337b-16f7c17e-md1": "黑胶斗柜",
+      "asset-8e613ac3-9e03e579-md1": "唱片木箱",
+      "asset-e50ff126-4dfd38f8-md1": "唱片封套",
+      "asset-f7e89a12-79e3a586-md1": "黑胶唱机"
+    },
+    "related": {
+      "asset-ddf1a9d6-b710b9a3-md1": "试听卡座"
+    }
+  },
+  {
+    "terms": ["钟表", "怀表", "修表", "手表", "钟楼", "精密仪器", "watchmaker", "clockwork"],
+    "specific": {
+      "asset-e949ee65-f3980d30-md1": "精密钟表维修桌"
+    }
+  },
+  {
+    "terms": ["蒸笼", "蒸包", "蒸点", "包子", "中餐", "早茶", "点心", "面点", "饺子", "蒸饺", "小笼", "蒸屉", "dim-sum"],
+    "specific": {
+      "asset-202af143-36face87-md1": "蒸屉车",
+      "asset-b998ff4a-468df70c-md1": "小笼包蒸屉"
+    }
+  },
+  {
+    "terms": ["面食", "面点", "做面", "水饺", "擀面", "包饺", "饺子", "包子", "披萨"],
+    "specific": {
+      "asset-7363a532-e5a892ae-md1": "擀皮案",
+      "asset-0a0c0dab-e79fc857-md1": "面皮板",
+      "asset-25dd6548-a20699e3-md1": "馅料盆"
+    }
+  },
+  {
+    "terms": ["草药", "中药", "药材", "草本", "炼金", "制药", "药铺", "药局", "药房", "herb", "alchemy"],
+    "specific": {
+      "asset-a3d67045-9013c04f-md1": "草药箱"
+    }
+  },
+  {
+    "terms": ["戏法", "魔术", "表演师", "扑克", "magic"],
+    "specific": {
+      "asset-aa933adb-b951fbf2-md1": "金星魔术桌",
+      "asset-2f4e2262-d07b7a10-md1": "魔术礼帽",
+      "asset-686e51e0-75b315e3-md1": "扇形纸牌"
+    }
+  },
+  {
+    "terms": ["棋盘", "下棋", "象棋", "围棋", "棋摊", "对弈", "chess"],
+    "specific": {
+      "asset-83e2f8ae-b68cd801-md1": "石棋桌连棋盘"
+    },
+    "related": {
+      "asset-f3ac57a8-5e5c867c-md1": "圆石棋凳"
+    }
+  },
+  {
+    "terms": ["修伞", "伞骨", "雨伞", "制伞", "伞铺", "伞店", "umbrella"],
+    "specific": {
+      "asset-25f8b331-bbda67ae-md1": "伞骨校正台",
+      "asset-096f5308-f4a3679b-md1": "折叠伞打包台",
+      "asset-27153b51-8187a406-md1": "实背伞骨料柜",
+      "asset-c0187610-02e76afd-md1": "伞骨束"
+    }
+  },
+  {
+    "terms": ["花卉", "花摊", "园艺", "花市", "插花", "苗圃", "花店", "育苗", "花园", "花圃", "栽培", "florist", "nursery"],
+    "specific": {
+      "asset-bbf51502-4b66a91c-md1": "阶梯育苗花床",
+      "asset-4b7b9b12-444f5540-md1": "实背阶梯花床",
+      "asset-05b5109f-2628ebf7-md1": "称花秤摊",
+      "asset-a549d08a-ac44cee8-md1": "扇形晾花架",
+      "asset-c4925bfd-0bafa13f-md1": "陶盆育苗盘"
+    },
+    "related": {
+      "asset-a8719b12-12657200-md1": "分盆长工桌",
+      "asset-2585cabe-9e347d36-md1": "花篮寄放格柜"
+    }
+  },
+  {
+    "terms": ["农具", "耕作", "农庄", "农场", "田园", "播种", "拖拉机", "犁地"],
+    "specific": {
+      "asset-c0d6b453-25b41faa-md1": "实背挂犁架",
+      "asset-644ca80b-27e8889c-md1": "犁具夹台"
+    }
+  },
+  {
+    "terms": ["蜜蜂", "蜂蜜", "采蜜", "养蜂", "蜜场", "honey"],
+    "specific": {
+      "asset-6dd6633e-789c7197-md1": "蜂蜜装桶台",
+      "asset-b71140a2-7926b89b-md1": "摇蜜机"
+    }
+  },
+  {
+    "terms": ["动物", "宠物", "救助", "领养", "猫咪", "狗狗", "猫舍", "犬舍", "猫咖", "兽医", "pet"],
+    "specific": {
+      "asset-7067f9b7-4090fafc-md1": "杏橙软边宠物窝"
+    }
+  },
+  {
+    "terms": ["纺织", "布艺", "编织", "织布", "织造", "染布", "扎染", "染坊", "织机", "textile"],
+    "specific": {
+      "asset-5460d14f-8038b6b5-md1": "木框织机",
+      "asset-3f2001fd-cbbf440c-md1": "落地染布架"
+    }
+  },
+  {
+    "terms": ["电影院", "放映", "电影", "胶片", "影迷", "影院", "影厅", "cinema", "movie"],
+    "specific": {
+      "asset-f0241fdd-6fe64f34-md1": "双盘复古电影放映机",
+      "asset-dceb6aff-73251e61-md1": "换片机柜",
+      "asset-ccf98123-d89ac3db-md1": "胶片箱堆",
+      "asset-318c406a-b83183a1-md1": "结伴影迷"
+    },
+    "related": {
+      "asset-01a9b4f5-8ac9080b-md1": "黄铜宽银幕",
+      "asset-8e43d885-825dc5d2-md1": "遮光幕翼"
+    }
+  },
+  {
+    "terms": ["篮球", "投篮", "篮架", "球场", "体育馆", "运动场", "操场", "basketball"],
+    "specific": {
+      "asset-b5de0a87-ef97fcaf-md1": "橙色篮球架"
+    }
+  },
+  {
+    "terms": ["鱼市", "水产", "海产", "海鲜", "渔获", "捕鱼", "鱼摊", "鲜鱼", "鱼档", "鱼店", "渔港", "鱼货", "fishing", "seafood"],
+    "specific": {
+      "asset-0b4006e4-9ef1f311-md1": "橙布满鱼筐堆",
+      "asset-d7635944-4b7ac051-md1": "实背鱼摊柜"
+    },
+    "related": {
+      "asset-97acf413-f617bf43-md1": "港蓝卧式冰柜",
+      "asset-98c14b54-128cd1e6-md1": "冰鲜玻璃柜"
+    }
+  },
+  {
+    "terms": ["修车", "车辆检修", "充气", "轮胎", "汽修", "维修", "保养", "检修", "打气", "检测", "工具", "车行", "机修", "repair", "garage"],
+    "related": {
+      "asset-c0156e62-284e6391-md1": "青绿检修台",
+      "asset-cfbc4d68-273bf8f7-md1": "橘边工具车",
+      "asset-1bf31d1c-8548e450-md1": "备用轮胎",
+      "asset-5a744fc7-be608ed4-md1": "打气筒",
+      "asset-e0cd19e3-e0786e75-md1": "千斤顶",
+      "asset-9f50bcbc-f2ca428e-md1": "轮胎备件架"
+    }
+  },
+  {
+    "terms": ["补水", "饮料", "饮品", "冷饮", "果汁", "汽水", "茶饮", "水吧", "果饮", "解渴", "喝水", "beverage", "drink"],
+    "related": {
+      "asset-5558f002-adf2e91f-md1": "鲜果饮品摊",
+      "asset-23a02e2f-c3239e07-md1": "实背果汁摊",
+      "asset-62968bf4-65f2c545-md1": "配杯长台",
+      "asset-b07b9648-e3b028ca-md1": "饮料冷柜",
+      "asset-50408866-768de181-md1": "饮用水补给站"
+    }
+  },
+  {
+    "terms": ["售货", "便利", "商店", "超市", "零售", "日用", "选购", "货架", "商铺", "零食", "杂货", "grocery", "retail"],
+    "related": {
+      "asset-da8269eb-f6a0f84d-md1": "日用双面架",
+      "asset-6fb09231-a30b0948-md1": "零食货架",
+      "asset-125abd68-26a0b365-md1": "特价货岛",
+      "asset-fd853db1-5dc8a5a0-md1": "折角收银柜"
+    }
+  },
+  {
+    "terms": ["候车", "候场", "车站", "乘车", "站台", "调度", "上车", "等车", "bus", "station"],
+    "related": {
+      "asset-c5c625ee-6d35f99b-md1": "薄荷候车连座",
+      "asset-0c8f4601-dbc07fcf-md1": "调度交接台",
+      "asset-a626389c-2d9469e2-md1": "行李寄放矮台"
+    }
+  },
+  {
+    "terms": ["行李", "寄存", "旅馆", "旅客", "站厅", "酒店", "入住", "酒楼", "前台", "旅店", "luggage"],
+    "related": {
+      "asset-e1bfc1eb-a1863864-md1": "黄铜行李车",
+      "asset-97e39c60-b5148885-md1": "挂牌旅行箱",
+      "asset-c56570a3-27c8d7d8-md1": "黄铜接待岛"
+    }
+  },
+  {
+    "terms": ["便器", "洗手间", "浴室", "厕所", "洗手台", "盥洗", "卫生间", "卫浴", "restroom", "toilet", "bathroom"],
+    "related": {
+      "asset-ffaba0c7-4a4a279f-md1": "杏白釉双联洗手台",
+      "asset-b6173057-7f509dad-md1": "蓝瓷洗护柜",
+      "asset-db289394-c1d7071f-md1": "鸭蛋青釉落地马桶"
+    },
+    "tags": ["clean-toilet"]
+  },
+  {
+    "terms": ["洗碗", "后厨", "回收餐具", "厨房", "餐具回收", "洗菜", "kitchen"],
+    "related": {
+      "asset-47ec496a-3ed02902-md1": "沥水架",
+      "asset-b70b6098-d52b9c45-md1": "餐具回收台"
+    },
+    "tags": ["clean-dish"]
+  }
+]

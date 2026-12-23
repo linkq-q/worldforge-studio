@@ -4,6 +4,7 @@ import { assetPlacementSize, footprintClass } from '../shared/assetPlacementSize
 import { isBuildingModule } from '../shared/manduckVariety';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
+import activities from '../../assets/manduck/activities.json';
 
 /** Catalogue titles can change. A vetted model may carry its original
  * commission, but a near name or a near requested size is never a match. */
@@ -19,6 +20,26 @@ export function sceneEntry(asset: MapAsset) {
   return asset.libraryId === MANDUCK_SCENE_LIBRARY;
 }
 const family = (a: MapAsset) => a.tags?.find((t) => t.startsWith('use-'))?.slice(4) ?? 'common';
+
+// A broad family is useful for finding furniture, but a purpose-built
+// machine needs evidence of the activity. Generic pieces only get a boost.
+const purposes = new Map<string, { terms: string[]; specific: boolean }>();
+for (const group of activities) {
+  for (const id of [...Object.keys(group.specific ?? {}), ...(group.tags ?? [])])
+    purposes.set(id, {terms: group.terms, specific: true});
+  for (const id of Object.keys(group.related ?? {}))
+    purposes.set(id, {terms: group.terms, specific: false});
+}
+
+function relevance(a: MapAsset, label: string, brief: string, activity = brief) {
+  const direct = affinity(label, brief);
+  const purpose = purposes.get(a.id) ?? purposes.get(a.tags?.find(t=>purposes.has(t)) ?? '');
+  if (!purpose || !activity.trim()) return direct;
+  if (activity.includes(label) || activity.includes(a.name)) return 9;
+  const lower = activity.toLowerCase();
+  if (purpose.terms.some(term => lower.includes(term))) return Math.max(5, direct);
+  return purpose.specific ? -1 : direct;
+}
 
 // Standalone building sections have no kit slot. Their shared style prefix
 // is not a useful search key (or a reason to deduplicate two different parts).
@@ -47,12 +68,18 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='
   const names = new Map<string, Set<string>>();
   const displays = new Map<string, string>();
   const roomUses = new Map<string, string>();
+  const scores = new Map<string,number>();
   for (const a of assets) {
     if (!sceneEntry(a) || assetKit(a) || (!indoor && insideBuilding(a)) ||
         (exterior(a) ? indoor : assetSpatialRole(a)==='structure')) continue;
     const key = family(a);
     const values = names.get(key) ?? new Set<string>();
     const label = title(a);
+    if (intent) {
+      const score = relevance(a,label,intent);
+      if (score < 0) continue;
+      scores.set(label,Math.max(score,scores.get(label) ?? 0));
+    }
     values.add(label);
     // Four windows must not hide every stage, counter and partition from the brief.
     if (indoor && key==='architecture' && assetSpatialRole(a)!=='prop' &&
@@ -84,7 +111,7 @@ export function libraryIndex(assets: readonly MapAsset[], indoor=false, intent='
       if (intent && all.length>count) {
         let best=0, label='';
         for (const candidate of all) {
-          const score=affinity(candidate,intent);
+          const score=scores.get(candidate) ?? 0;
           if (score>best) {best=score;label=candidate}
         }
         if (label && !examples.includes(label)) examples[count-1]=label;
@@ -103,8 +130,8 @@ export function planningInventory(assets: readonly MapAsset[], indoor:boolean, i
   const uses=new Map<string,number>();
   for (const a of assets) {
     if (!sceneEntry(a) || assetKit(a) || (indoor && exterior(a)) || (!indoor && insideBuilding(a))) continue;
-    const score=affinity(title(a),intent);
-    if (score) uses.set(family(a),Math.max(uses.get(family(a))??0,score));
+    const score=relevance(a,title(a),intent);
+    if (score > 0) uses.set(family(a),Math.max(uses.get(family(a))??0,score));
   }
   const stock=[...uses].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,4).map(([k])=>k);
   if (!indoor && !stock.includes('architecture')) stock.push('architecture');
@@ -116,7 +143,7 @@ export function planningInventory(assets: readonly MapAsset[], indoor:boolean, i
       const [w,h,d]=assetPlacementSize(a).dimensions;
       const kind=footprintClass(w,d);
       if (h<.6 || (kind==='small' && (h<1.55 || w*d<1))) return [];
-      const hit=affinity(title(a),intent);
+      const hit=relevance(a,title(a),intent);
       const relevant=stock.includes(family(a));
       if (!hit && !relevant && (stock.length || a.tags?.some(t=>t==='place-soil'||t==='place-water'))) return [];
       return [{a,kind,match:hit*2+Number(relevant)+Number(assetSpatialRole(a)==='host')}];
@@ -156,6 +183,9 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
   const incoming = assets.filter((a) => !sceneEntry(a) || assetKit(a));
   const choices = requestedStockUses(design);
   const brief = intent + ' ' + (design ?? '');
+  const plan = readManduckBrief(design);
+  const zones = Array.isArray(plan?.zones) ? plan.zones.map((zone:unknown) => Array.isArray(zone) ? zone[1] : '') : [];
+  const activity = plan ? [intent, plan.idea, ...zones].join(' ') : brief;
   const ranked = assets
     .flatMap((a) => {
       if (!sceneEntry(a) || assetKit(a)) return [];
@@ -174,8 +204,9 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
       )
         return [];
       const label = entrance || windowInsert ? a.name : title(a),
-        match = affinity(label, brief),
+        match = relevance(a, label, brief, activity),
         k = choices.indexOf(group);
+      if (match < 0) return [];
       // A venue tag alone is too broad for a named act or other unique subject.
       if (tags.includes('subject-specific') && !match) return [];
       const portable =
@@ -205,7 +236,7 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
     if (labels.has(label)) continue;
     const key = entrance ? 'entry' : windowInsert ? 'window' : group + '.' + role;
     const count = counts.get(key) ?? 0;
-    const budget = entrance ? 3 : windowInsert ? 2 : match >= 3 ? 10 : role === 'detail' ? 8 : role === 'anchor' ? 4 : 6;
+    const budget = entrance ? 3 : windowInsert ? 4 : match >= 3 ? 10 : role === 'detail' ? 8 : role === 'anchor' ? 4 : 6;
     if (count >= budget) continue;
     counts.set(key, count + 1);
     labels.add(label);

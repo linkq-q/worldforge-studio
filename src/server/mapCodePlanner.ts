@@ -1072,6 +1072,15 @@ async function generateMapCodeInner(
     if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
   }
   const reusableAssets=shelf.length ? selectSceneAssets(availableAssets,!!indoorRoom,intentText,levelDesign) : availableAssets;
+  if (shelf.length && options.approvedCode) {
+    // An approved script may predate a catalogue ranking change. Resolve
+    // only explicit references against the caller's still-permitted assets.
+    const handles = catalogHandles(availableAssets);
+    const refs = new Set((options.approvedCode.match(/@[a-f0-9]{8}\b|\basset-[\w-]+/gi) ?? []).map(ref=>handles.get(ref) ?? ref));
+    for (const a of availableAssets) {
+      if (refs.has(a.id) && sceneEntry(a) && !reusableAssets.includes(a)) reusableAssets.push(a);
+    }
+  }
   if(shelf.length) recordGenerationTrace('map.library',{available:availableAssets.length,shortlist:reusableAssets.map(a=>a.id)});
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
     manduckIntent: intentText,
@@ -6718,7 +6727,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       const {sizeClass,dimensions} = assetPlacementSize(asset);
       const actual = footprintClass(dimensions[0],dimensions[2]);
       const tags = withAssetSlots(asset, [...(asset.tags ?? []), ...(asset.libraryMetadata?.tags ?? [])])
-        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|carry-|place-|wall-mounted|window$|inset$|no-carry$|stocked$)/.test(t));
+        .filter(t=>!sceneEntry(asset)||/^(?:role-|use-|clean-|carry-|place-|wall-mounted|window$|inset$|no-carry$|stocked$)/.test(t));
       const hint=pools && sceneEntry(asset) && contactHint(asset);
       if (hint) tags.push(hint);
       return JSON.stringify([byId.get(asset.id) ?? asset.id,asset.name,...dimensions.map(contextNumber),
@@ -6735,7 +6744,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       for(const asset of list){
         const {dimensions}=assetPlacementSize(asset);
         const tags=[...new Set([...asset.tags??[],...asset.libraryMetadata?.tags??[]])].filter(t=>!t.startsWith('use-')&&!t.startsWith('role-')&&
-          (!sceneEntry(asset)||/^(?:carry-|place-|wall-mounted|window$|inset$|no-carry$|stocked$)/.test(t)));
+          (!sceneEntry(asset)||/^(?:clean-|carry-|place-|wall-mounted|window$|inset$|no-carry$|stocked$)/.test(t)));
         const hint=sceneEntry(asset) && contactHint(asset);
         if (hint) tags.push(hint);
         rows.push(JSON.stringify([byId.get(asset.id)??asset.id,asset.name,...dimensions.map(contextNumber),

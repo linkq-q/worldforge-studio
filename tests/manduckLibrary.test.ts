@@ -14,15 +14,51 @@ import { buildMapCodePlannerSystemPrompt, generateMapCodeSuggestion } from '../s
 import { createEmptyMap } from '../src/shared/map';
 import { carrierModelHint } from '../src/server/manduckDressing';
 import { manduckSceneLibrary } from '../src/server/manduckLibrary';
+import activities from '../assets/manduck/activities.json';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('maps each curated activity to current, unambiguous stock',()=>{
+    const seen = new Set<string>();
+    for(const group of activities){
+      for(const [id,name] of [...Object.entries(group.specific ?? {}),...Object.entries(group.related ?? {})]){
+        expect(seen.has(id)).toBe(false);
+        seen.add(id);
+        expect(assets.find(a=>a.id===id)?.name).toBe(name);
+      }
+    }
+  });
+  it('separates specialised equipment from broad stock families, including in a mixed-use building',()=>{
+    const stock=['utility','public','market','retail','washroom'];
+    const list=(prompt:string,activity:string)=>selectSceneAssets(assets,false,prompt,
+      JSON.stringify({stock,zones:[['a',activity,[0,0,10,10],.5,[2,1,0],20]]})).map(a=>a.name);
+    const neutral=list('便利商店','洗手补给·双联洗手台与隔间');
+    expect(neutral).toContain('杏白釉双联洗手台');
+    expect(neutral).toContain('日用双面架');
+    for(const name of ['宽面折衣台','风干柜','升降理发椅','唱片木箱']) expect(neutral).not.toContain(name);
+    expect(list('综合服务区','自助洗衣与晾晒')).toEqual(expect.arrayContaining(['风干柜','宽面折衣台']));
+    expect(list('剪发工位','等候区')).toContain('升降理发椅');
+    expect(list('用风干柜做入口','等候区')).toContain('风干柜');
+  });
   it('always offers measured indoor window inserts as well as an entrance before opening sizes are chosen',()=>{
     const list=selectSceneAssets(assets,true,'午饭时间的邻里餐厅','{"stock":["food","public","lounge","workshop","washroom"]}');
     const windows=list.filter(a=>a.tags?.includes('inset') && a.tags.includes('window'));
-    expect(windows.length).toBeGreaterThanOrEqual(2);
+    expect(windows).toHaveLength(4);
+    expect(list.some(a=>a.tags?.includes('entrance'))).toBe(true);
     expect(windows.every(a=>a.tags?.includes('interior'))).toBe(true);
     expect(list.filter(a=>!assetKit(a)).length).toBeLessThanOrEqual(72);
+  });
+  it('keeps a previously approved exact handle available when the shortlist changes',async()=>{
+    const room=createEmptyMap('服务厅','test',[30,10,28],'voxel','indoor',[30,10,28]);
+    const asset=assets.find(a=>a.name==='宽面折衣台')!;
+    expect(selectSceneAssets([asset],true,'服务厅','{"stock":["utility"]}')).not.toContain(asset);
+    const suggestion=await generateMapCodeSuggestion('服务厅',room,[asset],{
+      gameplayProfile:'manduck',promptMode:'main',scope:'scene',revisionMode:'first-pass',
+      maxNewAssets:0,minNewAssets:0,reuseExistingAssets:true,levelDesign:'{"stock":["utility"]}',
+      approvedCode:`function plan(api){api.place({assetId:'@${asset.id.slice(6,14)}',position:[2,0,-4]})}`,
+      fetchImpl:async()=>{throw new Error('unexpected planning')},
+    });
+    expect(suggestion.operations.some(o=>o.type==='object.add'&&o.object.assetId===asset.id)).toBe(true);
   });
   it('makes everyday stock available at its measured size without publishing source prompts',()=>{
     const extra=assets.filter(a=>a.tags?.includes('everyday14'));
