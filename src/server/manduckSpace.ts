@@ -79,7 +79,17 @@ export function compileManduckSpace(plan:ManduckPlan, mode:EditableMap['sceneMod
       hints.push(l.a+'→'+l.b+' '+l.edge+' '+(alongX?'Z':'X')+'≈'+axis.toFixed(1)+' 可用边长'+(end-start).toFixed(1));
       continue;
     }
-    if (!free(a)||!free(b)||gap<=.01) continue;
+    if (!free(a)||!free(b)) continue;
+    if (gap<=.01) {
+      // A shared frontage is useful even when no gap needs reclaiming.
+      // Do not create a portal on every coincident pair of zone bounds.
+      if (index < (plan.links?.length ?? 0) && l.edge==='open') {
+        links.push(span);
+        hints.push(a.id+'↔'+b.id+' 共享前场 '+(alongX?'Z':'X')+'≈'+axis.toFixed(1)+
+          '，'+(alongX?'X':'Z')+' 范围 '+start.toFixed(1)+' 到 '+end.toFixed(1));
+      }
+      continue;
+    }
     const u=alongX?'x':'z', v=alongX?'z':'x';
     const w=alongX?'width':'depth', d=alongX?'depth':'width';
     if (end-start < Math.max(a[w],b[w])*.65 || gap > .5*Math.min(a[d],b[d])) continue;

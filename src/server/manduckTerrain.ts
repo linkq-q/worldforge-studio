@@ -1,4 +1,6 @@
 import { waterPlanningBrief } from './manduckTerrainCheck';
+import { finishStreets } from './manduckStreet';
+import { siteFinishes } from '../shared/manduckGround';
 import { DEFAULT_SUN_POSITION, TERRAIN_MIN_HEIGHT, type EditableMap } from '../shared/map';
 import { MANDUCK_STANDING } from '../shared/manduckGameplay';
 import type { PropTone } from '../shared/manduckPropLook';
@@ -346,6 +348,10 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
   }
   const links=new Set<SceneVisualZone>();
   const walks=new Set<SceneVisualZone>();
+  const courts=new Set<SceneVisualZone>();
+  const network=districtFloor && !striped && (plan.ground ||
+    patches.filter(z=>!z.materialId && !z.coating && z.region?.kind==='path').length>1) &&
+    !zones.some(z=>Object.values(z.locks??{}).some(Boolean));
   const arrivals=new Set<string>();
   const crossings=new Set<string>();
   const result=zones.map((z):SceneVisualZone => {
@@ -367,14 +373,15 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
         const length=pts.slice(1).reduce((s,[x,y],i)=>s+Math.hypot(x-pts[i][0],y-pts[i][1]),0);
         const owner=([x,y]:[number,number])=>yards.find(p=>visualZoneWeight(p,x,y,.01)>.5);
         const a=owner(pts[0]), b=owner(pts[pts.length-1]);
-        if (a !== b && length<4*region.width) {
+        if (a !== b && length<4*region.width && (!network || length<4)) {
           links.add(lane);
           if (!z.tags.includes('soil') && a?.tags.includes('paving') && b?.tags.includes('paving')) {
             lane.material='brick-paver';
             lane.materialId=paving;
           }
-        } else if (plaza) {
+        } else if (plaza || network) {
           walks.add(lane);
+          if (network) return lane;
           // End a walk at the border of its receiving court. Intermediate
           // crossings stay visible and the full path remains editable.
           if (a!==b) for(const end of [a,b]) if(end && pads.includes(end) && !grassBelow.has(end))
@@ -391,7 +398,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
         if ([...coats].some(p=>region.points.every(([x,y])=>visualZoneWeight(p,x,y,.02)>.2)))
           return {...z,material:'asphalt',coating:rim,edge:'round'};
         // Narrow entrance aprons read as part of the walk.
-        if (z.tags.includes('soil') && (!plaza || [0,1].some(i=>{
+        if (z.tags.includes('soil') && (!(plaza || network) || [0,1].some(i=>{
           const values=region.points.map(p=>p[i]);
           return Math.max(...values)-Math.min(...values)<=4.5;
         }))) return {...z,material:'compacted-earth',materialId:'mandala-farm-earth',edge:'round'};
@@ -401,7 +408,9 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
           const x=mid(0),y=mid(1);
           outline={...region,points:region.points.map(([a,b])=>[a+Math.max(-1.3,Math.min(1.3,(x-a)*.16)),b+Math.max(-1.3,Math.min(1.3,(y-b)*.16))])};
         }
-        return {...z,region:outline,material:'brick-paver',tags:z.tags.map(t=>t==='soil'?'paving':t),materialId:paving,edge:'round'};
+        const court:SceneVisualZone={...z,region:outline,material:'brick-paver',tags:z.tags.map(t=>t==='soil'?'paving':t),materialId:paving,edge:'round'};
+        courts.add(court);
+        return court;
       }
     }
     if (striped && region.kind==='polygon' && !z.materialId && !z.coating) {
@@ -429,7 +438,9 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
   const base=result.filter(z=>!links.has(z) && !walks.has(z));
   const layers=links.size || walks.size ? [...links,...base.filter(z=>!arrivals.has(z.id)),...walks,
     ...base.filter(z=>arrivals.has(z.id))] : result;
-  return flat ? closePavingSeams(layers) : layers;
+  const finished=network && plan && walks.size && courts.size
+    ? finishStreets(map,plan,layers,walks,courts,coversMost(map,pads,true)) : layers;
+  return flat ? closePavingSeams(finished) : finished;
 }
 
 // Most hand-drawn yards have tiny accidental jogs. Keep indents, diagonal
@@ -472,7 +483,7 @@ export function manduckGroundBase(map: EditableMap, theme: string,
     return [];
   const courts=request!==undefined && !bowls.length ? wornCourts(map,request,tone,plan) : undefined;
   const {floor,zone}:ReturnType<typeof substrate>=courts
-    ? {floor:'#829159',zone:{tags:['grass'],materialId:'mandala-farm-grass-fine'}}
+    ? {floor:'#829159',zone:{tags:['grass'],materialId:siteFinishes[plan?.ground??'farm'].grass}}
     : substrate(map,theme || map.name);
   const [w,,d]=map.box.size;
   const ground: SceneVisualZone={

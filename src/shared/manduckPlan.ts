@@ -1,4 +1,5 @@
 import { zoneTones, type ZoneTones } from './manduckPropLook';
+import { siteFinish, type SiteFinish } from './manduckGround';
 import { isBuildingModule, varietyBudget, varietyStats } from './manduckVariety';
 import {
   getMapAssetLocalBounds,
@@ -40,6 +41,7 @@ interface Run {
   via?: string[];
 }
 export interface ManduckPlan {
+  ground?: SiteFinish;
   tones?: ZoneTones;
   idea: string;
   zones: ManduckZone[];
@@ -161,7 +163,8 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
   }
   if (routes.length < 2) return;
   const tones=zoneTones(data.tones,zones);
-  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes, ...(tones?{tones}:{}), ...(links.length ? {links} : {}), ...(data.clear ? {clear:data.clear} : {}) };
+  const ground=siteFinish(data.ground);
+  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes, ...(ground?{ground}:{}), ...(tones?{tones}:{}), ...(links.length ? {links} : {}), ...(data.clear ? {clear:data.clear} : {}) };
 }
 
 export function zoneContains(zone: ManduckZone, x: number, z: number) {

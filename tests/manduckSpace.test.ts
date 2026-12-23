@@ -84,6 +84,17 @@ it('shares an unused narrow outdoor strip, leaves the authored centres untouched
   expect(furnishZone(m,a,[table],[], 'yard',3,0,undefined,0,undefined,undefined,{explicitCount:true,space})).toEqual([]);
 });
 
+it('keeps the planned handoff accessible on both sides of an already touching outdoor seam',()=>{
+  const space=compileManduckSpace(plan(left,right,'open'),'outdoor');
+  const lanes=[{line:[[-2,3],[2,3]] as [number,number][],radius:1.3}];
+  const a=openingsFor(space,left,lanes), b=openingsFor(space,right,lanes);
+  expect(a).toHaveLength(1);
+  expect(a[0].opening).toEqual(b[0].opening);
+  expect(a[0].opening).toMatchObject({x:0,z:3,dz:1.3});
+  expect(space.zones.get('a')).toEqual(left);
+  expect(compileManduckSpace({...plan(left,right,'open'),links:[]},'outdoor').links).toEqual([]);
+});
+
 it('does not join across floors, third-party clear strips, or already separated districts',()=>{
   const a={...left,x:-8}, b={...right,x:8};
   const base=plan(a,b,'open');

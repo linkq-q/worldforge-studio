@@ -3626,17 +3626,19 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
     brush.clearRect(0, 0, size, size);
     drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
     const px:[number,number]=[size / map.box.size[0],size / map.box.size[2]];
-    if (zone.region?.kind==='path' && zone.edge==='round' && zone.materialId==='mandala-farm-earth') {
+    const pavedStreet=zone.material==='brick-paver' && zone.id.startsWith('code:') &&
+      (zone.materialId==='room-floor-onyx' || zone.materialId==='room-floor-kiln');
+    if (zone.region?.kind==='path' && zone.edge==='round' && (zone.materialId==='mandala-farm-earth' || pavedStreet)) {
       // One warm shoulder under the walk, with the identical stroke on both
       // material channels. No bright unpainted strip at the tile/earth seam.
       composite.globalCompositeOperation='source-over';
-      const border=channel==='bump' ? '#777777' : channel ? '#d8d8d8' : '#a46d3e';
+      const border=channel==='bump' ? '#777777' : channel ? '#d8d8d8' : pavedStreet ? '#6b5948' : '#a46d3e';
       // Draw contiguous shoulders before any fill to avoid a circular seam
       // where a branch meets the through road.
       if (j>roadEnd) {
         for (let i=j;i<zones.length;i++) {
           const road=zones[i];
-          if(road.region?.kind!=='path' || road.edge!=='round' || road.materialId!=='mandala-farm-earth')break;
+          if(road.region?.kind!=='path' || road.edge!=='round' || road.materialId!==zone.materialId)break;
           drawSemanticPath(composite,map,{...road.region,width:road.region.width+.32},border,.5,size,size,true);
           roadEnd=i;
         }

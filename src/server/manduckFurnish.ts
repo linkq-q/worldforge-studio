@@ -572,7 +572,8 @@ function solveZone(
     ? lanes.map((lane,i) => ({
       ...lane, line: groundPortalLine(checks.space!, map.guides[i].id, lane.line, checks.physical!, room.position[1])
     })) : lanes;
-  const portals = room && checks?.space ? openingsFor(checks.space,zone,portalLanes) : [];
+  const portals = checks?.space ? openingsFor(checks.space,zone,portalLanes)
+    .filter(link=>room || link.edge==='open' && link.gap<=.01) : [];
   const passage = portals.map(p=>p.opening);
   const keepAccess = room && checks?.physical
     ? preserveRoomAccess(room,checks.physical,[
