@@ -98,6 +98,18 @@ it('carries the usual ground and daylight into a new outdoor draft while respect
   }finally{chat.mockRestore()}
 });
 
+it('can identify a represented activity from the user text when even planning is offline', async()=>{
+  const chat=vi.spyOn(model,'llmChat').mockRejectedValue(new Error('fetch failed'));
+  try {
+    const all=manduckSceneLibrary();
+    const base=createEmptyMap('交换会','swap',[60,16,60]);
+    const result=await generateMapCodeSuggestion('户外旧书交换，登记和看书，使用书架、长桌和长凳',base,all,{...opts,reuseExistingAssets:true});
+    expect(result.draftFallback?.kind).toBe('template');
+    const ids=result.operations.flatMap(op=>op.type==='object.add' && op.object.assetId ? [op.object.assetId] : []);
+    expect(new Set(ids).size).toBeGreaterThanOrEqual(2);
+    expect(chat).toHaveBeenCalledTimes(1);
+  }finally{chat.mockRestore()}
+});
 it('does not reveal assets on failed drafts when reuse is disabled or the shortlist is empty',async()=>{
   const all=manduckSceneLibrary();
   const chat=vi.spyOn(model,'llmChat').mockRejectedValue(new Error('chat_service_unreachable'));

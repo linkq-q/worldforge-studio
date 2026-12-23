@@ -3,7 +3,7 @@ import { assetKit, assetSpatialRole } from '../shared/mapAssetMetadata';
 import { parseManduckPlan } from '../shared/manduckPlan';
 import { roomContainsPoint } from '../shared/roomOutline';
 import { manduckGroundBase, useDraftDaylight } from './manduckTerrain';
-import { requestedStockUses, sceneEntry } from './manduckSelection';
+import { matchesStockIntent, requestedStockUses, sceneEntry } from './manduckSelection';
 import { isSpawnPositionSafe } from '../shared/mapSpawnSafety';
 import { isPointInsideWaterBody } from '../shared/mapWater';
 import type { MapAiSuggestion, MapOperation } from '../shared/mapOperations';
@@ -21,7 +21,11 @@ function draftFurniture(pool:readonly MapAsset[], indoor:boolean, prompt:string,
   const compatible=pool.filter(sceneEntry).flatMap(asset=>{
     const tags=asset.tags??[];
     const use=tags.find(t=>t.startsWith('use-'))?.slice(4);
-    if (!use || (uses.length ? !uses.includes(use) : !prompt.includes(asset.name))) return [];
+    if (!use || uses.length && !uses.includes(use)) return [];
+    const matched=uses.length>0 || matchesStockIntent(asset,prompt);
+    // If the service failed before a brief existed, a small amount of
+    // ordinary seating can accompany a real match. No match means blockout.
+    if (!matched && !(use==='lounge' && assetSpatialRole(asset)==='seat')) return [];
     if (assetKit(asset) || asset.light || !tags.some(t=>t.startsWith('carry-')) ||
         !['host','seat','screen'].includes(assetSpatialRole(asset)) ||
         tags.some(t=>['building','door','wall-mounted','subject-specific','place-water','place-surface',
@@ -32,8 +36,9 @@ function draftFurniture(pool:readonly MapAsset[], indoor:boolean, prompt:string,
     const hz=Math.max(Math.abs(min[2]),Math.abs(max[2]))*scale;
     const height=(max[1]-min[1])*scale;
     if (!(hx>=.55 && hz>=.28 && height>=.7 && Number.isFinite(height))) return [];
-    return [{asset,scale,hx,hz,height,base:min[1]*scale,used:0,use}];
+    return [{asset,scale,hx,hz,height,base:min[1]*scale,used:0,use,matched}];
   });
+  if (!compatible.some(t=>t.matched)) return [];
   const families=uses.filter(u=>compatible.some(t=>t.use===u)).slice(0,2);
   return families.length ? compatible.filter(t=>families.includes(t.use)) : compatible;
 }
@@ -64,7 +69,9 @@ export function manduckDraft(map: EditableMap, reason: string, choice?: RoomFini
     const fits=furniture.filter(t=>(!t.used || t.asset.libraryMetadata?.repeatable!==false) && t.hx<=cellW/2-1 && t.hz<=cellD*.35 && t.height+y<floor+h-.25);
     const rank=(p:typeof furniture[number])=>Math.abs(p.height-(tall?3.6:1.15))-.16*p.hx;
     const band=fits.filter(p=>(p.height>1.85)===tall);
-    const group=(band.length ? band : fits).sort((a,b)=>rank(a)-rank(b)).slice(0,3);
+    const group=(!brief ? fits : band.length ? band : fits)
+      .sort((a,b)=>!brief ? a.used-b.used || Number(b.matched)-Number(a.matched) || rank(a)-rank(b) : rank(a)-rank(b))
+      .slice(0,3);
     const item=useStock ? group.sort((a,b)=>a.used-b.used)[0] : undefined;
     const dx=item?.hx??Math.min(j%2?1.3:2,cellW*.27), dz=item?.hz??Math.min(j%2?1.45:.78,cellD*.24);
     if(Math.min(dx,dz)<.2 || y>=floor+h-1) continue;

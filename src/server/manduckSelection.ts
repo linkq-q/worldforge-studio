@@ -166,6 +166,10 @@ export function planningInventory(assets: readonly MapAsset[], indoor:boolean, i
   return [...common,...examples];
 }
 
+export function matchesStockIntent(asset:MapAsset,intent:string) {
+  return relevance(asset,title(asset),intent)>=2;
+}
+
 export function requestedStockUses(text?: string): string[] {
   const input = readManduckBrief(text);
   return Array.isArray(input?.stock) ? input.stock.filter((v: unknown) => typeof v === 'string').slice(0, 5) : [];
