@@ -199,8 +199,13 @@ export function stationBudget(
   const desired = surround ? Math.floor(areaLeft / allowance) : Math.round(areaLeft / allowance);
   // Units in a series share a setback and access, unlike individual work bays.
   if (series) return Math.max(0, Math.min(requested, desired));
-  const bySpace = Math.round(usable / (openHall ? 34 : room ? 46 : 36)) -
-    Math.max(previous, Math.floor(existing * 0.65));
+  // A shallow bank may use only one bay of floor across four modules.
+  // Share its circulation with the next explicit activity. Keep the area,
+  // access and medium-object checks, including real clearance at each site.
+  const nominal = Math.max(previous, Math.floor(existing * 0.65));
+  const used = openHall && previous && explicitCount && zone.cover>=.15 && cost>0 && pattern!=='wall'
+    ? Math.min(nominal, Math.ceil(cost / 6)) : nominal;
+  const bySpace = Math.round(usable / (openHall ? 34 : room ? 46 : 36)) - used;
   const min =
     previous || usable <= 16 || areaLeft <= 0 ? 0 : room ? Number(!existing) : Math.min(6, Math.ceil(usable / 104));
   if (previous && !room && previous >= Math.ceil(usable / 68)) {

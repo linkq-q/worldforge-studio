@@ -38,6 +38,8 @@ interface PlacementChecks {
 }
 export interface FurnishInput {
   zone: string;
+  /** Other districts sharing this scatter's one count in compose. */
+  share?: string[];
   face?: string;
   arc?: boolean;
   along?: string;

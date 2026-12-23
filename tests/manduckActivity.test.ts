@@ -52,6 +52,17 @@ const bazaar = () => {
   ];
   return map;
 };
+
+it('meters a second activity by used floor when shallow fittings spend the nominal hall count',()=>{
+  const room=bazaar(); room.sceneMode='indoor';
+  const central={...zone,width:10,depth:15,cover:.23,target:[12,5,0] as [number,number,number]};
+  const bench:FloorBox[]=Array.from({length:4},(_,i)=>({x:3,z:i*3-5,dx:.35,dz:1.4}));
+  const table:Furnishing={assetId:'counter',role:'host',dimensions:[2,1,2]};
+  const after=(boxes:FloorBox[],explicit=true)=>stationBudget(room,central,[table],boxes,4,4,4,undefined,'island',undefined,explicit);
+  expect(after(bench)).toBeGreaterThanOrEqual(2);
+  expect(after(bench,false)).toBe(0);
+  expect(after(bench.map(b=>({...b,dx:1.75,dz:1.5})))).toBe(0);
+});
 const stall: Furnishing = { assetId: 'host', dimensions: [3, 2, 2], role: 'host' };
 it('budgets a compact companion set by its remaining footprint after a bank in a shallow room',()=>{
   const map=bazaar();

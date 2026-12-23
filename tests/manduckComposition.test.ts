@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { compositionBrief, programmeScale, floorPockets } from '../src/server/manduckComposition';
+import { compositionBrief, programmeScale, floorPockets, shareGrove } from '../src/server/manduckComposition';
 import { briefForLayout } from '../src/server/manduckBrief';
 import { parseManduckPlan } from '../src/shared/manduckPlan';
 
@@ -15,6 +15,19 @@ it('gives the designer physical envelopes before committing to an oversized hall
   expect(brief).toContain('6.1×13.4');
   expect(brief).toContain('20×9.4');
   expect(programmeScale([60,14,60],'周末交换会')).not.toContain('球网');
+});
+
+it('shares one planting budget between nominated districts and protects activity and clear areas',()=>{
+  const g={zone:'c',share:['a','b','b','none'],pattern:'grove' as const,count:9,items:['elm']};
+  const p={...plan,zones:plan.zones.map(z=>({...z,cover:.18}))};
+  const groups=shareGrove(g,p,[60,14,28],3);
+  expect(groups.map(a=>a.zone).sort()).toEqual(['a','b','c']);
+  expect(groups.reduce((n,a)=>n+a.count!,0)).toBe(9);
+  expect(groups.find(a=>a.zone==='a')!.count).toBeGreaterThan(3);
+  expect(shareGrove(g,{...p,clear:['b']},[60,14,28],2).map(a=>a.zone)).not.toContain('b');
+  expect(shareGrove(g,plan,[60,14,28],3).map(a=>a.zone)).not.toContain('a');
+  expect(shareGrove({...g,along:'stream'},p,[60,14,28],3)).toHaveLength(1);
+  expect(shareGrove(g,p,[60,14,28],1)).toEqual([g]);
 });
 it('flags a low-mass programme that occupies the middle, without moving a zone or clearing protected space',()=>{
   const src=JSON.stringify(plan);

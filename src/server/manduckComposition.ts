@@ -1,6 +1,6 @@
 import type { ManduckPlan, ManduckZone } from '../shared/manduckPlan';
 import type { Vec3 } from '../shared/protocol';
-import type { FloorBox } from './manduckFurnish';
+import type { FloorBox, FurnishInput } from './manduckFurnish';
 
 const tenth=(n:number)=>Math.round(n*10)/10;
 
@@ -22,6 +22,26 @@ export function programmeScale([w,,d]:Vec3, theme:string) {
 function coreArea(z:ManduckZone,[w,,d]:Vec3) {
   const span=(c:number,l:number,total:number)=>Math.max(0,Math.min(total/6,c+l/2)-Math.max(-total/6,c-l/2));
   return span(z.x,z.width,w)*span(z.z,z.depth,d);
+}
+
+// A request for shade can span activities without drawing a box around each
+// corner. Only split an explicit budget among the named districts. The local
+// solver can decline unsuitable sites; don't dump leftovers on the perimeter.
+export function shareGrove(g:FurnishInput,plan:ManduckPlan,size:Vec3,slots:number):FurnishInput[] {
+  if (g?.pattern!=='grove' || !Array.isArray(g.share) || !g.share.length || g.along || g.face || g.around ||
+      slots<2 || !Number.isInteger(g.count) || !g.count || g.count<2 || g.count>64) return [g];
+  const choices=[...new Set([g.zone,...g.share.slice(0,6)])].flatMap(id=>{
+    const z=plan.zones.find(a=>a.id===id);
+    if(!z || plan.clear?.includes(id) || z.cover<.1) return [];
+    const area=z.width*z.depth;
+    return [{id,weight:area+2*coreArea(z,size),n:0}];
+  });
+  if(choices.length<2 || choices[0].id!==g.zone || choices.length>slots) return [g];
+  for(let i=0;i<g.count;i++) {
+    const best=choices.reduce((a,b)=>a.weight/(a.n+.5)>=b.weight/(b.n+.5) ? a:b);
+    best.n++;
+  }
+  return choices.filter(c=>c.n).map(c=>({...g,zone:c.id,count:c.n,share:undefined}));
 }
 
 // Measure proposal pressure, not free space: the terrain and props don't exist yet.
