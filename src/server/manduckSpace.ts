@@ -166,6 +166,26 @@ export function openingsFor(space: ManduckSpace, zone: ManduckZone, lanes:{line:
   });
 }
 
+// Prefer one medium fixture near each side of a real exchange. Once its
+// own side is served, another row gets no benefit for crowding the opening.
+export function handoffScore(zone:ManduckZone, links:ReturnType<typeof openingsFor>, candidate:FloorBox,
+  occupied:FloorBox[]) {
+  let score=0;
+  for(const {edge,alongX,axis,center} of links){
+    if(edge!=='open') continue;
+    const v=alongX?'z':'x',u=alongX?'x':'z';
+    const side=Math.sign(zone[v]-axis);
+    const distance=(p:FloorBox)=>Math.hypot(Math.max(0,Math.abs(p[u]-center)-(alongX?p.dx:p.dz)),
+      Math.max(0,Math.abs(p[v]-axis)-(alongX?p.dz:p.dx)));
+    const d=distance(candidate);
+    if (d>=4 || candidate.dx*candidate.dz<.4 || (candidate[v]-axis)*side<=0) continue;
+    if(occupied.some(p=>!p.access && p.ceiling===undefined && p.dx*p.dz>=.4 &&
+        (p[v]-axis)*side>0 && distance(p)<4)) continue;
+    score=Math.max(score,Math.min(6,(4-d)*3));
+  }
+  return score;
+}
+
 /** Compare placements that already passed collision and door clearance. A tall
  * cabinet in front of a low window loses daylight. A low stool can stay there. */
 export function indoorFrontage(room:Room) {

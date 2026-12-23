@@ -3,7 +3,7 @@ import { buildModelColliderPlan } from '../src/shared/modelBounds';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
 import { createEmptyMap, type MapAsset } from '../src/shared/map';
 import type { ManduckPlan, ManduckZone } from '../src/shared/manduckPlan';
-import { compileManduckSpace, openingsFor, preserveRoomAccess, serviceTarget } from '../src/server/manduckSpace';
+import { compileManduckSpace, handoffScore, openingsFor, preserveRoomAccess, serviceTarget } from '../src/server/manduckSpace';
 import { furnishZone, type FloorBox, type Furnishing } from '../src/server/manduckFurnish';
 
 const box: Furnishing = {assetId:'case', dimensions:[2.2,2.1,.85],role:'screen'};
@@ -95,6 +95,15 @@ it('keeps the planned handoff accessible on both sides of an already touching ou
   expect(compileManduckSpace({...plan(left,right,'open'),links:[]},'outdoor').links).toEqual([]);
 });
 
+it('prefers an unserved opening to crowding a second counter on the same side',()=>{
+  const space=compileManduckSpace(plan(left,right,'open'),'indoor');
+  const handoff=openingsFor(space,left,[])[0];
+  const candidate={x:-3,z:0,dx:1,dz:1};
+  const otherSide={...candidate,x:3};
+  expect(handoffScore(left,[handoff],candidate,[otherSide])).toBeGreaterThan(0);
+  expect(handoffScore(left,[handoff],candidate,[{...candidate,z:2}])).toBe(0);
+  expect(handoffScore(left,[handoff],{...candidate,x:-10},[])).toBe(0);
+});
 it('does not join across floors, third-party clear strips, or already separated districts',()=>{
   const a={...left,x:-8}, b={...right,x:8};
   const base=plan(a,b,'open');

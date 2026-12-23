@@ -20,6 +20,23 @@ it('connects separated activity fronts to the spine without crossing an existing
     if (points.some(([x])=>x<-7)) expect(Math.abs(points[0][1]+18)).toBeGreaterThan(3);
   }
 });
+it('does not lay a second strip beside a segmented existing frontage',()=>{
+  const m=structuredClone(map);
+  const front:[number,number][]=[[-24,-16],[-17,-16],[-9,-17],[0,-17],[6,-17],[14,-16],[23,-16]];
+  m.visualSemantics.zones.push({id:'code:back',tags:['soil'],intensity:1,center:[0,-17],radius:25,
+    region:{kind:'path',points:front,width:2.4}});
+  const extra=serviceStreets(m,zones,groups,[]);
+  expect(extra.some(s=>s.points.some(([,z])=>Math.abs(z+17)<4))).toBe(false);
+  expect(extra.some(s=>s.points.some(([,z])=>z>8))).toBe(true);
+});
+it('uses the direct street as the spine even when a longer detour shares both ends',()=>{
+  const m=structuredClone(map);
+  m.visualSemantics.zones.push({id:'code:back',tags:['soil'],intensity:1,center:[-8,0],radius:28,
+    region:{kind:'path',points:[[1,-26],[-17,-22],[-17,22],[1,26]],width:2}});
+  const extra=serviceStreets(m,zones,groups,[]);
+  expect(extra.length).toBeGreaterThan(0);
+  expect(extra.every(s=>s.points.some(([x])=>x===1))).toBe(true);
+});
 it('does not invent roads in empty activities or impose another grid on an existing one',()=>{
   expect(serviceStreets(map,zones,[],[])).toEqual([]);
   expect(serviceStreets(map,zones,groups.map(g=>({...g,pattern:'grove'})),[])).toEqual([]);

@@ -44,6 +44,24 @@ it('retains independent planned ground families and tolerates unknown art direct
   for(let i=0;i<3;i++) expect(new Set(sets.map(s=>s[i])).size).toBeGreaterThan(1);
   expect(run('other').plan?.ground).toBeUndefined();
 });
+it('ends a pursuit spur at the shared street instead of doubling its width',()=>{
+  const of=lane('route:turn',[[0,16],[1,4.1],[5,1.8],[10,1.6],[17,0]]);
+  const r=run('market',[...z.slice(0,4),of]).zones.find(v=>v.id===of.id)!.region;
+  expect(r?.kind).toBe('path');
+  if(r?.kind==='path'){
+    expect(r.points.at(-1)![0]).toBeLessThan(9);
+    expect(r.points.at(-1)![1]).toBeCloseTo(0);
+    expect(r.points[0]).toEqual([0,16]);
+  }
+});
+it('terminates the paint at an intersecting street, preserving the planned endpoint in the input',()=>{
+  const main=lane('route:first',[[1,20],[1,8],[1,-2]]);
+  const cross=lane('shop',[[-16,0],[18,0]]);
+  const result=run('garden',[...z.slice(0,3),main,cross]).zones;
+  const path=result.find(p=>p.id===main.id)!.region;
+  expect(path?.kind==='path' && path.points.at(-1)).toEqual([1,0]);
+  expect(main.region?.kind==='path' && main.region.points.at(-1)).toEqual([1,-2]);
+});
 it('leaves explicit materials and protected artwork unchanged',()=>{
   const locked={...z[4],id:'code:authored',materialId:'mandala-farm-stone'};
   const {zones}=run('square',[...z,locked]);

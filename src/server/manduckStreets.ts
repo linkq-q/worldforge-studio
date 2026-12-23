@@ -25,7 +25,11 @@ export function serviceStreets(map:EditableMap,zones:ManduckZone[],groups:Furnis
   const length=(p:Street)=>p.points.slice(1).reduce((n,q,i)=>n+reach(q,p.points[i]),0);
   if(paths.filter(p=>length(p)>=Math.min(map.box.size[0],map.box.size[2])*.46).length>=3) return streets;
   const axes=paths.flatMap(p=>streetAxes(p.points,p.width));
-  const main=paths.sort((a,b)=>length(b)-length(a))[0];
+  // A winding bypass is usually longer. Prefer a broad, direct frontage
+  // with real through reach over the distance travelled around a loop.
+  const spine=(p:Street)=>Math.max(1,reach(p.points[0],p.points[p.points.length-1]))**2*
+    Math.min(4,p.width)/Math.max(1,length(p));
+  const main=paths.filter(p=>length(p)>=20).sort((a,b)=>spine(b)-spine(a))[0];
   if(!main || length(main)<20) return streets;
   // If the surfaced route and a detour already share their ends, a distinct
   // return walk can serve an entire flank without cutting three new aisles.
@@ -102,6 +106,19 @@ export function serviceStreets(map:EditableMap,zones:ManduckZone[],groups:Furnis
         const span=Math.min((end-start)*sign,run);
         if(span<8)continue;
         const p=point(t,start+sign*span);
+        // Short collinear fragments and gentle arcs together can already
+        // serve this bank. A crossing is fine; running alongside is not.
+        let shadow=0;
+        for(const r of axes) {
+          const av=r.a[1-k],bv=r.b[1-k];
+          if(Math.abs(r.b[k]-r.a[k])>Math.abs(bv-av)*.55)continue;
+          const lo=Math.max(Math.min(av,bv),Math.min(start,p[1-k]));
+          const hi=Math.min(Math.max(av,bv),Math.max(start,p[1-k]));
+          if(hi<=lo)continue;
+          const axis=r.a[k]+((lo+hi)/2-av)/(bv-av)*(r.b[k]-r.a[k]);
+          if(Math.abs(axis-t)<(width+r.width)*.5+1.65)shadow+=hi-lo;
+        }
+        if(shadow>=Math.min(span*.5,6)) continue;
         if(sign<0)pts.unshift(p);else pts.push(p);
         score+=benefit;
       }

@@ -45,6 +45,53 @@ function roundJoint(q:Point, near:Point, ends:{q:Point;near:Point}[]) {
   return [mid,control];
 }
 
+// A chase guide can spend its last few metres running down an existing
+// street. Stop its paint on that street, without cutting back the guide.
+function joinStreet(points:Point[], network:Path[], width:number) {
+  const snap=(q:Point) => {
+    let best=Infinity, hit:Point|undefined;
+    for(const path of network) for(let i=1;i<path.points.length;i++) {
+      const a=path.points[i-1],b=path.points[i],x=b[0]-a[0],z=b[1]-a[1];
+      const t=Math.min(1,Math.max(0,((q[0]-a[0])*x+(q[1]-a[1])*z)/(x*x+z*z||1)));
+      const p:Point=[a[0]+x*t,a[1]+z*t], d=distance(p,q);
+      if(d<best && d<=(width+path.width)*.5){best=d;hit=p;}
+    }
+    return hit;
+  };
+  for(let side=0;side<2;side++) {
+    points.reverse();
+    const start=snap(points[0]);
+    if (!start) continue;
+    let end=start,i=1;
+    for(;i<points.length;i++) {
+      const next=snap(points[i]);
+      if(!next || !snap([(points[i][0]+points[i-1][0])/2,(points[i][1]+points[i-1][1])/2])) break;
+      end=next;
+    }
+    if (i===points.length) {
+      // A fully shared strip follows the host centreline, never a shortcut.
+      if(distance(start,end)>.8) points.splice(0,i,...points.map(p=>snap(p)!));
+    } else if(i>1 && distance(start,end)>2.5) points.splice(0,i,end);
+  }
+  return points;
+}
+
+// Clip only paint that has already crossed another street within one
+// junction width of its end. A near miss must not move an arrival.
+function finishAtCrossing(q:Point, prev:Point, lane:Path, streets:Path[]) {
+  const x=prev[0]-q[0],z=prev[1]-q[1];
+  let best=.75;
+  for(const s of streets) if(s!==lane) for(let i=1;i<s.points.length;i++){
+    const a=s.points[i-1], b=s.points[i];
+    const dx=b[0]-a[0], dz=b[1]-a[1], det=x*dz-z*dx;
+    if(Math.abs(det)<1e-6) continue;
+    const u=a[0]-q[0],v=a[1]-q[1];
+    const t=(u*dz-v*dx)/det, w=(u*z-v*x)/det;
+    if(t>=0 && t<best && w>=0 && w<=1 && t*Math.hypot(x,z)<=Math.min(2.8,s.width))best=t;
+  }
+  return best===.75 ? q : [q[0]+best*x,q[1]+best*z] as Point;
+}
+
 // Keep a single silhouette beneath a group instead of colouring its entire
 // catchment. Only contract oversized neutral pads. Retain the centres of
 // fixtures on them, even in concave outdoor courtyards.
@@ -73,7 +120,23 @@ export function finishStreets(map:EditableMap, plan:ManduckPlan, layers:SceneVis
   const fast=plan.routes.find(r=>r.kind==='fast')?.id;
   const main=lanes.find(z=>fast && z.id==='code:route:'+fast) ??
     lanes.slice().sort((a,b)=>length(b)*b.region.width-length(a)*a.region.width)[0];
-  const ends=lanes.flatMap(({region:{points:p}})=>[
+  const rank=(l:Road)=>l===main ? 0 : plan.routes.some(r=>l.id==='code:route:'+r.id) ? 2 : 1;
+  lanes.sort((a,b)=>rank(a)-rank(b) || length(b)-length(a));
+  const painted:Path[]=[];
+  const segments=lanes.map(l=>{
+    const points=l.region.points.slice();
+    if(rank(l)===2) joinStreet(points,painted,l.region.width);
+    const region={...l.region,points};
+    painted.push(region);
+    return {...l,region};
+  });
+  for (const {region:r} of segments) {
+    const p=r.points,n=p.length;
+    if(n<3 || distance(p[0],p[n-1])<1) continue;
+    p[0]=finishAtCrossing(p[0],p[1],r,painted);
+    p[n-1]=finishAtCrossing(p[n-1],p[n-2],r,painted);
+  }
+  const ends=segments.flatMap(({region:{points:p}})=>[
     {q:p[0],near:p[1]},{q:p[p.length-1],near:p[p.length-2]}]);
   const nodes=ends.map(e=>e.q);
   const fixtures=map.objects.flatMap(o=>o.visible && !o.parentId && !o.dressing ?
@@ -88,9 +151,9 @@ export function finishStreets(map:EditableMap, plan:ManduckPlan, layers:SceneVis
   });
   // Endpoints in the same yard often form the fork or reunion. Do not
   // stencil the entire yard over those junctions. Draw a single network.
-  const streets=lanes.map((lane):SceneVisualZone=>{
-    const r=lane.region, through=lane===main;
-    const limit=through ? 3.15 : length(lane)<16 ? 1.7 : lane.id.startsWith('code:route:') ? 2.25 : 1.95;
+  const streets=segments.map((lane):SceneVisualZone=>{
+    const r=lane.region, through=lane.id===main.id;
+    const limit=length(lane)<12 ? 1.7 : through ? 3.15 : length(lane)>30 ? 2.15 : 1.9;
     const width=Math.min(r.width,limit);
     const points=ease(r.points,Math.min(.48,(r.width-width)*.5),nodes);
     if(points.length<=62) {

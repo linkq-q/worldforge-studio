@@ -7,7 +7,7 @@ import { MANDUCK_STANDING } from '../shared/manduckGameplay';
 import { footprintClass } from '../shared/assetPlacementSize';
 import { manduckWaterTest, mediumRange, type ManduckZone } from '../shared/manduckPlan';
 import type { Vec3 } from '../shared/protocol';
-import { groundPortalLine, indoorFrontage, openingsFor, preserveRoomAccess, type ManduckSpace } from './manduckSpace';
+import { groundPortalLine, handoffScore, indoorFrontage, openingsFor, preserveRoomAccess, type ManduckSpace } from './manduckSpace';
 import { groveGround, groveSites, type GroveLine, type GroveTrunk } from './manduckGrove';
 import { fieldRow, streetAxes, streetFronts, surfaceAxes, plantingRows } from './manduckActivity';
 import { islandRows, type StationRow } from './manduckIsland';
@@ -1111,7 +1111,14 @@ function solveZone(
     let staggered = false;
     let alternate = false;
     function* rows() {
-      yield* streetFronts(zone, axes, pitch, frontageDepth,false,checks?.streetPhase);
+      const first=streetFronts(zone, axes, pitch, frontageDepth,false,checks?.streetPhase);
+      if(portals.length) {
+        const order=first.map(site=>({site,value:handoffScore(zone,portals,
+          {...site,dx:frontageDepth/2,dz:frontageDepth/2},occupied)}));
+        const start=order.sort((a,b)=>b.value-a.value)[0];
+        if(start?.value) yield start.site;
+        yield* first.filter(site=>!start?.value || site!==start.site);
+      } else yield* first;
       if (street && network && checks?.limitRepeats && checks.streetPhase && output.length<limit) {
         // A corner, customer or entrance can consume one of the pitch samples.
         // Slide whole kits along this same kerb before considering a side street.
@@ -1625,7 +1632,8 @@ function solveZone(
               const score=mass + grouping + surround + rhythm + serving + (continues ? 5 : 0) + (alignWall ? 8 : 0) +
                 (service && room && Math.abs((axis ? host.z-room.position[2] : host.x-room.position[0])*service.sign+
                   d/2+room.wallThickness-(axis?room.size[2]:room.size[0])/2)<.12 ? 12 : 0) +
-                frontage(host,h) + breathing - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
+                frontage(host,h) + breathing + handoffScore(zone,portals,host,occupied)
+                - Math.abs(u)/U*.35 - Math.abs(v)/V*.55;
               proposals.push({score,commit});
               if (proposals.length>=80) break search;
             } else if (commit()) {

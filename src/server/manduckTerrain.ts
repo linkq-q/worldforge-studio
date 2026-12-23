@@ -373,7 +373,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
         const length=pts.slice(1).reduce((s,[x,y],i)=>s+Math.hypot(x-pts[i][0],y-pts[i][1]),0);
         const owner=([x,y]:[number,number])=>yards.find(p=>visualZoneWeight(p,x,y,.01)>.5);
         const a=owner(pts[0]), b=owner(pts[pts.length-1]);
-        if (a !== b && length<4*region.width && (!network || length<4)) {
+        if (a !== b && length<4*region.width && !network) {
           links.add(lane);
           if (!z.tags.includes('soil') && a?.tags.includes('paving') && b?.tags.includes('paving')) {
             lane.material='brick-paver';
