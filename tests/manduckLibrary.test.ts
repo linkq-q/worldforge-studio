@@ -18,6 +18,29 @@ import activities from '../assets/manduck/activities.json';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('uses the subject of a themed piece, not its backing, material or container, for admission',()=>{
+    const names=(text:string)=>selectSceneAssets(assets,true,text).map(a=>a.name);
+    const neutral=names('玻璃幕墙、实背木柜与红漆托盘');
+    for(const name of ['实背瓜箱堆','蜜黄实背双联蜂箱','玻璃爆谷机','红漆喜礼柜','配鞋托盘'])
+      expect(neutral).not.toContain(name);
+    expect(names('电影院的观影和放映')).toContain('观影鸭');
+    expect(names('放一台玻璃爆谷机')).toContain('玻璃爆谷机');
+  });
+  it('distinguishes activities from colour, material, and general workshop cues',()=>{
+    const pick=(prompt:string,zone:string)=>selectSceneAssets(assets,true,prompt,JSON.stringify({
+      stock:['repair','workshop','public','farm','market'],idea:'蜂蜜色木板，焦糖色调',zones:[['main',zone]]
+    })).map(a=>a.name);
+    const neutral=pick('工匠借还工具','实背编织摊台与电器检修台');
+    for(const name of ['蜂蜜装桶台','摇蜜机','木框织机','落地染布架','备用轮胎','轮胎分拣垛','千斤顶','打气筒'])
+      expect(neutral).not.toContain(name);
+    expect(neutral).toContain('青绿检修台');
+    expect(pick('蜜蜂农场','纺织工坊')).toEqual(expect.arrayContaining(['摇蜜机','木框织机']));
+    expect(pick('邮局','电器检修与充气玩偶')).not.toContain('千斤顶');
+    expect(pick('用千斤顶当展品','工位')).toContain('千斤顶');
+    expect(pick('机械展','车辆检修工位')).toEqual(expect.arrayContaining(['备用轮胎','千斤顶','青绿检修台']));
+    expect(pick('运动器械打气','单车充气点')).toContain('打气筒');
+    expect(pick('carpet business','workstation')).not.toContain('杏橙软边宠物窝');
+  });
   it('offers a measured matching divider from the architectural kit for use behind compact stations',()=>{
     const room=createEmptyMap('实验室','test',[30,10,28],'voxel','indoor',[30,10,28]);
     const selected=selectSceneAssets(assets,true,'实验室');

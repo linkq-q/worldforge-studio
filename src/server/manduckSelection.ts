@@ -23,21 +23,32 @@ const family = (a: MapAsset) => a.tags?.find((t) => t.startsWith('use-'))?.slice
 
 // A broad family is useful for finding furniture, but a purpose-built
 // machine needs evidence of the activity. Generic pieces only get a boost.
-const purposes = new Map<string, { terms: string[]; specific: boolean }>();
+const purposes = new Map<string, { matches: RegExp; specific: boolean }>();
 for (const group of activities) {
+  // Match English words, not fragments like "pet" in "carpet". A palette
+  // description such as 蜂蜜木色 is not evidence of an activity.
+  const matches=new RegExp(group.terms.map(term=>{
+    const word=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    return /^[a-z]/i.test(term) ? '\\b'+word+'\\b' : word+'(?!木?色|色调|纹理)';
+  }).join('|'),'i');
   for (const id of [...Object.keys(group.specific ?? {}), ...(group.tags ?? [])])
-    purposes.set(id, {terms: group.terms, specific: true});
+    purposes.set(id, {matches, specific: true});
   for (const id of Object.keys(group.related ?? {}))
-    purposes.set(id, {terms: group.terms, specific: false});
+    purposes.set(id, {matches, specific: false});
 }
 
+// Shape and finish can rank a generic model but cannot establish the subject
+// of a themed one. Keep short, meaningful subjects (夜诊, 双鹅, 乐席) eligible.
+const descriptors = new Set(['实背','双联','双开','开间','穿堂','条纹','阶梯','弧形','弧顶','弧幕','扇形','实心','立式',
+  '黄铜','金边','红边','玻璃','红漆','朱漆','蓝色','黄色','红白','薄荷','青绿','奶油','金黄','月牙',
+  '托盘','短椅','矮台','柜台','门架','灯窗','吊灯','壁灯','挂架','箱堆','短台','小窗','小镇']);
 function relevance(a: MapAsset, label: string, brief: string, activity = brief) {
-  const direct = affinity(label, brief);
+  const subject=a.tags?.includes('subject-specific');
+  const direct = affinity(label, subject ? activity : brief, subject);
   const purpose = purposes.get(a.id) ?? purposes.get(a.tags?.find(t=>purposes.has(t)) ?? '');
   if (!purpose || !activity.trim()) return direct;
   if (activity.includes(label) || activity.includes(a.name)) return 9;
-  const lower = activity.toLowerCase();
-  if (purpose.terms.some(term => lower.includes(term))) return Math.max(5, direct);
+  if (purpose.matches.test(activity)) return Math.max(5, direct);
   return purpose.specific ? -1 : direct;
 }
 
@@ -160,7 +171,7 @@ export function requestedStockUses(text?: string): string[] {
   return Array.isArray(input?.stock) ? input.stock.filter((v: unknown) => typeof v === 'string').slice(0, 5) : [];
 }
 
-function affinity(label: string, brief: string) {
+function affinity(label: string, brief: string, subject=false) {
   if (label.length < 2) return 0;
   if (brief.includes(label)) return 9;
   // Exact phrases only. A single character like 车 or 木 is too ambiguous.
@@ -168,12 +179,16 @@ function affinity(label: string, brief: string) {
   for (let n = 2; n <= Math.min(label.length, 5); n++) {
     let found = false;
     for (let j = 0; j + n <= label.length; j++) {
-      if (brief.includes(label.slice(j, j + n))) {
+      const token=label.slice(j, j+n);
+      if ((!subject || !descriptors.has(token)) && brief.includes(token)) {
         found = true;
         break;
       }
     }
-    if (!found) break;
+    if (!found) {
+      if (!subject) break;
+      continue;
+    }
     best = n;
   }
   return best;
@@ -185,7 +200,7 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
   const brief = intent + ' ' + (design ?? '');
   const plan = readManduckBrief(design);
   const zones = Array.isArray(plan?.zones) ? plan.zones.map((zone:unknown) => Array.isArray(zone) ? zone[1] : '') : [];
-  const activity = plan ? [intent, plan.idea, ...zones].join(' ') : brief;
+  const activity = plan ? [intent, plan.idea, typeof plan.layout==='string' ? plan.layout : '', ...zones].join(' ') : brief;
   const ranked = assets
     .flatMap((a) => {
       if (!sceneEntry(a) || assetKit(a)) return [];
@@ -203,9 +218,15 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
         (!indoor && (tags.includes('place-wall') || insideBuilding(a)))
       )
         return [];
-      const label = entrance || windowInsert ? a.name : title(a),
-        match = relevance(a, label, brief, activity),
-        k = choices.indexOf(group);
+      const label = entrance || windowInsert ? a.name : title(a);
+      const k = choices.indexOf(group);
+      let match = relevance(a, label, brief, activity);
+      // A fixture in the requested family can still be chosen by finish or
+      // mounting type. Keep it below actual subject and activity matches.
+      if (match===0 && k>=0 && tags.includes('lamp') && tags.includes('subject-specific')) {
+        if (tags.includes('wall-mounted') && activity.includes('壁灯')) match=2;
+        else if (k===0 && affinity(label,activity)>0) match=1;
+      }
       if (match < 0) return [];
       // A venue tag alone is too broad for a named act or other unique subject.
       if (tags.includes('subject-specific') && !match) return [];
