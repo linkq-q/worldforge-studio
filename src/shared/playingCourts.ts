@@ -1,8 +1,9 @@
-import { sampleTerrainHeight,type EditableMap } from './map';
+import { getMapAssetLocalBounds, sampleTerrainHeight,type EditableMap } from './map';
 import { roomContainsPoint } from './roomOutline';
 
 export type CourtSport = 'badminton'|'volleyball'|'basketball'|'football';
-export function courtSport(name:string,description:string,brief:string): CourtSport|undefined {
+export function courtSport(alias:string,description:string,brief:string,assetName=''): CourtSport|undefined {
+  const name=assetName+' '+alias;
   if (/球网袋|网袋|玩具|奖杯|纪念|迷你|收纳|挂画|toy|miniature/i.test(name)) return;
   if (/篮球架|篮板架|篮球框|篮球筐|篮球柱|basketball (?:stand|hoop)/i.test(name)) return 'basketball';
   if (/足球门|足球球门|soccer goal|football goal/i.test(name)) return 'football';
@@ -41,7 +42,12 @@ export function playingCourts(map:EditableMap) {
       x+=opposed.u/2;z+=opposed.v/2;yaw=Math.atan2(opposed.u,opposed.v);
       length=opposed.span; width=length*(sport==='basketball'?15/28:.63);
     } else {
-      const [a,,b]=t.size;
+      // Unscaled assets use unit size. With explicit dimensions both size
+      // and the normalizing scale are present. Match the renderer in both.
+      const asset=map.assets?.find(a=>a.id===o.assetId);
+      const bounds=asset && getMapAssetLocalBounds(asset);
+      const span=(i:0|2)=>bounds ? (bounds.max[i]-bounds.min[i])*Math.abs(t.scale[i]*t.size[i]) : t.size[i];
+      const a=span(0),b=span(2);
       if (Math.max(a,b)<4 || Math.min(a,b)>2) continue;
       if (b>a) yaw+=Math.PI/2;
       width=sport==='volleyball'?9:6.1;

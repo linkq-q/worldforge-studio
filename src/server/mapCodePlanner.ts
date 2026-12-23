@@ -5798,7 +5798,7 @@ function executeMapCodePlanInternal(
     if (isManduckDraft && !map.objects.length && !options.preserveFinishes && !placement.attachment &&
         !/不画线|无标线|不要标线|no (?:court )?(?:lines|markings)/i.test(options.manduckIntent!)) {
       const source=placement.assetId ? assetById.get(placement.assetId) : undefined;
-      const sport=courtSport(object.name ?? source?.name ?? '',source?.prompt ?? '',map.name+' '+options.manduckIntent);
+      const sport=courtSport(object.name ?? '',source?.prompt ?? '',map.name+' '+options.manduckIntent,source?.name);
       if (sport) object.courtSport=sport;
     }
     objectOperations.push(operation);

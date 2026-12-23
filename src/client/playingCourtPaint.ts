@@ -47,7 +47,8 @@ export function playingCourtPaint({x,y,z,yaw,sport,width,length}:PlayingCourt) {
   const texture=new THREE.CanvasTexture(canvas);
   texture.colorSpace=THREE.SRGBColorSpace;
   texture.anisotropy=8;
-  const material=new THREE.MeshStandardMaterial({map:texture,roughness:.84,transparent:true,opacity:.88,depthWrite:false});
+  const material=new THREE.MeshStandardMaterial({map:texture,roughness:.84,transparent:true,opacity:.88,depthWrite:false,
+    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-3});
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width,length),material);
   mesh.name='court:'+sport;
   mesh.rotation.order='YXZ';mesh.rotation.set(-Math.PI/2,yaw,0);

@@ -944,7 +944,7 @@ function solveZone(
     // trees. Production stands and explicit avenues keep their own cadence.
     const managed=/采摘|种植|果林|果园|苗圃|林地|树丛|森林|密林|树林|种苗|林场|orchard|forest|nursery|plantation/i.test(zone.name);
     const local=occupied.filter(b=>b.crown && Math.abs(b.x-zone.x)<width/2 && Math.abs(b.z-zone.z)<depth/2);
-    const shadeLimit=scatter && !managed && items.every(i=>i.repeatable && i.dimensions[1]>=2)
+    const shadeLimit=!managed && items.every(i=>i.repeatable && i.dimensions[1]>=2)
       ? Math.min(limit,Math.max(0,Math.ceil(width*depth/62)-local.length)) : limit;
     if(shadeLimit<limit) notes.push('同一片散植区已有树冠计入遮荫密度，保留活动空间');
     const surfaces=map.visualSemantics.zones.filter(z=>z.region && z.intensity>.4 &&
@@ -963,6 +963,15 @@ function solveZone(
       for(const b of occupied) if (b.crown) nearest=Math.min(nearest,Math.hypot(p.x-b.x,p.z-b.z));
       return Math.min(score,6)*.6 + Math.min(edge,12)*.42 + nearest*.62 + (open.has(p)?7:0);
     };
+    // Keep the authored path's rhythm. Within a pocket, prefer the bank
+    // that faces inwards and is not already backed by a wall of foliage.
+    if (!scatter && !managed) {
+      for (const p of candidates) {
+        const edge=Math.min(map.box.size[0]/2-Math.abs(p.x),map.box.size[2]/2-Math.abs(p.z));
+        p.rank+=Math.max(0,8-edge)*.65;
+      }
+      candidates.sort((a,b)=>a.rank-b.rank);
+    }
     let placed=-1;
     while (candidates.length && output.length<shadeLimit) {
       if (scatter && placed!==output.length) {

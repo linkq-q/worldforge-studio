@@ -21,6 +21,17 @@ it('uses actual net position and heading, supports practice pairs without guessi
   m.objects=[net(1,0,'')];
   expect(playingCourts(m)).toEqual([]);
 });
+it('keeps the fixture identity and true span when a script renames a net and uses model units',()=>{
+  expect(courtSport('西练习网','','球馆','羽毛球网')).toBe('badminton');
+  const m=createEmptyMap('训练','aa',size,'voxel','indoor',size);
+  const o=net(0,0,'badminton',0);
+  o.assetId='net';
+  o.transform.size=[1,1,1];
+  o.transform.scale=[.5,1,1];
+  m.assets=[{id:'net',modelJson:{type:'lowpoly',format:2,nodes:[{id:'post',transform:{pos:[0,1,0]},mesh:{type:'box',params:{width:12.5,height:2,depth:.4}}}]}} as unknown as typeof m.assets[number]];
+  m.objects=[o];
+  expect(playingCourts(m)[0]?.width).toBeCloseTo(6.1);
+});
 it('requires opposed hoops and respects existing line work',()=>{
   const m=createEmptyMap('活动','aa',size,'voxel','indoor',size);
   m.objects=[net(-12,0,'basketball'),net(12,0,'basketball')];
