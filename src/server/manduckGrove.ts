@@ -188,10 +188,13 @@ export function groveLine(
   if (lines.length === 1) return lines[0];
 }
 
-export function grovePlant(name: string, tags: string[]): 'tree' | 'other' | undefined {
+export function grovePlant(name: string, tags: string[], family?:string): 'tree' | 'other' | undefined {
   if (/(?:柜|家具|操作台|桌|椅|木材堆|托盘|花盆|商品|车|篱笆|招牌|工具|玩具|bench|crate|cart|plank|table)/i.test(name))
     return;
-  const words = name + ' ' + tags.join(' ');
+  // The family key is available even before a new model exists. Use its
+  // final noun only. A "tree-sign" is a sign, not a tree.
+  const noun=family?.split(/[-_\s]+/).pop();
+  const words = name + ' ' + tags.join(' ')+' '+(noun??'');
   if (
     /(?:树|云杉|桦木|松木林|雪松|青松|松柏|矮松|冷杉|松林|针叶林|\btree\b|\bpine\b|fir tree|spruce|birch)/i.test(words)
   )

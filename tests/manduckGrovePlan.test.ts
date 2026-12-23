@@ -4,6 +4,14 @@ import { applyMapOperations } from '../src/shared/mapOperations';
 import { executeMapCodePlan } from '../src/server/mapCodePlanner';
 import { createManduckPistes } from '../src/server/manduckTerrainSki';
 import { crossesFloorBox } from '../src/server/manduckFurnish';
+import { grovePlant } from '../src/server/manduckGrove';
+
+it('reads a generated family key when the name and role alone cannot identify a tree',()=>{
+  expect(grovePlant('庭院常青', ['role-anchor'], 'garden_tree')).toBe('tree');
+  expect(grovePlant('室外遮荫', ['role-anchor'], 'shade-tree')).toBe('tree');
+  expect(grovePlant('室外长椅', ['role-anchor'], 'tree-bench')).toBeUndefined();
+  expect(grovePlant('林荫指引', [], 'tree-sign')).toBeUndefined();
+});
 
 const levelDesign = JSON.stringify({
   idea: '两坡夹松带',

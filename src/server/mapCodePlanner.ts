@@ -4102,8 +4102,11 @@ function executeMapCodePlanInternal(
       // Up to six activity zones may each need separate working sets.
       const limit = isManduckDraft ? Math.max(0,Math.min(24,MAX_SPATIAL_QUERIES-spatialQueryCount)) : 10;
       const requested=groups.slice(0,limit);
+      // The model's 24-group allowance and the shared query ceiling are
+      // separate. A late tree request can share six existing districts.
+      const slots=Math.min(MAX_SPATIAL_QUERIES-spatialQueryCount,limit+5);
       const batch=isManduckDraft && !indoorRoom && spatialPlan
-        ? activityOrder(requested,spatialPlan,map.box.size,limit) : requested;
+        ? activityOrder(requested,spatialPlan,map.box.size,slots) : requested;
       if (isManduckDraft && !indoorRoom && spatialPlan && !map.objects.length && !options.preserveFinishes &&
           !options.preserveHeading && !spatialPlan.clear?.length &&
           !/只留一条|只有一条|单一路|单一主路|无支路|无路|不铺路|single (road|path)/i.test(options.manduckIntent!) &&
@@ -4227,7 +4230,7 @@ function executeMapCodePlanInternal(
         // of a counter in another. A loose list cannot claim that cabinet.
         const sharedPartner = reusable && input.series===true && sharedSeries.has(assetId) &&
           !!selected && !!hosts?.includes(selected);
-        const plant = natural ? grovePlant(label,tags) : undefined;
+        const plant = natural ? grovePlant(label,tags,source?.key) : undefined;
         const sharedPlant=plant==='tree' && !rare && asset?.libraryMetadata?.repeatable!==false;
         if (owner && owner!==zone.id && !sharedPlant && !sharedPartner && !(series && input.series===true && sharedSeries.has(assetId))) return [];
         const cap = asset?.libraryMetadata?.repeatable === false ? 1 : rare || (owner && !serial && !series && !sharedPartner && !sharedPlant) ? 2 : undefined;

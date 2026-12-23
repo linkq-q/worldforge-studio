@@ -43,6 +43,8 @@ it('reserves interior shade between primary and secondary groups without interru
   const b=activityOrder(input,p,[60,14,60],10);
   expect(b.map(v=>v.items![0])).toEqual(['work','shade','rest','sign','shade']);
   expect(activityOrder(input,p,[60,14,60],4)).toEqual(input);
+  const full=[...Array.from({length:20},()=>group('side','extra')),...input];
+  expect(activityOrder(full,p,[60,14,60],29).filter(s=>s.pattern==='grove')).toHaveLength(2);
   expect(input[1].items).toEqual(['rest']);
   const fixed={...input[1],face:'main'};
   expect(activityOrder([input[0],fixed,g],p,[60,14,60],10)[1]).toBe(fixed);
