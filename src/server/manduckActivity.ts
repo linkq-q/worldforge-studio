@@ -1,4 +1,4 @@
-import { manduckWaterTest, type ManduckZone } from '../shared/manduckPlan';
+import { manduckWaterTest, mediumRange, type ManduckZone } from '../shared/manduckPlan';
 import { footprintClass } from '../shared/assetPlacementSize';
 import { pointInPolygon } from '../shared/mapLayout';
 import type { EditableMap } from '../shared/map';
@@ -155,6 +155,20 @@ export function stationBudget(
     usage.set(key,Math.max(usage.get(key) ?? 0, Math.min(room ? 30 : protectedSurface ? 15 : 19, planBounds(zone,b))));
   }
   const cost = [...usage.values()].reduce((a,b)=>a+b,0);
+  // A second, compact set shares the bank's circulation. Charging each
+  // earlier module a full independent bay can exhaust the count even when
+  // the plan and the actual floor both have room for the set.
+  if (room && !decks && !openHall && explicitCount && previous && !row && !focus && pattern==='island' &&
+      existing>=mediumRange(zone.target[1]).mediumMax && candidates.every(c=>!c.backing && !c.portalOnly)) {
+    const area=(c:Furnishing)=>c.dimensions[0]*c.dimensions[2];
+    const small=candidates.filter(c=>area(c)<4);
+    const pairs=small.filter(c=>!c.companion).flatMap(f=>small
+      .filter(c=>c.companion && c.hosts?.includes(f.assetId)).map(c=>area(f)+area(c)));
+    if (pairs.length) {
+      const free=usable*Math.min(.22,zone.cover)-cost;
+      return Math.max(0,Math.min(requested,Math.floor(zone.target[0]/2),Math.floor(free/Math.max(3.8,...pairs))));
+    }
+  }
   const areaLeft = usable * maxCover - cost;
   if (bank || fitted) {
     const area = Math.max(...candidates.map(s=>s.dimensions[0]*s.dimensions[2]));

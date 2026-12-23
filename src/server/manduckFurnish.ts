@@ -445,7 +445,17 @@ function solveZone(
     return fixture && h>=.55 && Math.min(w,d)>=.45 && w*d>=.65 && w*d<4;
   }) : [];
   items.push(...smallKit);
-  const compactRow = (shallowRow || !!smallKit.length) && items.length > 0;
+  // A bank may have spent the medium allowance without using any small
+  // stations. Only try the compact fronts with their own assigned partners.
+  const pairedSmall = plannedRoom && checks?.explicitCount && !decks && !around && !measuredRun &&
+    pattern==='island' && existing>0 && existing>=mediumCap && zone.target[0]>=2
+    ? [...items,...stations].filter(f=>f.dimensions[0]*f.dimensions[2]<4 &&
+        sides.some(s=>s.hosts?.includes(f.assetId) && (s.remaining??1)>0)) : [];
+  if (pairedSmall.length) {
+    items=pairedSmall;
+    stations.length=0;
+  }
+  const compactRow = (shallowRow || !!smallKit.length || !!pairedSmall.length) && items.length > 0;
   const ordinary = measuredRun ? requested : seatGroup ? Math.floor(zone.target[0]/2) :
     compactRow ? zone.target[0] : Math.max(0,mediumCap - existing);
   // A series can mix narrow and wide units. Each row spends only its own
@@ -456,7 +466,7 @@ function solveZone(
     if (requested > 0) report?.(zone.name + (compactRow ? ' 未规划小件位置，未追加浅柜。' : ' 已达中型物件上限，未追加主件。'));
     return output;
   }
-  const notes:string[] = compactRow && !measuredRun ? [smallKit.length ? '使用原尺寸小型设施组，未计入中型' : '无中型候选，使用原尺寸浅柜或操作台，未计入中型'] : [];
+  const notes:string[] = compactRow && !measuredRun ? [smallKit.length || pairedSmall.length ? '使用原尺寸小型设施组，未计入中型' : '无中型候选，使用原尺寸浅柜或操作台，未计入中型'] : [];
   if (!items.length && dedicatedPattern) {
     // Narrow upright cabinets often occupy less than 4 square metres. Report true area.
     items = fronts.filter(({dimensions:[w,h,d]}) => w*d >= .75 && w*d < 4 && h >= .55);
@@ -1371,13 +1381,13 @@ function solveZone(
                 !(s.item.role==='seat' && (item.role==='seat' || fronts.some(f=>f.assetId===s.item.assetId)))).slice(0,sideCount);
             let slots = slotsAt(alongside || seatGroup && d>w ? yaw+Math.PI/2 : yaw);
             if (!slots.length && reserve===undefined && (!island || plannedRoom || directed || item===lowSet)) slots = slotsAt(yaw+Math.PI/2);
-            if ((seatGroup || item===lowSet) && !slots.length) continue;
+            if ((seatGroup || item===lowSet || pairedSmall.length) && !slots.length) continue;
             const paired = item.series && sides.some(c=>c.role==='seat' && c.hosts?.includes(item.assetId));
             if (paired && !slots.some(c=>c.item.role==='seat')) continue;
             const bodies = shelf ? [host,shelf.box] : [host];
             const commit=()=>{
               if (!admit([...bodies,...slots.map(s=>s.box)],approaches)) {
-                if (paired || seatGroup || item===lowSet || !slots.length || !admit(bodies,approaches)) return false;
+                if (paired || seatGroup || item===lowSet || pairedSmall.length || !slots.length || !admit(bodies,approaches)) return false;
                 slots.length=0;
               }
               add(item,host,yaw);

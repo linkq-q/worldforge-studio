@@ -135,15 +135,21 @@ it('fits a shallow waiting row against a solid wall when a centre route leaves a
   const levelDesign=JSON.stringify({idea:'候车',zones:[
     ['a','等候',[0,11.08,28,6.16],0,[17,3,0],20],['b','出发',[0,0,28,16],0,[9,0,0],3]],
     watch:[0,0,0],routes:[['one','fast','a','b'],['two','hide','b','a']]});
-  const assets=[unit('bank','三人长椅',3.8,1.4,1.754,['role-seat','carry-seat','repeatable'])];
+  const assets=[unit('bank','三人长椅',3.8,1.4,1.754,['role-seat','carry-seat','repeatable']),
+    unit('cart','小推车',1.95,1.65,1.12,['role-screen']),unit('helper','工作人员',1.12,1.72,.98,['role-screen'])];
   const {operations}=executeMapCodePlan(`function plan(api){
     api.route({id:'hall',points:[[-15,11.08],[15,11.08]],width:2.1,surface:'none'});
-    api.compose([{zone:'a',pattern:'aisle',face:'b',series:true,signature:'bank',items:['bank'],count:4}])
+    api.compose([{zone:'a',pattern:'aisle',face:'b',series:true,signature:'bank',items:['bank'],count:4},
+      {zone:'a',pattern:'island',sets:[{host:'cart',companions:['helper']}],count:3}])
   }`,m,assets,{scope:'scene',promptMode:'main',legacyApis:false,requestMode:'generate',
     manduckIntent:'等候厅',levelDesign,spatialPolicy:'diagnose'});
   const seats=applyMapOperations({...m,assets},operations).objects.filter(o=>o.assetId==='bank');
   expect(seats.length).toBeGreaterThanOrEqual(3);
   for(const s of seats) expect(s.transform.position[2]-.877).toBeGreaterThanOrEqual(12.13);
+  const placed=applyMapOperations({...m,assets},operations).objects;
+  const carts=placed.filter(o=>o.assetId==='cart');
+  expect(carts.length).toBeGreaterThan(0);
+  expect(placed.filter(o=>o.assetId==='helper')).toHaveLength(carts.length);
 });
 
 it('keeps a real walk behind free rows while fitted units stay at the wall',()=>{

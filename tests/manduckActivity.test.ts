@@ -48,6 +48,18 @@ const bazaar = () => {
   return map;
 };
 const stall: Furnishing = { assetId: 'host', dimensions: [3, 2, 2], role: 'host' };
+it('budgets a compact companion set by its remaining footprint after a bank in a shallow room',()=>{
+  const map=bazaar();
+  map.sceneMode='indoor';
+  const bay={...zone,width:28,depth:6.16,cover:.2,target:[10,3,0] as [number,number,number]};
+  const fronts:FloorBox[]=[-10,-5,5,10].map(x=>({x,z:1.9,dx:1.8,dz:.95}));
+  const pair:Furnishing[]=[{...stall,dimensions:[1.6,1,.85]},
+    {assetId:'visitor',dimensions:[1,1.7,1],companion:true,hosts:['host']}];
+  const budget=(boxes:FloorBox[],explicit=true)=>stationBudget(map,bay,pair,boxes,3,4,4,undefined,'island',undefined,explicit);
+  expect(budget(fronts)).toBeGreaterThan(0);
+  expect(budget(fronts,false)).toBe(0);
+  expect(budget([...fronts,{x:0,z:-1,dx:5,dz:1}])).toBe(0);
+});
 it('charges additional distinct workstations by actual area when small fixtures exhaust the rough count', () => {
   const area={...zone,width:30,depth:20};
   const more=(stock:Furnishing[],n=4,used:FloorBox[]=[],explicit=true)=>
