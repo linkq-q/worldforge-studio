@@ -185,7 +185,7 @@ function sharedApron(pads:SceneVisualZone[], color:string):SceneVisualZone|undef
         [0,1,2].every(dj=>empty.has((i-di)*nz+j-dj)))) return;
   }
   return {id:'manduck:shared-apron',center:[(x0+x1)/2,(z0+z1)/2],radius:Math.hypot(x1-x0,z1-z0)/2,
-    tags:['paving'],material:'brick-paver',coating:color,intensity:1,
+    tags:['paving'],material:'asphalt',coating:color,intensity:1,
     region:{kind:'polygon',points:[[x0,z0],[x1,z0],[x1,z1],[x0,z1]]}};
 }
 
@@ -274,7 +274,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone) {
         inner.points.some(([a,b])=>Math.hypot(x-a,y-b)<=3.5));
       const background=enclosed.length>0 || z.tags.includes('soil') || split && !side(z);
       const coating=frames ? rim : background ? ground : secondary;
-      return {...z,material:frames?'asphalt':'brick-paver',coating,tags:z.tags.map(t=>t==='soil'?'paving':t)};
+      return {...z,material:'asphalt',coating,tags:z.tags.map(t=>t==='soil'?'paving':t)};
     }
     const tidy = flat && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
     const paved = (joined || mixed) && hard.includes(z) && (!split || side(z)) || z === centre;

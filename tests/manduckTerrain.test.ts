@@ -331,6 +331,7 @@ it('ties a marked floor, its surround and adjoining aprons together without fill
   const zones=run(), get=(id:string)=>zones.find(z=>z.id===id)!;
   const bed=get('manduck:shared-apron');
   expect(bed.coating).toBeTruthy();
+  expect(zones.filter(z=>z.coating).every(z=>z.material==='asphalt')).toBe(true);
   expect(bed.marking).toBeUndefined();
   expect(get(a.id).coating).toBe(bed.coating);
   expect(get(b.id).coating).toBe(bed.coating);

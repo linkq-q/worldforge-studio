@@ -3620,19 +3620,24 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
     let pattern=patterns.get(key);
     if (!pattern && zone.coating) {
       pattern=channel==='roughness' ? '#dbdbdb' : channel==='bump' ? '#808080' : zone.coating;
-      if (zone.material==='brick-paver' && channel!=='roughness') {
-        // Shared world origin keeps quiet expansion joints continuous across pads.
+      if (channel!=='roughness') {
+        // A seamless matte coat. The same fine aggregate drives bump and
+        // albedo, independently of the outline and underlying slab boundaries.
         const cell=document.createElement('canvas');
-        cell.width=cell.height=128;
+        cell.width=cell.height=256;
         const c=cell.getContext('2d');
         if (c) {
           c.fillStyle=pattern;
-          c.fillRect(0,0,128,128);
-          c.fillStyle=channel ? '#444' : 'rgba(12,50,58,.13)';
-          c.fillRect(0,0,128,1.6);
-          c.fillRect(0,0,1.6,128);
+          c.fillRect(0,0,256,256);
+          const grain=seededRandom(197);
+          const pixels=c.getImageData(0,0,256,256);
+          for (let i=0;i<pixels.data.length;i+=4) {
+            const delta=(grain()+grain()-1)*(channel ? 95 : 13);
+            for(let j=0;j<3;j++) pixels.data[i+j]+=delta;
+          }
+          c.putImageData(pixels,0,0);
           const repeat=brush.createPattern(cell,'repeat');
-          repeat?.setTransform(new DOMMatrix().scale(px[0]*2/128,px[1]*2/128));
+          repeat?.setTransform(new DOMMatrix().scale(px[0]*6/256,px[1]*6/256));
           pattern=repeat??pattern;
         }
       }
