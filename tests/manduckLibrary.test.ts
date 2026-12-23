@@ -32,7 +32,10 @@ describe('read-only scene library', () => {
       expect(a.colliderPlan.boxes.length).toBeGreaterThan(0);
       expect(a.modelJson).toBeTruthy();
       expect(a.libraryMetadata?.enabled).toBe(true);
-      expect(selectSceneAssets(assets,a.tags?.includes('interior')??false,a.name).some(b=>b.id===a.id),a.name).toBe(true);
+      const room = a.tags?.some(t=>['interior','place-wall','place-ceiling'].includes(t)) ?? false;
+      expect(selectSceneAssets(assets,room,a.name).some(b=>b.id===a.id),a.name).toBe(true);
+      if (a.tags?.includes('place-wall'))
+        expect(selectSceneAssets(assets,false,a.name).some(b=>b.id===a.id),a.name).toBe(false);
     }
   });
   it('shows relevant measured furniture before generic props, leaving the complete palette for layout',()=>{
