@@ -301,6 +301,10 @@ export function isConnectionFailure(error: unknown): boolean {
   if (cause instanceof AggregateError) return cause.errors.length > 0 && cause.errors.every(isConnectionFailure);
   if (!cause || typeof cause !== 'object' || !('code' in cause)) return false;
   return connectCodes.has(String(cause.code)) ||
+    // Node emits this specific reset before a TLS socket can send HTTP.
+    // Other resets can happen after a billable request was accepted.
+    (cause.code === 'ECONNRESET' && 'message' in cause &&
+      cause.message === 'Client network socket disconnected before secure TLS connection was established') ||
     (cause.code === 'ETIMEDOUT' && 'syscall' in cause && cause.syscall === 'connect');
 }
 

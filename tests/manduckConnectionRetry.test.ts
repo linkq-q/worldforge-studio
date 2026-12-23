@@ -15,6 +15,16 @@ const interrupted = () => new Response(new ReadableStream({
 }),{headers:{'content-type':'text/event-stream'}});
 
 afterEach(()=>vi.unstubAllGlobals());
+it('allows a retry only for an explicit reset before the TLS handshake',async()=>{
+  const failure = new TypeError('fetch failed',{cause:Object.assign(
+    new Error('Client network socket disconnected before secure TLS connection was established'),
+    {code:'ECONNRESET'})});
+  expect(isConnectionFailure(failure)).toBe(true);
+  expect(isConnectionFailure(new TypeError('fetch failed',{cause:Object.assign(new Error('socket hang up'),{code:'ECONNRESET'})}))).toBe(false);
+  const send=vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce(Response.json({ok:true,content:'ok'}));
+  await expect(chat(send)).resolves.toBe('ok');
+  expect(send).toHaveBeenCalledTimes(2);
+});
 it('recognizes connect errors, never an unknown reset, response stream, cancellation or HTTP message',()=>{
   expect(isConnectionFailure(refused())).toBe(true);
   expect(isConnectionFailure(Object.assign(new Error('DNS'),{code:'EAI_AGAIN'}))).toBe(true);
