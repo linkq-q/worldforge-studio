@@ -331,9 +331,14 @@ function solveZone(
       sides.some(side => side.role !== 'seat' && side.role !== 'detail' &&
         (side.remaining ?? 1) > 0 && compatible(side,lead.assetId));
   };
+  // An explicitly paired back and seat are a self-contained station. A
+  // loose chair or an unrelated screen does not establish a working row.
+  const fittedSeat = (lead:Furnishing) => checks?.cadence && checks.explicitCount &&
+    pattern==='aisle' && lead.role==='seat' && lead.series && lead.signature &&
+    shelves.some(s=>s.hosts?.includes(lead.assetId) && (s.remaining??1)>0);
   fronts.push(...valid.filter(c => !c.backing && !c.companion && !c.portalOnly && c.role === 'seat' && (
     facingSeats && (c.dimensions[0] >= 1.6 || c.series && c.signature && plannedRoom) ||
-    independentSeat(c) || checks?.cadence && c.series && c.signature && pattern === 'island'
+    independentSeat(c) || fittedSeat(c) || checks?.cadence && c.series && c.signature && pattern === 'island'
   )));
   let items = fronts.filter(({ dimensions:[w,,d] }) => footprintClass(w,d) === 'medium');
   // An explicitly budgeted large station must not be silently filtered out
@@ -355,8 +360,10 @@ function solveZone(
   if (shallowRow) {
     // A run of upright cabinets or work surfaces can form a usable edge even if
     // each unit has a small footprint. Loose props must not qualify by area alone.
-    items = fronts.filter(({ dimensions: [w, h, d], role, signature, series }) => {
+    items = fronts.filter(item => {
+      const {dimensions:[w,h,d], role, signature, series}=item;
       const frontage = Math.max(w, d), thickness = Math.min(w, d);
+      if (fittedSeat(item)) return h>=.55 && thickness>=.55 && w*d>=.6 && w*d<4;
       if (w * d < 1 || w * d >= 4 || frontage < 1.5 || thickness < .4) return false;
       // A wide, torso-high screen can define a row just as well as a tall
       // cabinet. Keep the stricter rule for loose props and inferred rows.

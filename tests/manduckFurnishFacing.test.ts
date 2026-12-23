@@ -13,6 +13,18 @@ const seat: Furnishing = {assetId:'seat',companion:true,role:'seat',hosts:['coun
 const back: Furnishing = {assetId:'locker',backing:true,role:'screen',hosts:['counter'],dimensions:[2.6,2,.8]};
 type Point = [number,number];
 
+it('admits compact seats as independently equipped stations only for an explicit row',()=>{
+  const m=createEmptyMap('庭院','test',[36,8,26],'voxel','outdoor');
+  const space=compileManduckSpace({idea:'工位',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},m.sceneMode);
+  const station:Furnishing={assetId:'counter',role:'seat',series:true,signature:true,dimensions:[.86,.99,1.19]};
+  const run=(lead:Furnishing,extras:Furnishing[])=>furnishZone(m,zone,[lead,...extras],[],'aisle',4,0,[-16,0],0,undefined,undefined,
+    {explicitCount:true,space,physical:[],limitRepeats:true,cadence:true}).filter(o=>o.assetId===lead.assetId);
+  expect(run(station,[back])).toHaveLength(4);
+  expect(run(station,[])).toHaveLength(0);
+  expect(run(station,[{...back,hosts:['other']}])).toHaveLength(0);
+  expect(run({...station,series:false},[back])).toHaveLength(0);
+});
+
 it('keeps an explicitly scheduled run of broad low screens at the measured size',()=>{
   const m=createEmptyMap('户外设施','test',[36,8,26],'voxel','outdoor');
   const space=compileManduckSpace({idea:'寄存',zones:[zone],routes:[],watch:[-17,0,0],ignoredRoutes:[]},m.sceneMode);
