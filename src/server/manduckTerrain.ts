@@ -269,7 +269,6 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
     return false;
   }));
   const striped=coats.size>0;
-  if (!striped && hasSportSurface(request)) return;
   const work = (z:SceneVisualZone) => z.id.startsWith('code:') && z.region && z.intensity >= .75 && !stripe(z) &&
     !Object.values(z.locks ?? {}).some(Boolean) && !z.tags.includes('sand') && !z.tags.includes('snow') && (z.tags.includes('paving') || z.tags.includes('soil')) &&
     (!z.materialId || neutral.has(z.materialId)) && z.material !== 'asphalt' && z.material !== 'mud';
@@ -278,6 +277,12 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
   // Earth can connect scattered yards. Once most of the site is paved,
   // preserve a quieter second surface so the street is still legible.
   const pads = patches.filter(z => z.region?.kind === 'polygon');
+  // Equipment alone does not imply a riding surface on a flat site with
+  // planned streets. Keep runs, venues and shaped terrain untouched.
+  if (!striped && hasSportSurface(request)) {
+    const streets=flat && plan?.ground && pads.length>=2 && patches.some(z=>z.region?.kind==='path');
+    if (!streets || /赛|运动|公园|滑道|滑行|雪橇|速降|跑酷|训练|坡|碗池|泵道|骑行道|轮滑场|滑板场|track|park|course|bowl|race|downhill/i.test(request)) return;
+  }
   const hard = pads.filter(z => z.tags.includes('paving'));
   const joined = coversMost(map,hard,true) && (hard.length > 1 || patches.some(z => z.region?.kind === 'path'));
   // Distinguish hard activity pads from the circulation apron even if

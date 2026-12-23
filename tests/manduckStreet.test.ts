@@ -15,15 +15,22 @@ const lane=(id:string,points:[number,number][]):SceneVisualZone=>({
 const z=[pad('left',-17),pad('middle',0),pad('right',17),
   lane('route:first',[[-17,0],[17,0]]),lane('turn',[[-17,0],[-14,14],[0,15],[17,0]]),
   lane('cross',[[0,-18],[0,19]])];
-function run(ground:string,zones=z){
+function run(ground:string,zones=z,theme='交流广场'){
   const map=createEmptyMap('试验','test',[60,16,60]);
   map.visualSemantics.zones=structuredClone(zones);
   const plan=parseManduckPlan(JSON.stringify({ground,idea:'test',watch:[0,0,0],
     zones:['a','b','c'].map((name,i)=>[name,name,[17*i-17,0,16,20],0,[5,4,1],25]),
     routes:[['first','fast','a','c',['b']],['turn','hide','a','c',[]]]}));
   expect(plan).toBeDefined();
-  return {plan,zones:applyMapOperations(map,manduckGroundBase(map,'',[],'交流广场',undefined,plan)).visualSemantics.zones};
+  return {plan,zones:applyMapOperations(map,manduckGroundBase(map,'',[],theme,undefined,plan)).visualSemantics.zones};
 }
+it('keeps the planned street finish when a flat district mentions equipment, without resurfacing runs',()=>{
+  const surface=(theme:string)=>run('square',z,theme).zones.find(p=>p.id===z[3].id)?.materialId;
+  expect(surface('自行车驿站，维修、洗车与集合')).toBe('room-floor-onyx');
+  expect(surface('山地自行车赛')).toBeUndefined();
+  expect(surface('轮滑赛道')).toBeUndefined();
+  expect(surface('街头滑板公园')).toBeUndefined();
+});
 it('retains a shared fork inside the yards and makes through paths legible even without interior vertices',()=>{
   const {zones}=run('garden');
   const index=(i:number)=>zones.findIndex(p=>p.id===z[i].id);
