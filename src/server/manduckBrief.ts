@@ -114,7 +114,7 @@ export function activityTools(theme: string, indoor: boolean) {
     common,
     'api.compose 沿面成组。先画街面，再让沿街设施引用同一个 ID：{zone,pattern:"street",along:街面ID,sets:[{host,companions:[凳ID],backs:[柜ID]}],count:4}。along 是实际铺装 path、细长 polygon 或顺街的导线，不要用横穿或只在此结束的追逐路线。不能和 face 并用。留出入口，整套摆不下就减组。',
     '需要连续阵列的同类单元用 {zone,pattern:"field",items:[可重复单元ID,变体ID],count:数量}，只用标了 repeatable 的单元，每排同款、排间换款留通道。田畦等用完整单元。成套家具用 island 或 aisle，棚下长椅用 island 配 series 和 signature，正面朝候用空间。货物随载体用 sets:[{host,goods:[物品ID]}]，避免给空架与内容物分别占地。车辆、工具车、售卖点不混入阵列。',
-    '林缘用 {zone,pattern:"grove",along:"路径、河道或活动道ID",items:[单树ID,另一树ID,矮岩ID],count:6}，无需逐株给坐标。沿线只指一条，避免重名。树用独立树干，树冠宽约2–3米，净干约1米，不带共用底板。树丛和成排作物可标 repeatable。',
+    '林缘用 {zone,pattern:"grove",along:"路径、河道或活动道ID",items:[单树ID,另一树ID,矮岩ID],count:6}，无需逐株给坐标。沿线只指一条已画的线，可用 route 或 surface 的 path，避免重名。树用独立树干，树冠宽约2–3米，净干约1米，不带共用底板。树丛和成排作物可标 repeatable。',
     /滑雪|雪道|雪场|ski\b|snowboard/i.test(theme) ? '主坡先分宽缓与技术道。各条活动道声明不同的 id 和 ski。沿道用 grove 分片布置覆雪松，旗门只用 api.gates，索道和补给站单独布置，不在滑行面刷硬边条带。' : '',
     '室外无大件的繁忙区可参考中件比例38–45%。先看每区实际占地。设施与留白交替，少画地面贴片，沿用途改变材质。路线可以 surface:"none"，仅给真实道路铺面。朝向单位 rotationY 用弧度，api.spawn 的 yaw 用度数，0朝-Z，90朝-X。'
   ].filter(Boolean).join('\n');

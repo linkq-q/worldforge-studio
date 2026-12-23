@@ -93,6 +93,18 @@ it('uses the named piste, checks both shoulders and never substitutes a worktabl
       }
   }
 });
+it('follows an explicitly painted path and leaves its width free, rejecting ambiguous references', () => {
+  const trail = "api.surface({id:'trail',surface:'soil',region:{kind:'path',points:[[-17,-19],[-17,19]],width:3}});";
+  const { placed } = draft('trail', trail);
+  expect(placed.length).toBeGreaterThan(0);
+  for (const tree of placed) {
+    const offset = Math.abs(tree.transform.position[0] + 17);
+    expect(offset).toBeGreaterThan(1.5);
+    expect(offset).toBeLessThan(12);
+  }
+  expect(draft('trail', trail + "api.route({id:'trail',points:[[-24,2],[24,2]],width:2,surface:'none'})").placed).toEqual([]);
+  expect(draft('trail', "api.surface({id:'trail',surface:'soil',region:{kind:'circle',x:0,z:0,radius:6}})").placed).toEqual([]);
+});
 it('does not scatter a grove after an unknown reference, or pick a similarly named existing axis', () => {
   const bad = draft('main2');
   expect(bad.placed).toEqual([]);

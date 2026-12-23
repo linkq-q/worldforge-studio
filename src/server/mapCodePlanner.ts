@@ -4122,7 +4122,7 @@ function executeMapCodePlanInternal(
       if (++spatialQueryCount > MAX_SPATIAL_QUERIES) throw new Error('map_code_spatial_query_limit');
       const natural = isManduckDraft && !indoorRoom && input.pattern==='grove';
       const along = typeof input.along==='string' ? input.along.trim().slice(0,96) : '';
-      const grove = natural ? groveLine(currentEnvironmentMap(),along,pistes.reservations(),resolveWaterId(along)) : undefined;
+      const grove = natural ? groveLine(currentEnvironmentMap(),along,pistes.reservations(),resolveWaterId(along),surfaceNames.get(along)) : undefined;
       if (natural && (!grove || input.face || input.around)) {
         reportIssue({key:'grove:'+zone.id,code:'code.geometry-unresolved',repaired:false,
           message:zone.name+' 林带需要单独绑定一条已声明的雪道、河道或路径，未散放。'});

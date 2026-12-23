@@ -149,10 +149,17 @@ export function groveLine(
   map: EditableMap,
   id: string,
   runs: (GroveLine & { id: string })[],
-  waterId: string
+  waterId: string,
+  surfaceId?: string
 ): GroveLine | undefined {
   if (!id) return;
   const lines: GroveLine[] = runs.filter((r) => r.id === id);
+  // Only resolve surfaces authored by this script. A route can also paint
+  // a path of its own, which must not become a second, ambiguous axis.
+  if (surfaceId) {
+    const region = map.visualSemantics.zones.find((z) => z.id === surfaceId)?.region;
+    if (region?.kind === 'path') lines.push({ points: region.points, width: region.width });
+  }
   const guide = map.guides.find((g) => g.id === id);
   if (guide) lines.push({ points: mapGuidePolyline(guide, 48), width: guide.width });
   const river = map.waterBodies.find((w) => w.id === waterId && w.type === 'river');
