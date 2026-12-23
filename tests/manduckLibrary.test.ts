@@ -18,6 +18,13 @@ import activities from '../assets/manduck/activities.json';
 
 describe('read-only scene library', () => {
   const assets = manduckSceneLibrary();
+  it('offers a measured matching divider from the architectural kit for use behind compact stations',()=>{
+    const room=createEmptyMap('实验室','test',[30,10,28],'voxel','indoor',[30,10,28]);
+    const selected=selectSceneAssets(assets,true,'实验室');
+    const prompt=buildMapCodePlannerSystemPrompt(room,selected,0,18,'scene','generate','实验室',[],'main',true);
+    expect(prompt).toMatch(/薄荷白瓷隔断[^\n]*hang:m0/);
+    expect(prompt).not.toContain('铸造厂隔断');
+  });
   it('maps each curated activity to current, unambiguous stock',()=>{
     const seen = new Set<string>();
     for(const group of activities){

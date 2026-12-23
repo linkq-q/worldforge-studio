@@ -367,13 +367,14 @@ function solver(map: EditableMap, seed: number) {
       return;
     const g = geometry(model),
       b = geometry(item).localBounds;
+    const wallItem = item.tags?.includes('wall-mounted') || item.libraryMetadata?.tags?.includes('wall-mounted');
     if (
       !g.localBounds ||
       !b ||
       !g.parts.length ||
       item.libraryMetadata?.landmark ||
       [...(item.tags ?? []), ...(item.libraryMetadata?.tags ?? [])].some((t) =>
-        ['wall-mounted', 'role-structure', 'role-anchor', 'role-terrain'].includes(t)
+        ['role-structure', 'role-anchor', 'role-terrain'].includes(t)
       )
     )
       return;
@@ -396,6 +397,9 @@ function solver(map: EditableMap, seed: number) {
     }
     const reserved = reserves.get(host.id);
     const natural = item.libraryMetadata?.recommendedScale ?? 1;
+    // A small clock or first-aid case may project a little. A wall cabinet
+    // needs its own placement. Check authored dimensions before decor scaling.
+    if (wallItem && (info.at!=='hang' || !info.part || depth(b)*natural>.5 || depth(b)>width(b)/2)) return;
     const previous = old && worlds.get(old.id);
     if (old && !previous) return;
     const scale = previous?.scale[0] ?? natural;
@@ -738,6 +742,7 @@ export function shuffleDressing(map: EditableMap, seed: number) {
     const prev = objects.get(o.parentId!),
       item = assets.get(o.assetId!);
     if (!prev || !prev.visible || !item || parents.has(o.id)) continue;
+    if (item.tags?.includes('wall-mounted') || item.libraryMetadata?.tags?.includes('wall-mounted')) continue;
     const info = o.dressing!;
     const order = shuffle(groups.get(key(info))?.hosts ?? info.hosts, draw)
       .map(id => ({id, cost:mix.cost(id,item.id,o.id) + (counts.get(id) ?? 0)}))

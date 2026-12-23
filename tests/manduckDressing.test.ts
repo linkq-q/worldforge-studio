@@ -116,6 +116,31 @@ function plan(
   return { hosts: map.objects.map((o) => o.id), items, at, decor };
 }
 const pose = (v: MapObject[]) => v.map((o) => [o.parentId, o.assetId, o.transform]);
+it('binds thin fittings to exposed rigid panels only and keeps wall items fixed when shuffling',()=>{
+  const map=hall('divider',5);
+  const panel=asset('divider',[[0,0,0,2,2,.18]],['role-screen']);
+  const moving=asset('hatch',[[0,0,0,2,2,.18]],['role-screen']);
+  const box=(panel.modelJson as {nodes:object[]}).nodes[0];
+  moving.modelJson={nodes:[{id:'service_door'}, {...box,parent:'service_door'}]};
+  const glass=asset('pane',[[0,0,0,2,2,.18]],['role-screen']);
+  glass.modelJson={nodes:[{...box,tags:[{tag:'base',value:'glass'}]}]};
+  expect(contactHint(glass)).toBeUndefined();
+  expect(contactHint(moving)).toBeUndefined();
+  expect(contactHint({...panel,tags:['role-screen','carry-seat']})).toBeUndefined();
+  map.assets=[...assets,panel,asset('deep',[[0,0,0,.5,.4,.6]],['wall-mounted'])];
+  const requests=[{zone:'hall',at:'hang' as const,items:['wall']}];
+  const models=(id:string)=>map.assets?.find(a=>a.id===id);
+  const positions=map.objects.map(o=>({...o,referenceId:o.id}));
+  const plans=bindDressing(requests,positions,models,()=>{},true);
+  expect(plans[0]?.part).toBe('part0');
+  expect(bindDressing(requests,positions,models,()=>{})).toHaveLength(0);
+  const attached=fillSurfaces(map,plans,51,10);
+  expect(attached.length).toBeGreaterThan(0);
+  expect(fillSurfaces(map,[{...plans[0],items:['deep']}],51,10)).toHaveLength(0);
+  expect(fillSurfaces(map,[{...plans[0],at:'mount'}],51,10)).toHaveLength(0);
+  map.objects.push(...attached);
+  expect(shuffleDressing(map,23)).toEqual(map.objects);
+});
 it('uses the requested part of a rotated model, keeps free copies, and preserves the attachment on save and shuffle',()=>{
   const map=hall('fixture',6);
   const fixture=asset('fixture',[[0,0,0,1,2,.48],[.65,2.05,0,1.1,.24,1],[0,3,0,2,.24,1.3]],['role-screen']);

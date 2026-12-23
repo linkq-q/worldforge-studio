@@ -4,7 +4,7 @@ import { assetSpatialRole } from '../shared/mapAssetMetadata';
 import { inspectModelSpace } from '../shared/modelBounds';
 import { vehicle } from './manduckActivity';
 
-type Source = { name: string; tags?: string[]; libraryMetadata?: MapAsset['libraryMetadata'] };
+type Source = { name: string; tags?: string[]; libraryMetadata?: MapAsset['libraryMetadata']; modelJson?: unknown };
 type Placement = {
   referenceId: string;
   assetId: string | null;
@@ -28,14 +28,30 @@ const contacts:Slot[] = ['mount','hang','suspend'];
 // The model writes the entire program before assetSpace() runs. Offer one
 // concrete, exposed surface now. The placement solver still checks the actual
 // child, opening, neighbours, standing height and shared approaches later.
-export function contactHint(asset:MapAsset):string|undefined {
+export function contactHint(asset:Source):string|undefined {
   const tags=[...asset.tags??[],...asset.libraryMetadata?.tags??[]];
   const roof=tags.includes('carry-under');
-  if ((!roof && !tags.includes('role-screen')) || tags.some(t=>
+  if ((!roof && (!tags.includes('role-screen') || tags.includes('carry-seat'))) || tags.some(t=>
       ['no-carry','wall-mounted','door','place-wall','place-ceiling','carry-head'].includes(t)) || vehicle(asset.name)) return;
   const {parts,localBounds:b}=inspectModelSpace(asset.modelJson);
   if (!b) return;
   const scale=asset.libraryMetadata?.recommendedScale??1;
+  // A broad flat face may actually be a glass cover, display or moving leaf.
+  // Check its assembly too. Geometry alone cannot distinguish these from a panel.
+  type Node = {id:string; parent?:string; label?:string; tags?:unknown; mesh?:{material?:unknown}};
+  const nodes=(asset.modelJson as {nodes?:Node[]})?.nodes;
+  const byId=new Map((Array.isArray(nodes)?nodes:[]).map(n=>[n.id,n]));
+  function staticPanel(id:string) {
+    const seen=new Set<string>();
+    let n=byId.get(id);
+    while(n) {
+      if(seen.has(n.id) || /glass|glazed|door|hatch|drawer|玻璃|移门|柜门|检修门|抽屉/i.test(
+        [n.id,n.label,JSON.stringify(n.tags),JSON.stringify(n.mesh?.material)].join(' '))) return false;
+      seen.add(n.id);
+      n=n.parent ? byId.get(n.parent) : undefined;
+    }
+    return true;
+  }
   let hint:string|undefined, best=0;
   for (const p of parts) {
     if (!p.flatBoxTop || !p.nodeId || !/^[a-zA-Z0-9_.-]{1,48}$/.test(p.nodeId)) continue;
@@ -43,7 +59,7 @@ export function contactHint(asset:MapAsset):string|undefined {
     if (w<.8 || (roof ? d<.8 || (p.min[1]-b.min[1])*scale<2.55 :
         h<.85 || d>.42 || (b.max[2]-p.max[2])*scale>.15)) continue;
     const area=w*(roof?d:h);
-    if (area<=best) continue;
+    if (area<=best || (!roof && !staticPanel(p.nodeId))) continue;
     const x=(p.min[0]+p.max[0])/2,y=(p.min[1]+p.max[1])/2,z=(p.min[2]+p.max[2])/2;
     if (parts.some(q=>q!==p && q.min[0]<x+.3/scale && q.max[0]>x-.3/scale && (roof ?
         q.min[2]<z+.3/scale && q.max[2]>z-.3/scale && q.min[1]<p.min[1]-.001 && q.max[1]>p.min[1]-.6/scale :
@@ -105,6 +121,7 @@ export function bindDressing(
   flexibleTops = false
 ) {
   const plans = new Map<string, DressingPlan>();
+  const hints = new Map<string,string|undefined>();
   for (const req of requests) {
     if (!req.host && (!req.zone || !req.at || !slots.includes(req.at))) continue;
     let found = false;
@@ -119,12 +136,21 @@ export function bindDressing(
       )
         continue;
       const src = model(p.assetId);
-      // Zone-wide placement needs an explicit affordance on the host. An
-      // invalid or missing handle must never become a broader selection.
-      if (!req.host && ![...(src?.tags ?? []), ...(src?.libraryMetadata?.tags ?? [])].includes('carry-' + req.at)) continue;
+      if (!src) continue;
+      const tags = [...(src.tags ?? []), ...(src.libraryMetadata?.tags ?? [])];
+      const declared = tags.includes('carry-' + req.at);
+      // For a zone request each measured host must resolve its own part.
+      // Never redirect an explicitly named socket or a missing host.
+      let inferred:string|undefined;
+      if (flexibleTops && !declared && src.modelJson && (req.at==='hang' || req.at==='suspend')) {
+        if (!hints.has(p.assetId)) hints.set(p.assetId,contactHint(src));
+        const hint=hints.get(p.assetId);
+        if (hint?.startsWith(req.at+':')) inferred=hint.slice(req.at.length+1);
+      }
+      if (!req.host && !declared && (!inferred || (req.part!==undefined && req.part!==inferred))) continue;
       const at = src && surfaceFor(src, req.at);
       if (!at) continue;
-      const part=contacts.includes(at) ? (req.part===undefined ? at+'_1' :
+      const part=contacts.includes(at) ? (req.part===undefined ? inferred ?? at+'_1' :
         typeof req.part==='string' && req.part.length<=96 ? req.part.trim() : '') : undefined;
       if (part==='') continue;
       const items = req.items.filter((id) => id !== p.assetId && model(id));
@@ -137,7 +163,6 @@ export function bindDressing(
         !!req.decor,
         req.host === p.referenceId ? p.referenceId : ''
       ]);
-      const tags = [...(src.tags ?? []), ...(src.libraryMetadata?.tags ?? [])];
       // One suggested model, never a whole zone or an instance picked by hand.
       const recess = flexibleTops && at === 'top' && req.host === p.assetId &&
         tags.includes('carry-top') && tags.includes('carry-inside');
