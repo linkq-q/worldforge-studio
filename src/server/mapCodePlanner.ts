@@ -3494,7 +3494,14 @@ function executeMapCodePlanInternal(
         tall: optionalFinite(requestedMix.tall),
         flowers: optionalFinite(requestedMix.flowers)
       } : undefined, sceneIntent === 'authored' ? authoredMix : presetDefinition.defaultMix);
-      const region = codeGrassRegion(form?.region ?? regionForm?.region ?? form ?? regionValue);
+      let region:GrassRegion;
+      try {
+        region=codeGrassRegion(form?.region ?? regionForm?.region ?? form ?? regionValue);
+      } catch(error) {
+        if(!isManduckDraft || !(error instanceof Error) || error.message!=='invalid_map_code_grass_region') throw error;
+        reportIssue({key:'grass:region:'+id,code:'code.geometry-unresolved',message:'草层 '+id+' 缺少有效范围，已略过该层。',repaired:false});
+        return '';
+      }
       const alreadyExists = map.grassLayers.some((layer) => layer.id === id)
         || sceneOperations.some((operation) => operation.type === 'grass.layer.add' && operation.layer.id === id);
       if (!alreadyExists) {
@@ -4095,8 +4102,9 @@ function executeMapCodePlanInternal(
         }
       }
     },
-    compose(groups: FurnishInput[]): string[] {
+    compose(input: FurnishInput[] | FurnishInput): string[] {
       record('compose');
+      const groups=isManduckDraft && input && typeof input==='object' && !Array.isArray(input) ? [input] : input;
       if (!Array.isArray(groups)) throw new Error('invalid_map_code_groups');
       const ids: string[] = [];
       // Up to six activity zones may each need separate working sets.
@@ -7136,7 +7144,7 @@ Before decorating, implement the route choice in the brief: a fast exposed line,
 ${airborne ? 'Give each activity its own readable edge, sightline and scale. Trace a sequence, a shared working boundary or independent destinations as the brief suggests. Keep negative space useful.' : 'Compose one focal landmark at the end of the main approach, with foreground detail and a framed middle ground. A large empty center needs an edge (water, planting, a deck) and a focal point; avoid a bare lawn or graded yard between props. Repeat props as deliberate rows, stalls or groves, not even sprinkles.'}
 Route surfaces must contrast with the ground they cross; brick-paver for built plazas.
 
-${airborne ? 'Use api.compose with pattern:"grove" and share for natural trees across activity areas. Preserve a planted pocket inside the activity network before paving, with direct access to a rest or work group.' : 'Use shared helpers for repeated relations. Use api.sampleProbabilityField for vegetation and continuous variation, never a mandatory road or building rule. Generate-and-select is optional; choose spatially.'}
+${airborne ? 'Only if planting fits the setting and zone IDs were supplied, use api.compose([{zone:"zoneId",pattern:"grove",items:[treeId],count:6}]). Optional share is an array of other zone IDs. Reserve an interior pocket beside a working or resting area.' : 'Use shared helpers for repeated relations. Use api.sampleProbabilityField for vegetation and continuous variation, never a mandatory road or building rule. Generate-and-select is optional; choose spatially.'}
 
 ## Architectural composition
 Ordinary repeated homes, apartment blocks and small shops should be complete reusable building assets, including their fixed doors, windows, balconies and roofs. Signs and other exterior attachments may be placed separately.

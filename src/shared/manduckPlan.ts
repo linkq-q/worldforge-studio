@@ -148,7 +148,17 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
   }
   for (const row of data.routes) {
     if (!Array.isArray(row) || (row.length !== 4 && row.length !== 5)) return;
-    const [key, kind, from, to, via] = row;
+    const [key, kind, source, to, stops] = row;
+    // The brief names watch as the start of an optional interception.
+    // An authored zone called watch always has priority over this alias.
+    const lookout=source==='watch' && !zones.some(z=>z.id===source);
+    const from=lookout ? zoneAt(zones,data.watch as Vec3)?.id : source;
+    if (lookout && id(key) && (!from || from===to || kind!=='cut')) {
+      ignoredRoutes.push(key);
+      continue;
+    }
+    // A lone copy of the destination contributes no via point.
+    const via=Array.isArray(stops) && stops.length===1 && stops[0]===to ? [] : stops;
     // A route may return to a corridor after visiting the floor above it.
     // Unlike a set of zone IDs, the visit sequence carries information.
     if (via !== undefined && (!Array.isArray(via) || via.length > zones.length * 2 ||

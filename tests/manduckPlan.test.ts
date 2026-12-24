@@ -89,6 +89,14 @@ it('reports the candidate pool when an all-library draft ends at discovery, with
   `).candidateKinds).toBeUndefined();
 });
 
+it('retains the layout when a pursuit starts at the named observation point',()=>{
+  const read=(watch:number[],from:string)=>parseManduckPlan(JSON.stringify({...raw,watch,
+    routes:[['rush','fast','a','b',['b']],raw.routes[1],['cut','cut',from,'a',[]]]}));
+  expect(read(raw.watch,'watch')?.routes).toMatchObject([{via:[]},{id:'h'},{from:'b',to:'a'}]);
+  expect(read([30,0,30],'watch')?.ignoredRoutes).toEqual(['cut']);
+  expect(read(raw.watch,'unknown')).toBeUndefined();
+});
+
 it('keeps old prose readable and rejects malformed, duplicated or dangling design IDs', () => {
   expect(parseManduckPlan('旧策划')).toBeUndefined();
   expect(parseManduckPlan(' 故事\n```json\n' + levelDesign + '\n```')).toBeDefined();

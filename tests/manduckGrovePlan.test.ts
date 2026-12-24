@@ -65,6 +65,21 @@ const trees: MapAsset[] = ['单干覆雪松', '高山云杉', '矮雪松', '厨�
   modelJson: { nodes: [box('foot', 0.7, 0.38, 1.4, 0.38), box('leaves', 2.4, 2.5, 2.1, 2.5)] },
   colliderPlan: { version: 1, boxes: [], sourceMeshCount: 2, candidateCount: 2, fallbackUsed: false }
 }));
+it('accepts a single activity during first generation and diagnoses incomplete groups without losing earlier objects',()=>{
+  const base=createEmptyMap('营地','camp',[60,16,60]);
+  const one="{zone:'pine',pattern:'grove',items:['pine0'],count:4}";
+  const run=(groups:string)=>executeMapCodePlan(`function plan(api){
+    api.place({assetId:'pine3',position:[23,1]});
+    api.compose(${groups});
+    api.grass('unbounded',{preset:'meadow'});
+  }`,base,trees,{requestMode:'generate',scope:'scene',legacyApis:false,promptMode:'main',levelDesign,manduckIntent:'营地'});
+  const result=run(one);
+  expect(result.diagnostics?.some(d=>d.message.includes('unbounded'))).toBe(true);
+  expect(result.codePlan?.placementCount).toBeGreaterThan(1);
+  expect(result.codePlan?.placementCount).toBe(run('['+one+']').codePlan?.placementCount);
+  expect(run("{pattern:'grove',share:1}").codePlan?.placementCount).toBe(1);
+  expect(()=>run('null')).toThrow('invalid_map_code_groups');
+});
 function draft(along: string | undefined, override?: string) {
   const base = createEmptyMap('雪场', 'ski', [60, 16, 60]);
   const code = `function plan(api){
