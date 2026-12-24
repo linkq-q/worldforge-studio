@@ -41,6 +41,7 @@ interface Run {
   via?: string[];
 }
 export interface ManduckPlan {
+  lead?: string;
   ground?: SiteFinish;
   tones?: ZoneTones;
   idea: string;
@@ -164,7 +165,9 @@ export function parseManduckPlan(text?: string): ManduckPlan | undefined {
   if (routes.length < 2) return;
   const tones=zoneTones(data.tones,zones);
   const ground=siteFinish(data.ground);
-  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes, ...(ground?{ground}:{}), ...(tones?{tones}:{}), ...(links.length ? {links} : {}), ...(data.clear ? {clear:data.clear} : {}) };
+  const lead = typeof data.lead==='string' && zones.some(z=>z.id===data.lead && z.cover>0) &&
+    !(Array.isArray(data.clear) && data.clear.includes(data.lead)) ? data.lead : undefined;
+  return { idea: data.idea.trim(), zones, routes, watch: data.watch, ignoredRoutes, ...(lead?{lead}:{}), ...(ground?{ground}:{}), ...(tones?{tones}:{}), ...(links.length ? {links} : {}), ...(data.clear ? {clear:data.clear} : {}) };
 }
 
 export function zoneContains(zone: ManduckZone, x: number, z: number) {

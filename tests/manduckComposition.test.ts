@@ -10,6 +10,13 @@ const plan=parseManduckPlan(JSON.stringify({
     ['c','候场',[-10,10,40,8],0,[15,8,0],22]
   ],routes:[['rush','fast','b','c',['a']],['back','hide','b','c',[]]],watch:[15,0,0]
 }))!;
+it('reserves the named lead and its open neighbour before unrelated furniture, preserving dependencies',()=>{
+  const groups=[{zone:'a'},{zone:'b',signature:'arch'},{zone:'c',items:['goods']},{zone:'a',around:'arch'}];
+  const focus={...plan,lead:'b',links:[{a:'b',b:'c',edge:'open' as const}]};
+  expect(activityOrder(groups,focus,[60,14,28],12).map(g=>g.zone)).toEqual(['b','c','a','a']);
+  expect(activityOrder(groups,plan,[60,14,28],12)).toEqual(groups);
+  expect(briefForLayout(focus,[60,14,28])).toContain('主区 b');
+});
 it('gives the designer physical envelopes before committing to an oversized hall',()=>{
   const brief=programmeScale([60,14,28.32],'羽毛球馆');
   expect(brief).toContain('6.1×13.4');

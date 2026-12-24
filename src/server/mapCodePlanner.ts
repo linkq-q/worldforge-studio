@@ -82,7 +82,7 @@ import { normalizedFloorRugs } from '../shared/generatedFloorRugs';
 import { galleryRails } from './galleryRails';
 import { deckAccessories } from './deckAccessories';
 import { manduckStructure } from './manduckStructure';
-import { programmeScale, activityOrder } from './manduckComposition';
+import { programmeScale, activityOrder, prioritiseActivities } from './manduckComposition';
 import { assetKit, assetSpatialRole, assetSlots, withAssetSlots, assetFootprintRadius, normalizeAssetTags, normalizeMapAssetLight, type MapAssetLight } from '../shared/mapAssetMetadata';
 import { mapAssetSupportSurface, planMapObjectAttachment } from '../shared/mapAttachment';
 import { buildRawIndoorSceneCodeSystemPrompt, buildRawSceneCodeSystemPrompt } from './teacherCodePlanPrompts';
@@ -4105,8 +4105,9 @@ function executeMapCodePlanInternal(
       // The model's 24-group allowance and the shared query ceiling are
       // separate. A late tree request can share six existing districts.
       const slots=Math.min(MAX_SPATIAL_QUERIES-spatialQueryCount,limit+5);
-      const batch=isManduckDraft && !indoorRoom && spatialPlan
-        ? activityOrder(requested,spatialPlan,map.box.size,slots) : requested;
+      const batch=isManduckDraft && spatialPlan
+        ? indoorRoom ? prioritiseActivities(requested,spatialPlan) : activityOrder(requested,spatialPlan,map.box.size,slots)
+        : requested;
       if (isManduckDraft && !indoorRoom && spatialPlan && !map.objects.length && !options.preserveFinishes &&
           !options.preserveHeading && !spatialPlan.clear?.length &&
           !/只留一条|只有一条|单一路|单一主路|无支路|无路|不铺路|single (road|path)/i.test(options.manduckIntent!) &&

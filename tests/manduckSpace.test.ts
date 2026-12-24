@@ -101,6 +101,10 @@ it('prefers an unserved opening to crowding a second counter on the same side',(
   const candidate={x:-3,z:0,dx:1,dz:1};
   const otherSide={...candidate,x:3};
   expect(handoffScore(left,[handoff],candidate,[otherSide])).toBeGreaterThan(0);
+  expect(handoffScore(left,[handoff],candidate,[otherSide])).toBeGreaterThan(
+    handoffScore(left,[handoff],candidate,[]));
+  expect(handoffScore(left,[handoff],candidate,[{...otherSide,access:true}])).toEqual(
+    handoffScore(left,[handoff],candidate,[]));
   expect(handoffScore(left,[handoff],candidate,[{...candidate,z:2}])).toBe(0);
   expect(handoffScore(left,[handoff],{...candidate,x:-10},[])).toBe(0);
 });

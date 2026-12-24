@@ -52,7 +52,23 @@ export function shareGrove(g:FurnishInput,plan:ManduckPlan,size:Vec3,slots:numbe
 
 // Keep the first facility and directed rows in their original order.
 // A shared planted pocket needs ground before loose ancillary furniture.
-export function activityOrder(requested:FurnishInput[],plan:ManduckPlan,size:Vec3,limit:number) {
+// Give the first working set on either side of the exchange space before
+// optional rows compete for it. Never move a dependent set ahead of its host.
+export function prioritiseActivities(requested:FurnishInput[],plan:ManduckPlan) {
+  if(!plan.lead) return requested;
+  const exchange=plan.links?.find(l=>l.edge==='open' && (l.a===plan.lead || l.b===plan.lead));
+  const order=[plan.lead,exchange?.a===plan.lead ? exchange.b : exchange?.a];
+  const first=order.flatMap(id=>{
+    if(!id || plan.clear?.includes(id)) return [];
+    const index=requested.findIndex(g=>g.zone===id && g.pattern!=='grove');
+    const group=requested[index];
+    return group && !requested.slice(0,index+1).some(g=>g.around) ? [index] : [];
+  });
+  return first.length ? [...first.map(i=>requested[i]), ...requested.filter((_,i)=>!first.includes(i))] : requested;
+}
+
+export function activityOrder(input:FurnishInput[],plan:ManduckPlan,size:Vec3,limit:number) {
+  const requested=prioritiseActivities(input,plan);
   const batch:FurnishInput[]=[];
   for(const [i,g] of requested.entries()){
     const parts=shareGrove(g,plan,size,limit-batch.length-(requested.length-i-1));

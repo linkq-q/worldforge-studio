@@ -179,9 +179,14 @@ export function handoffScore(zone:ManduckZone, links:ReturnType<typeof openingsF
       Math.max(0,Math.abs(p[v]-axis)-(alongX?p.dz:p.dx)));
     const d=distance(candidate);
     if (d>=4 || candidate.dx*candidate.dz<.4 || (candidate[v]-axis)*side<=0) continue;
-    if(occupied.some(p=>!p.access && p.ceiling===undefined && p.dx*p.dz>=.4 &&
-        (p[v]-axis)*side>0 && distance(p)<4)) continue;
-    score=Math.max(score,Math.min(6,(4-d)*3));
+    const nearby=occupied.filter(p=>!p.access && !p.crown && !p.deck && p.ceiling===undefined &&
+      p.dx*p.dz>=.4 && distance(p)<4);
+    if(nearby.some(p=>(p[v]-axis)*side>0)) continue;
+    // Two facilities reached from one landing are worth more than two
+    // unrelated counters at opposite ends of a long boundary.
+    const across=nearby.some(p=>(p[v]-axis)*side<0 &&
+      Math.abs(p[u]-candidate[u])<(alongX?p.dx+candidate.dx:p.dz+candidate.dz)+1.5);
+    score=Math.max(score,Math.min(6,(4-d)*3)+(across?4:0));
   }
   return score;
 }
