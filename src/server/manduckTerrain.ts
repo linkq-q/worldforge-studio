@@ -1,6 +1,6 @@
 import { waterPlanningBrief } from './manduckTerrainCheck';
 import { finishStreets } from './manduckStreet';
-import { siteFinishes } from '../shared/manduckGround';
+import { groundPalette, isSiteMaterial } from '../shared/manduckGround';
 import { DEFAULT_SUN_POSITION, TERRAIN_MIN_HEIGHT, type EditableMap } from '../shared/map';
 import { MANDUCK_STANDING } from '../shared/manduckGameplay';
 import type { PropTone } from '../shared/manduckPropLook';
@@ -403,7 +403,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
         if ([...coats].some(p=>region.points.every(([x,y])=>visualZoneWeight(p,x,y,.02)>.2)))
           return {...z,material:'asphalt',coating:rim,edge:'round'};
         // Narrow entrance aprons read as part of the walk.
-        if (z.tags.includes('soil') && (!(plaza || network) || [0,1].some(i=>{
+        if (!network && z.tags.includes('soil') && (!plaza || [0,1].some(i=>{
           const values=region.points.map(p=>p[i]);
           return Math.max(...values)-Math.min(...values)<=4.5;
         }))) return {...z,material:'compacted-earth',materialId:'mandala-farm-earth',edge:'round'};
@@ -487,8 +487,9 @@ export function manduckGroundBase(map: EditableMap, theme: string,
   if (map.sceneMode!=='outdoor' || map.box.colors.floor.toLowerCase()!=='#3b4741' || zones.some(z=>z.id===underlayId))
     return [];
   const courts=request!==undefined && !bowls.length ? wornCourts(map,request,tone,plan) : undefined;
+  const family=plan?.ground ?? (courts?.some(z=>z.region?.kind==='path' && isSiteMaterial(z.materialId)) ? undefined : 'farm');
   const {floor,zone}:ReturnType<typeof substrate>=courts
-    ? {floor:'#829159',zone:{tags:['grass'],materialId:siteFinishes[plan?.ground??'farm'].grass}}
+    ? {floor:'#829159',zone:{tags:['grass'],materialId:groundPalette(family,map.seed).grass}}
     : substrate(map,theme || map.name);
   const [w,,d]=map.box.size;
   const ground: SceneVisualZone={

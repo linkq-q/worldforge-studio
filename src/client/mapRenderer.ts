@@ -7,6 +7,8 @@ import { playingCourts } from '../shared/playingCourts';
 import { playingCourtPaint } from './playingCourtPaint';
 import { ornamentedRugTexture } from './ornamentedRug';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
+import { isSiteMaterial } from '../shared/manduckGround';
+import { sitePattern, streetMask } from './siteSurface';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { MANDUCK_FARM } from '../shared/renderScheme';
 import { createRoomCutaway } from './roomCutaway';
@@ -3144,7 +3146,7 @@ function createTerrainPropertyTexture(
     drawTerrainMaterialZones(ctx, map, style, channel, canvas.width, canvas.height);
     drawProceduralTerrainPropertyDetail(ctx, map, style, channel, canvas.width, canvas.height, surfaceWeight);
     drawTerrainRecipeDetails(ctx, map, canvas.width, canvas.height, channel, style);
-    if (map.visualSemantics.zones.some(z=>z.coating || roomFinish(z.materialId)?.surface==='floor'))
+    if (map.visualSemantics.zones.some(z=>z.coating || isSiteMaterial(z.materialId) || roomFinish(z.materialId)?.surface==='floor'))
       drawAuthoredTerrainFinishes(ctx,map,canvas.width,channel);
   }
   const texture = new THREE.CanvasTexture(canvas);
@@ -3604,7 +3606,7 @@ function snowLayerOwnsPaint(zone: EditableMap['visualSemantics']['zones'][number
 
 function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: EditableMap, size: number, channel?:TerrainTextureChannel): void {
   const zones = map.visualSemantics.zones.filter(z => !snowLayerOwnsPaint(z));
-  const first = zones.findIndex(z => z.coating || (channel ? roomFinish(z.materialId)?.surface==='floor' : z.materialId || z.marking));
+  const first = zones.findIndex(z => z.coating || (channel ? isSiteMaterial(z.materialId) || roomFinish(z.materialId)?.surface==='floor' : z.materialId || z.marking));
   if (first < 0) return;
   const layer = document.createElement('canvas'), mask = document.createElement('canvas');
   for (const canvas of [layer, mask]) canvas.width = canvas.height = size;
@@ -3624,8 +3626,17 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
       continue;
     }
     brush.clearRect(0, 0, size, size);
-    drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
     const px:[number,number]=[size / map.box.size[0],size / map.box.size[2]];
+    if(isSiteMaterial(zone.materialId) && zone.region?.kind==='path' && zone.edge==='round') {
+      const begin=j;
+      while(zones[j+1]?.materialId===zone.materialId && zones[j+1].region?.kind==='path' &&
+        zones[j+1].edge==='round' && zones[j+1].intensity===1 && zone.intensity===1) j++;
+      const paint=(ctx:CanvasRenderingContext2D,n:number)=>{
+        for(let i=begin;i<=j;i++) drawSemanticZoneShape(ctx,map,zones[i],'#ffffff',zones[i].intensity,n,n);
+      };
+      if(zone.intensity===1 && j>begin) streetMask(brush,Math.min(...px),paint);
+      else paint(brush,size);
+    } else drawSemanticZoneShape(brush, map, zone, '#ffffff', zone.intensity, size, size);
     const pavedStreet=zone.material==='brick-paver' && zone.id.startsWith('code:') &&
       (zone.materialId==='room-floor-onyx' || zone.materialId==='room-floor-kiln');
     if (zone.region?.kind==='path' && zone.edge==='round' && (zone.materialId==='mandala-farm-earth' || pavedStreet)) {
@@ -3647,6 +3658,10 @@ function drawAuthoredTerrainFinishes(ctx: CanvasRenderingContext2D, map: Editabl
     const swatch=roomFinish(zone.materialId);
     const key=zone.coating ? zone.material+zone.coating : zone.materialId??'';
     let pattern=patterns.get(key);
+    if(!pattern && isSiteMaterial(zone.materialId)) {
+      pattern=sitePattern(brush,zone.materialId,px,channel);
+      if(pattern) patterns.set(key,pattern);
+    }
     if (!pattern && zone.coating) {
       pattern=channel==='roughness' ? '#dbdbdb' : channel==='bump' ? '#808080' : zone.coating;
       if (channel!=='roughness' && zone.edge!=='round') {

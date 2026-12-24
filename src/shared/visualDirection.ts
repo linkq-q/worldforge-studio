@@ -1,4 +1,5 @@
 import { getMandalaMaterial } from './mandalaMaterials';
+import { isSiteMaterial } from './manduckGround';
 import { roomFinish } from './roomFinishLibrary';
 export const VISUAL_DIRECTION_VERSION = 1 as const;
 
@@ -287,7 +288,7 @@ function normalizeVisualZone(value: unknown): SceneVisualZone | null {
     radius: numberValue(raw.radius, 8, 0.5, 512),
     intensity: numberValue(raw.intensity, 1, 0, 1),
     ...(material && material !== 'default' ? { material } : {}),
-    ...(getMandalaMaterial(raw.materialId) || roomFinish(raw.materialId)?.surface==='floor'
+    ...(getMandalaMaterial(raw.materialId) || isSiteMaterial(raw.materialId) || roomFinish(raw.materialId)?.surface==='floor'
       ? { materialId: String(raw.materialId) } : {}),
     ...((region?.kind==='polygon' || region?.kind==='path' && material==='asphalt') && tags.includes('paving') && !raw.materialId &&
       typeof raw.coating==='string' && /^#[\da-f]{6}$/i.test(raw.coating) ? {coating:raw.coating} : {}),

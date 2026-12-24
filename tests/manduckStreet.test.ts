@@ -15,8 +15,9 @@ const lane=(id:string,points:[number,number][]):SceneVisualZone=>({
 const z=[pad('left',-17),pad('middle',0),pad('right',17),
   lane('route:first',[[-17,0],[17,0]]),lane('turn',[[-17,0],[-14,14],[0,15],[17,0]]),
   lane('cross',[[0,-18],[0,19]])];
-function run(ground:string,zones=z,theme='交流广场'){
+function run(ground:string,zones=z,theme='交流广场',seed?:number){
   const map=createEmptyMap('试验','test',[60,16,60]);
+  if(seed!==undefined) map.seed=seed;
   map.visualSemantics.zones=structuredClone(zones);
   const plan=parseManduckPlan(JSON.stringify({ground,idea:'test',watch:[0,0,0],
     zones:['a','b','c'].map((name,i)=>[name,name,[17*i-17,0,16,20],0,[5,4,1],25]),
@@ -26,7 +27,7 @@ function run(ground:string,zones=z,theme='交流广场'){
 }
 it('keeps the planned street finish when a flat district mentions equipment, without resurfacing runs',()=>{
   const surface=(theme:string)=>run('square',z,theme).zones.find(p=>p.id===z[3].id)?.materialId;
-  expect(surface('自行车驿站，维修、洗车与集合')).toBe('room-floor-onyx');
+  expect(surface('自行车驿站，维修、洗车与集合')).toBe('site-ochre');
   expect(surface('山地自行车赛')).toBeUndefined();
   expect(surface('轮滑赛道')).toBeUndefined();
   expect(surface('街头滑板公园')).toBeUndefined();
@@ -43,16 +44,23 @@ it('retains a shared fork inside the yards and makes through paths legible even 
   expect(zones[index(3)].materialId).not.toBe(zones[index(1)].materialId);
 });
 it('retains independent planned ground families and tolerates unknown art direction',()=>{
-  const sets=['garden','market','farm','square'].map(key=>{
+  const sets=['garden','market','farm','square','quay'].map(key=>{
     const {plan,zones}=run(key);
     expect(plan?.ground).toBe(key);
     return [zones[0], ...[1,3].map(i=>zones.find(p=>p.id===z[i].id)!)].map(p=>p.materialId);
   });
   for(let i=0;i<3;i++) expect(new Set(sets.map(s=>s[i])).size).toBeGreaterThan(1);
+  expect(sets.flat().every(id=>!!id && !id.startsWith('room-floor-'))).toBe(true);
+  expect(sets.filter(([base])=>base?.startsWith('site-')).length).toBeGreaterThanOrEqual(3);
   expect(run('other').plan?.ground).toBeUndefined();
 });
-it('ends a pursuit spur at the shared street instead of doubling its width',()=>{
-  const of=lane('route:turn',[[0,16],[1,4.1],[5,1.8],[10,1.6],[17,0]]);
+it('uses one seed fallback for the lawn and streets when an old plan omits the finish',()=>{
+  const {zones}=run('other',z,'交流广场',2);
+  expect(zones.find(p=>p.id===z[3].id)?.materialId).toBe('site-terracotta');
+  expect(zones[0].materialId).toBe('site-meadow');
+});
+it.each(['route:turn','service'])('ends %s at the shared street instead of doubling its width',id=>{
+  const of=lane(id,[[0,16],[1,4.1],[5,1.8],[10,1.6],[17,0]]);
   const r=run('market',[...z.slice(0,4),of]).zones.find(v=>v.id===of.id)!.region;
   expect(r?.kind).toBe('path');
   if(r?.kind==='path'){

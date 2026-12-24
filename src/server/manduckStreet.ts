@@ -1,6 +1,6 @@
 import type {EditableMap} from '../shared/map';
 import type {ManduckPlan} from '../shared/manduckPlan';
-import {siteFinishes, type SiteFinish} from '../shared/manduckGround';
+import {groundPalette} from '../shared/manduckGround';
 import type {SceneVisualZone} from '../shared/visualDirection';
 import {pointInPolygon} from '../shared/mapLayout';
 
@@ -47,7 +47,7 @@ function roundJoint(q:Point, near:Point, ends:{q:Point;near:Point}[]) {
 
 // A chase guide can spend its last few metres running down an existing
 // street. Stop its paint on that street, without cutting back the guide.
-function joinStreet(points:Point[], network:Path[], width:number) {
+function joinStreet(points:Point[], network:Path[], width:number, independent:boolean) {
   const snap=(q:Point) => {
     let best=Infinity, hit:Point|undefined;
     for(const path of network) for(let i=1;i<path.points.length;i++) {
@@ -61,7 +61,7 @@ function joinStreet(points:Point[], network:Path[], width:number) {
   for(let side=0;side<2;side++) {
     points.reverse();
     const start=snap(points[0]);
-    if (!start) continue;
+    if (!start || (independent && distance(start,points[0])>.35)) continue;
     let end=start,i=1;
     for(;i<points.length;i++) {
       const next=snap(points[i]);
@@ -103,11 +103,14 @@ function apron(p:Point[],fixtures:Point[]) {
   if (Math.min(...bounds.map(b=>b.d))<7) return p;
   const owned=fixtures.filter(([x,z])=>pointInPolygon(x,z,p));
   if (!owned.length) return p;
+  // A stall against one side should not prevent a setback on the opposite side.
   const limits=bounds.map(({c,d},k)=>{
-    const reach=Math.max(...owned.map(q=>Math.abs(q[k]-c)));
-    return Math.max(.72,1-5/d,Math.min(1,(reach+1.15)*2/d));
+    const values=owned.map(q=>q[k]), lo=c-d/2, hi=c+d/2, cap=Math.min(2.5,d*.14);
+    const left=Math.max(0,Math.min(cap,Math.min(...values)-lo-1.15));
+    const right=Math.max(0,Math.min(cap,hi-Math.max(...values)-1.15));
+    return {offset:(left-right)/2,scale:1-(left+right)/d};
   });
-  const result=p.map(q=>q.map((v,k)=>bounds[k].c+(v-bounds[k].c)*limits[k]) as Point);
+  const result=p.map(q=>q.map((v,k)=>bounds[k].c+limits[k].offset+(v-bounds[k].c)*limits[k].scale) as Point);
   return owned.every(([x,z])=>pointInPolygon(x,z,result)) ? result : p;
 }
 
@@ -115,8 +118,7 @@ export function finishStreets(map:EditableMap, plan:ManduckPlan, layers:SceneVis
   roads:Set<SceneVisualZone>, pads:Set<SceneVisualZone>, crowded:boolean) {
   const lanes=[...roads].filter((z):z is Road=>z.region?.kind==='path');
   if (!lanes.length || (!plan.ground && lanes.length<2)) return layers;
-  const keys:SiteFinish[]=['farm','garden','market','square','quay'];
-  const finish=siteFinishes[plan.ground??keys[(map.seed>>>0)%keys.length]];
+  const finish=groundPalette(plan.ground,map.seed);
   const fast=plan.routes.find(r=>r.kind==='fast')?.id;
   const main=lanes.find(z=>fast && z.id==='code:route:'+fast) ??
     lanes.slice().sort((a,b)=>length(b)*b.region.width-length(a)*a.region.width)[0];
@@ -125,7 +127,7 @@ export function finishStreets(map:EditableMap, plan:ManduckPlan, layers:SceneVis
   const painted:Path[]=[];
   const segments=lanes.map(l=>{
     const points=l.region.points.slice();
-    if(rank(l)===2) joinStreet(points,painted,l.region.width);
+    if(l!==main) joinStreet(points,painted,l.region.width,rank(l)===1);
     const region={...l.region,points};
     painted.push(region);
     return {...l,region};
@@ -162,7 +164,7 @@ export function finishStreets(map:EditableMap, plan:ManduckPlan, layers:SceneVis
       if(end) points.splice(n-1,1,...end.reverse());
       if(start) points.splice(0,1,...start);
     }
-    return {...lane,materialId:finish.road,material:finish.road==='mandala-farm-earth'?'compacted-earth':'brick-paver',
+    return {...lane,materialId:finish.road,material:finish.road==='site-terracotta' || finish.road==='site-cinder'?'brick-paver':'compacted-earth',
       region:{...r,points,width}};
   });
   return [...base,...streets];
