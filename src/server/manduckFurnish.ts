@@ -57,6 +57,7 @@ export interface FurnishInput {
   count?: number;
 }
 export interface Furnishing {
+  seatLead?: boolean;
   assetId: string;
   dimensions: Vec3;
   backing?: boolean;
@@ -353,7 +354,7 @@ function solveZone(
     pattern==='aisle' && lead.role==='seat' && lead.series && lead.signature &&
     shelves.some(s=>s.hosts?.includes(lead.assetId) && (s.remaining??1)>0);
   fronts.push(...valid.filter(c => !c.backing && !c.companion && !c.portalOnly && c.role === 'seat' && (
-    (facingSeats || yardGroup) && (c.dimensions[0] >= 1.6 || plannedRoom && (c.series && c.signature || checks?.arc && directed && c.dimensions[0]*c.dimensions[2]>=.45)) ||
+    c.seatLead || (facingSeats || yardGroup) && (c.dimensions[0] >= 1.6 || plannedRoom && (c.series && c.signature || checks?.arc && directed && c.dimensions[0]*c.dimensions[2]>=.45)) ||
     independentSeat(c) || fittedSeat(c) || checks?.cadence && c.series && c.signature &&
       (pattern === 'island' || pattern === 'wall' && checks.explicitCount && c.dimensions[0]>=1.6)
   )));
@@ -373,6 +374,10 @@ function solveZone(
   const largeSupply = large.some(c=>c.series) ? requested : large.length;
   const largeLimit=Math.min(largeSupply,Math.max(0,zone.target[2]-(checks?.large ?? 0)));
   if (largeLimit) items.unshift(...large);
+  if(!items.length && plannedRoom) items=fronts.filter(c=>{
+    const [w,h,d]=c.dimensions;
+    return c.seatLead && w*d>=.36 && w*d<4 && h>=.28;
+  });
   const shallowRow = !items.length && (pattern === 'aisle' || pattern === 'stall');
   if (shallowRow) {
     // A run of upright cabinets or work surfaces can form a usable edge even if

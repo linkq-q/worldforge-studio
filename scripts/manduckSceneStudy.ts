@@ -65,11 +65,25 @@ api.nest([{host:款式ID或实例ID,at:"top",items:[小物款式ID,...]}]) 后�
 const indoor = `室内地面 Y=0。api.roomPoint(x,z,高度=0) 返回室内 XYZ。api.ceilingPoint(x,z,物高,顶下距离) 返回吊挂物底面 XYZ。先选 api.roomFinishes({look:"套装ID"})。门窗用 api.opening({id,kind:"window"或"door",wall:"north"或"south"或"west"或"east",offset,bottom,width,height}) 返回洞口ID，offset 是沿墙坐标。门扇用 api.place({assetId,roomOpeningId:洞口ID})，窗引入天光。api.hang({wall,assetId,count}) 布置墙挂。若需切角，在开门窗和放物前一次 api.roomShape([{corner:"nw",kind:"chamfer",x:3,z:3}])，角可用 nw/ne/sw/se，kind 也可 notch。主题单层。`;
 const outdoor = `室外围墙自动生成，留出边距。api.spawn([x,z],yaw度数) 设置出生点。api.place 的 position:[x,z] 自动贴地。先处理场地与水，再在实际地面上组织活动。api.water("id",{type:"lake"或"river"或"ocean",points:[[x,z],...],level:0,depth:2,width:6})，海与湖用多边形，河用中心线。api.environmentSample([x,z],{footprint:[宽,深]}) 返回 height,slope,waterDistance,insideBounds,heightRange，结合采样选择位置。重要道路用 api.route 的 surface:"soil"。api.surface({id,surface:"paving"或"grass"或"sand",region:{kind:"polygon",points:[[x,z],...]}}) 绘地块，也可 region:{kind:"circle",center:[x,z],radius}。路、地面和设施共用几何依据，交接自然。`;
 
-export function sceneStudy(arm:'A'|'B'|'C', map: EditableMap, prompt:string, capture:(v:Sketch)=>void): Study {
+const guided = `
+先想一眼能读出的主题关系，再定需要的工具。让参观者或使用者从一个活动自然进入下一个，在途中留几处能转身搜查的开口。主体旁边需要承上启下的中等轮廓，远近、大小、高低要能从地面分辨。让玩家在其中自然冒充不同事物。指出一处最容易被摆成假布景的地方和破解办法。`;
+const arrange = `
+用同一段程序构造可辨认的前景、中景和远景。先落实题目必需的场所、设施和几种有差异的参与者，再组织周围。沿真实工作面或地形延伸，不让人群、树木全排成等距曲线或沿边框贴一圈。保留组内联系与组间空隙，给8人留穿行、观察和折返空间。有人使用的成排设施要有分组过道，避免机械塞满和独占半场的空白。自写布置函数优先，compose 适合规则中型设施，返回为空就用实测尺寸直接摆必要主体。小座位、参与者、悬挂展品优先用 place。物件尺寸是米，dimensions 三轴同比变化。成群展示需要不同体量和轮廓时，主动在库里找到多种独立中件，错开剪影，别用一堆微小复制品代替。小物在目录写 carry-top/seat/inside/under 的承载位用 nest。球类场地会按球网或正对的一对球门/篮架自动画线，球网横跨短边，以其中心和朝向留出整场，球门或篮架本地 +Z 对着场中央。`;
+const interiors = `
+从下面选一套墙面地板呼应主要家具的材质和光色，控制大面积底色。真实采光窗会自动装框，开口不可交叠。墙挂要用 wall-mounted。用 api.rug([中心X,中心Z,宽,深],"amber"或"pine"或"red"或"compass") 在一楼铺地毯，返回成功与否。根据用途选择，围坐、听讲、休息和阅读区可以铺足以托住一组座席的大毯，主通道可用长毯，比赛场与湿区保留原地面。
+明确多层时先 const floors=api.tiers({levels:总层数2或3,wall:"west"或"east"或"north"或"south",span:沿墙长,offset:沿墙偏移, rise:层高4})，后三项可省。一次返回楼上各层数组，下标0是二楼。每项 {x,y,z,width,depth,from,to} 是实建回廊中心、宽深和楼梯下上口XYZ，已含楼梯和栏杆。三层宜靠东西短墙逐层退台。用返回范围 place 到对应 y，给每层不同用途，避开梯段与两端2米。不要再手摆楼板和梯子。`;
+const grounds = `
+可见水域用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于海湾、河口以外的片状水域以及延伸到边界的海面，边线贴场地边即可，河用 type:"river" 加 width。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。地块与路在入口接合，支路与主路宽度有别。`;
+
+export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string, capture:(v:Sketch)=>void): Study {
   if (arm==='A') return {};
   const size=map.room?.size ?? map.box.size;
+  const enhanced=arm==='D';
+  const roomGuide=enhanced || /(?:[23二三两]层|[23二三]楼)/.test(prompt) ? indoor.replace('主题单层。','') : indoor;
+  const landGuide=enhanced ? outdoor.replace(/api.water.*?中心线。/,'')+grounds : outdoor;
   return {
-    plan:questions+(arm==='C'?sketch:''),
+    studioTools:enhanced,
+    plan:questions+(arm==='C'?sketch:enhanced?guided:''),
     layout(brief,catalog) {
       const info=[prompt,'场地宽高深 '+size.join(' × ')+' 米', '策划交接',brief];
       if (arm==='C') {
@@ -77,7 +91,7 @@ export function sceneStudy(arm:'A'|'B'|'C', map: EditableMap, prompt:string, cap
         capture(drawing);
         info.push('本地计算的白盒，按实物调整。体块与折线仍需你用场景程序落实。',JSON.stringify(drawing));
       }
-      return [[build,map.sceneMode==='indoor'?indoor+'\n'+roomLookBrief(map.seed):outdoor,
+      return [[build+(enhanced?arrange:''),map.sceneMode==='indoor'?roomGuide+(enhanced?interiors:'')+'\n'+roomLookBrief(map.seed):landGuide,
         '库存行依次为款式ID、名称、宽、高、深、分类与标签。',catalog].join('\n'),info.join('\n')];
     }
   };

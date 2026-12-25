@@ -1,0 +1,74 @@
+import { expect, it, vi } from 'vitest';
+import { sceneStudy } from '../scripts/manduckSceneStudy';
+import { applyMapOperations } from '../src/shared/mapOperations';
+import { createEmptyMap } from '../src/shared/map';
+import { manduckSceneLibrary } from '../src/server/manduckLibrary';
+import { floorRug, terraceFloors } from '../src/server/sceneStudyTools';
+import { generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
+import * as model from '../src/server/modelApi';
+
+const room = () => createEmptyMap('活动厅','study',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
+
+async function build(prompt:string, source:string){
+  const map=room();
+  const stock=manduckSceneLibrary().filter(a=>/^asset-(?:a08bdadc|8417cc98|226a9cbd|77003d7e)-/.test(a.id) ||
+    a.tags.some(t=>t.startsWith('slot:')));
+  const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('门厅和活动区透过书架相连').mockResolvedValueOnce(source);
+  try{
+    const s=await generateMapCodeSuggestion(prompt,map,stock,{gameplayProfile:'manduck',scope:'scene',
+      promptMode:'main',mode:'generate',revisionMode:'first-pass',maxNewAssets:0,reuseExistingAssets:true,
+      spatialPolicy:'diagnose',sceneStudy:sceneStudy('D',map,prompt,vi.fn())});
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(s.codePlan?.code).toBe(source);
+    return applyMapOperations({...map,assets:stock},s.operations);
+  }finally{chat.mockRestore();}
+}
+
+it('keeps the original guide as a control and removes the contradictory single-floor instruction for tall briefs',()=>{
+  const guide=(arm:'B'|'D',prompt:string)=>sceneStudy(arm,room(),prompt,vi.fn()).layout!('brief','stock')[0];
+  expect(guide('B','展厅')).toContain('主题单层');
+  expect(guide('B','三层展厅')).not.toContain('主题单层');
+  expect(guide('B','三层展厅')).not.toContain('api.tiers');
+  expect(guide('D','三层展厅')).toContain('api.tiers');
+});
+
+it('returns nonoverlapping tiers with supported stair approaches and checks the envelope',()=>{
+  const r=room().room!;
+  for(const wall of ['east','west','north','south'] as const){
+    const [a,b]=terraceFloors(r,{levels:3,wall});
+    expect(b.from[1]).toBe(a.y);
+    expect(Math.abs(b.from[0]-a.x)).toBeLessThan(a.width/2-1);
+    expect(Math.abs(b.from[2]-a.z)).toBeLessThan(a.depth/2-1);
+    expect(Math.abs(b.to[0]-b.x)===b.width/2 || Math.abs(b.to[2]-b.z)===b.depth/2).toBeTruthy();
+  }
+  expect(terraceFloors({...r,size:[12,7,10]},{levels:3,wall:'west'})).toEqual([]);
+  expect(floorRug(r,[29,0,9,4],'red',123,0)).toBeUndefined();
+});
+
+it('places both storeys as editable decks with one full flight per rise',async()=>{
+  const map=await build('三层餐厅',`function plan(api){
+    const tiers=api.tiers({levels:3,wall:"west"});
+    for(const f of tiers)api.place({assetId:"@8417cc98",position:[f.x,f.y,f.z]});
+  }`);
+  expect(map.objects.filter(o=>o.foundation?.support==='deck').map(o=>o.transform.position[1])).toEqual([4,8]);
+  expect(map.objects.filter(o=>o.foundation?.top==='steps').map(o=>o.transform.position[1])).toEqual([0,4]);
+},20000);
+
+it('furnishes small seats and wall slots without requiring a structured brief',async()=>{
+  const map=await build('天花板下吊着彩旗的阅读角',`function plan(api){
+    api.roomFinishes({look:"opera"});
+    api.opening({kind:"window",id:"w",wall:"north",offset:-15,width:5,height:4,bottom:4});
+    api.hang({wall:"south",assetId:"@77003d7e",count:2});
+    api.rug([0,2,12,7],"pine");
+    api.rug([0,2,8,5],"red");
+    const focus=api.place({assetId:"@8417cc98",position:[0,0,-10]});
+    api.area("talk",[0,2,22,10],"阅读");
+    api.compose({zone:"talk",pattern:"aisle",items:["@a08bdadc"],face:focus,count:8,series:true});
+  }`);
+  expect(map.objects.filter(o=>o.roomOpeningId==='w')).toHaveLength(1);
+  expect(map.objects.some(o=>o.assetId?.startsWith('asset-77003d7e'))).toBe(true);
+  expect(map.objects.filter(o=>o.assetId?.startsWith('asset-a08bdadc')).length).toBeGreaterThan(3);
+  expect(map.interiorArtDirection?.rugs).toHaveLength(1);
+  expect(map.interiorArtDirection?.rugs[0].size).toEqual([12,7]);
+  expect(map.interiorArtDirection?.surfaces.floor).toBeDefined();
+},20000);
