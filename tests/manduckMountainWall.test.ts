@@ -26,7 +26,7 @@ it('encloses a first-pass outdoor draft offline, including after undo, redo and 
     const base = await store.createMap({ name: '雪峰', size: [60, 16, 60] });
     const createAsset = vi.fn();
     const answer = await generateMapCodeSuggestion('雪峰滑雪场', base, [], { ...first, createAsset });
-    expect(answer.draftFallback).toBeUndefined();
+    expect(answer.codePlan?.code).toBeTruthy();
     expect(createAsset).not.toHaveBeenCalled();
     expect(answer.operations.filter((op) => op.type === 'perimeter.set')).toHaveLength(1);
     const { map } = await store.commitTransaction(base.id, {
@@ -87,13 +87,14 @@ it('steps with the slope on all four sides, covers the inside face and leaves fl
   expect(normalizeMap(next).objects).toEqual(next.objects);
 });
 
-it('includes the offline ring on a fallback, never on a preview, authored ring or indoor room', async () => {
+it('does not insert a ring into a failed request, preview, authored ring or indoor room', async () => {
   const chat = vi.spyOn(model, 'llmChat').mockResolvedValue('');
   try {
     const field = createEmptyMap('农场', 'farm', [60, 16, 60]);
-    const fallback = await generateMapCodeSuggestion('农场', field, [], { ...first, approvedCode: undefined });
-    expect(fallback.draftFallback?.kind).toBe('template');
-    const ring = applyMapOperations(field, fallback.operations);
+    await expect(generateMapCodeSuggestion('农场',field,[],{...first,approvedCode:undefined,levelDesign:undefined})).rejects.toThrow();
+    expect(field.perimeter).toBeFalsy();
+    const valid = await generateMapCodeSuggestion('农场',field,[],first);
+    const ring = applyMapOperations(field, valid.operations);
     expect(ring.perimeter).toBeDefined();
     const room = createEmptyMap('厅', 'hall', [60, 13, 28], 'voxel', 'indoor', [60, 13, 28]);
     for (const base of [field, ring, room]) {

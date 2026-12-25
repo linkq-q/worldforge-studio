@@ -75,7 +75,7 @@ it('keeps a Manduck hall when a trailing accessory exceeds the family budget, wi
   const createAsset=vi.fn(async()=>model('asset-abcdabcd-7890','行李转盘',2,1,2));
   const answer=await generateMapCodeSuggestion('行李大厅',room,models,{...options,maxNewAssets:1,
     scope:'scene',promptMode:'main',revisionMode:'first-pass',approvedCode,createAsset});
-  expect(answer.draftFallback).toBeUndefined();
+  expect(answer.codePlan?.code).toBeTruthy();
   expect(createAsset).toHaveBeenCalledTimes(1);
   expect(applyMapOperations(room,answer.operations).objects.map(o=>o.assetId).sort()).toEqual([models[1].id,'asset-abcdabcd-7890'].sort());
   expect(answer.diagnostics?.some(d=>d.message.includes('对讲机座')&&d.message.includes('上限'))).toBe(true);

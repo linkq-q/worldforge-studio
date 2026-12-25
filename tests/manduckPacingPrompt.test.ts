@@ -33,7 +33,7 @@ async function capture(scene: 'indoor' | 'outdoor', title: string, extra='') {
       objectsPer100m2: 7
     });
     expect(mock).toHaveBeenCalledTimes(2);
-    expect(result.draftFallback).toBeUndefined();
+    expect(result.codePlan?.code).toBeTruthy();
     const [plan, layout] = mock.mock.calls.map(([messages]) => messages.map((m) => m.content));
     return { planner: plan[0], data: JSON.parse(String(plan[1])), script: layout.join('\n'), result };
   } finally {

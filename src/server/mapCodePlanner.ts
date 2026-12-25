@@ -1,6 +1,5 @@
 import { proposeLevelFlight, validateLevelFlight } from './manduckLevelFlight';
 import { familyName, furnishingGap, plantingRow, safeSibling, stallDisplayCount } from './manduckVariant';
-import { manduckDraft } from './manduckDraft';
 import { canShapeManduckGround } from './manduckTerrainForms';
 import { conflictsWithFlatBrief, manduckTerrainBrief, manduckRelief, manduckGroundBase, useDraftDaylight } from './manduckTerrain';
 import { createManduckPistes, type PisteBinding } from './manduckTerrainSki';
@@ -164,7 +163,7 @@ import {
 import { runAssetGenerationPool, type AssetTaskReporter } from './assetGenerationPool';
 import type { AssetGenerationRequest } from './mapAi';
 import { validateMapSuggestion } from './mapSuggestionValidation';
-import { ChatPartialResponseError, llmChat } from './modelApi';
+import { llmChat } from './modelApi';
 import { CLUSTER_API_PROMPT, solveCluster, type ClusterInput } from './mapCluster';
 import { MANDUCK_STANDING, formatManduckGameplay, manduckPreviewMap, measureManduckGameplay } from '../shared/manduckGameplay';
 import { formatIndoorLevel, indoorLevelFindings, measureIndoorLevel } from '../shared/indoorLevelMetrics';
@@ -955,49 +954,16 @@ export async function generateMapCodeSuggestion(
     options.scope==='scene' && options.promptMode==='main' && options.revisionMode==='first-pass' &&
     !options.systemPromptOverride && !options.legacyApis &&
     !map.world && map.sceneMode!=='mixed';
-  if(!first) return generateMapCodeInner(prompt,map,assets,options);
-  const enclose = (draft: MapAiSuggestion) => map.sceneMode === 'outdoor' && !map.perimeter &&
-    !options.discoveryOnly && !draft.blocked ? withPerimeter(draft, themeWall(prompt), true) : draft;
-  let stage='策划';
-  let fallbackPool: readonly MapAsset[]=[];
-  let design: string | undefined;
-  let reason:string;
-  try {
-    const result=await generateMapCodeInner(prompt,map,assets,options,(phase,pool,brief)=>{
-      stage=phase;
-      if (pool) fallbackPool=pool;
-      if (brief) design=brief;
-    });
-    if(result.operations.some(op=>op.type==='object.add') || result.blocked) return enclose(result);
-    reason='布局脚本没有生成物件';
-  } catch(error) {
-    if(options.signal?.aborted || (error instanceof Error && error.name==='AbortError')) throw error;
-    const message=error instanceof Error ? error.message : '';
-    if(/(?:api[_ -]?key|missing[_ -]?key|unauthorized|forbidden_provider|401|403|map_code_asset_generation_unavailable)/i.test(message)) throw error;
-    if(stage==='校验' || (stage==='执行' && !/map_code|indoor_map|invalid_|missing_|unknown_|plan_|relief_|(?:Syntax|Type|Reference)Error/.test(message))) throw error;
-    reason=stage==='执行' ? '布局脚本执行失败' : stage+'没有返回可用内容';
-    if(/SyntaxError|missing \)|Unexpected token/i.test(message)) reason='布局脚本存在语法错误，无法直接执行';
-    if(/Unexpected end of input|unterminated/i.test(message)) reason='布局脚本不完整';
-    if(/chat_service_unreachable|fetch failed|network error/i.test(message)) reason=stage+'请求未能连接到生成服务';
-    if(/timed[_ ]out|timeout/i.test(message)) reason=stage+'超时';
-    if(/relief_requires_half_metre/.test(message)) reason='台地标高不符合半米层级或站立净空';
-    if(/relief_region_too_small/.test(message)) reason='台地范围小于地形采样网格';
-    if(/map_code_asset_requirement_limit/.test(message)) reason='新资产声明超过可处理上限';
-    if(/unknown_library_asset/.test(message)) reason='脚本引用了未开放的资产';
-    if(/forbidden_content/.test(message)) reason='脚本要求的资产与房间边界冲突';
-    if (error instanceof ChatPartialResponseError || /response stream was interrupted|chat_stream_failed/i.test(message))
-      reason=stage+'响应中断，未收到完整内容';
-    recordGenerationTrace('map.draft-fallback',{stage,reason,code:message.match(/^[a-z_]+/)?.[0]});
-  }
+  const result=await generateMapCodeInner(prompt,map,assets,options);
+  if (!first || result.blocked) return result;
   options.signal?.throwIfAborted();
-  options.onProgress?.({phase:'complete',label:reason+'，已切换为可编辑模板'});
-  const stock=options.uniqueObjects?.length || options.approvedCode ? [] : fallbackPool;
-  return enclose(manduckDraft(map,reason,options.roomFinishes,prompt,stock,design));
+  if (!result.operations.some(op=>op.type==='object.add')) throw Error('map_code_empty_layout');
+  return map.sceneMode==='outdoor' && !map.perimeter && !options.discoveryOnly
+    ? withPerimeter(result,themeWall(prompt),true) : result;
 }
 
 async function generateMapCodeInner(
-  prompt:string, map:EditableMap, assets:readonly MapAsset[], options:MapCodePlannerOptions,
-  mark:(stage:string, pool?:readonly MapAsset[], brief?:string)=>void=()=>{}
+  prompt:string, map:EditableMap, assets:readonly MapAsset[], options:MapCodePlannerOptions
 ):Promise<MapAiSuggestion>{
   const requestMode = options.mode ?? 'generate';
   const indoorRoom = map.sceneMode === 'indoor' ? map.room : null;
@@ -1028,7 +994,6 @@ async function generateMapCodeInner(
     '在鸭子眼高组织远近遮挡。多个活动中心各用不同轮廓和接近面，用同一材质或主色联系。只有题面确有主角时才给主角连同背景留视线，可偏置，不必居中。'+
     (indoorRoom ? '外围门后没有场景。用户未要求敞开时，从库存按场所、主色选一款闭合门扇，正面朝室内，按洞口宽高放进门框，内侧留落脚和进场路线。有主墙时呼应邻近工位，招牌贴合服务位置。除非点题需要，用空间里的活动认出场所，避免给场景挂大字标题。' : '');
   const intentText = prompt+' '+(options.focusPrompt ?? '');
-  if (manduck) mark('策划',availableAssets);
   const shelf=manduck && availableAssets.some(sceneEntry) ? libraryIndex(availableAssets,!!indoorRoom,intentText) : [];
   const designAssets=shelf.length ? planningInventory(availableAssets,!!indoorRoom,intentText) : availableAssets;
   const variety = varietyBudget(indoorRoom?'indoor':'outdoor',groundArea,
@@ -1074,7 +1039,7 @@ async function generateMapCodeInner(
         })
       }) }
     ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.45,
-      maxTokens: 1200, retryConnectionOnly:true, maxAttempts: 2, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
+      maxTokens: 1200, retryConnectionOnly:true, retryInterruptedStream:true, maxAttempts: 2, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
       signal: options.signal, onProgress: options.onProgress });
     levelDesign = design.trim().slice(0, 2000);
     if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
@@ -1223,7 +1188,6 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       : '',
     focalPreference ? `User focal preference (optional, interpret rather than blindly obey): ${focalPreference}` : ''
   ].filter(Boolean).join('\n\n');
-  mark('布局脚本',reusableAssets,levelDesign);
   let code = options.approvedCode
     ? normalizeMapCodePlan(options.approvedCode)
     : normalizeMapCodePlan(await llmChat([
@@ -1235,7 +1199,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
         temperature: 0.25,
         maxTokens: 16_000,
         traceStage: 'map.initial-plan',
-        ...(manduck ? {retryConnectionOnly:true,maxAttempts:2 as const} : {}),
+        ...(manduck ? {retryConnectionOnly:true,retryInterruptedStream:true,maxAttempts:2 as const} : {}),
         fetchImpl: options.fetchImpl,
         signal: options.signal,
         onProgress: options.onProgress
@@ -1265,9 +1229,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
     layoutPreferences.namedProps=named.map(a=>a.id);
     for(const item of named) if(!reusableAssets.some(a=>a.id===item.id)) reusableAssets.push(item);
   }
-  mark('校验');
   options.validateCode?.(code);
-  mark('执行');
   const executionAssets = requestMode === 'refine' ? assets : reusableAssets;
   const execution = options.revisionMode === 'first-pass'
     ? runFirstPassMapCodeDiscovery(code, map, executionAssets, maxNewAssets, options)

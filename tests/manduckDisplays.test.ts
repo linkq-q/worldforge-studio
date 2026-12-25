@@ -73,7 +73,7 @@ async function shelves(seed: number, prompt = '社区图书馆') {
     createAsset:async()=>{calls++;throw Error('unexpected generation');}
   });
   expect(calls).toBe(0);
-  expect(result.draftFallback).toBeUndefined();
+  expect(result.codePlan?.code).toBeTruthy();
   expect(result.generatedAssets).toHaveLength(0);
   const map = applyMapOperations({...m,assets:lib},result.operations);
   const rootDir = await mkdtemp(join(tmpdir(),'library-displays-'));

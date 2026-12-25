@@ -240,8 +240,6 @@ export interface MapTransactionSummary {
 
 export interface MapAiSuggestion {
   summary: string;
-  /** A locally authored preview, not a successful theme or a code approval. */
-  draftFallback?: {kind:'template';reason:string};
   generationTraceId?: string;
   operations: MapOperation[];
   renderPromptSuggestions: string[];

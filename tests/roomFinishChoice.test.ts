@@ -5,9 +5,8 @@ import { createEmptyMap, normalizeMap, ROOM_WALLS } from '../src/shared/map';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { normalizeInteriorArtDirection } from '../src/shared/interiorArtDirection';
 import { normalizeFinishChoice, roomLook, roomLookBrief } from '../src/shared/roomFinishLibrary';
-import { executeMapCodePlan } from '../src/server/mapCodePlanner';
+import { executeMapCodePlan, generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import { manduckIndoorLighting } from '../src/server/manduckRoomFinish';
-import { manduckDraft } from '../src/server/manduckDraft';
 import { renderRoomSurfaceFinishEditor, bindRoomSurfaceFinishEditor } from '../src/client/interiorFinishPanel';
 
 const room = () => createEmptyMap('新场景', 'test', [60, 13.5, 28.32], 'voxel', 'indoor', [60, 13.5, 28.32]);
@@ -102,7 +101,7 @@ describe('wall and floor are independent choices', () => {
       });
       expect(chat).toHaveBeenCalledTimes(2);
       expect(JSON.stringify(chat.mock.calls[1][0])).toContain('用户已选择');
-      expect(result.draftFallback).toBeUndefined();
+      expect(result.codePlan?.code).toBeTruthy();
       const first = applyMapOperations(m, result.operations);
       expectPair(first, 'bay', 'tea');
       expect(first.lighting.indoorPreset).toBe('gallery');
@@ -110,11 +109,16 @@ describe('wall and floor are independent choices', () => {
       chat.mockRestore();
     }
   });
-  it('keeps user choices even if no script can be run', () => {
+  it('keeps user finishes intact on failed generation',async()=>{
     const m = room();
-    const draft = manduckDraft(m, 'no script', { look: 'salon', wall: 'bay', floor: 'tea' });
-    expectPair(applyMapOperations(m, draft.operations), 'bay', 'tea');
-    expect(draft.draftFallback?.kind).toBe('template');
+    edit(m,'north','look','bay');
+    const initial=structuredClone(m);
+    const chat=vi.spyOn(model,'llmChat').mockRejectedValue(new Error('chat_service_unreachable'));
+    try {
+      await expect(generateMapCodeSuggestion('图书馆',m,[],{gameplayProfile:'manduck',scope:'scene',
+        promptMode:'main',revisionMode:'first-pass'})).rejects.toThrow('chat_service_unreachable');
+      expect(m).toEqual(initial);
+    } finally { chat.mockRestore(); }
   });
   it('manual kit, one face, whole room and independent floor survive reopening and keep existing lighting', () => {
     let m = room();

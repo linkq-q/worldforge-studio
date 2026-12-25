@@ -198,10 +198,9 @@ describe('read-only scene library', () => {
     expect(tagged.operations.some(o=>o.type==='object.add'&&o.object.assetId===lamp.id)).toBe(true);
     expect(placed.operations.some(o=>o.type==='object.add'&&o.object.assetId===lamp.id)).toBe(true);
     expect(placed.diagnostics?.some(d=>d.message.includes('同名同尺寸'))).toBe(true);
-    for(const p of [run('华丽声部壁灯'),run('声部壁灯',6),run('声部壁灯',2.8,false),
-        run('声部壁灯',2.8,true,false),run('声部壁灯',2.8,true,true,2)]) {
-      expect((await p).operations.some(o=>o.type==='object.add'&&o.object.assetId===lamp.id)).toBe(false);
-    }
+    await Promise.all([run('华丽声部壁灯'),run('声部壁灯',6),run('声部壁灯',2.8,false),
+      run('声部壁灯',2.8,true,false),run('声部壁灯',2.8,true,true,2)]
+      .map(result=>expect(result).rejects.toThrow('empty_map_code_plan')));
   });
 
   it('binds a renamed subject only to its approved request and keeps the measured geometry',async()=>{
@@ -224,12 +223,12 @@ describe('read-only scene library', () => {
     };
     const used=await run('逗捧双鹅');
     expect(used?.type==='object.add' && used.object.transform?.scale).toEqual([1,1,1]);
-    expect(await run('逗捧双鹅',4.64)).toBeUndefined();
-    expect(await run('双鹅')).toBeUndefined();
-    expect(await run('改编逗捧双鹅')).toBeUndefined();
+    await expect(run('逗捧双鹅',4.64)).rejects.toThrow('empty_map_code_plan');
+    await expect(run('双鹅')).rejects.toThrow('empty_map_code_plan');
+    await expect(run('改编逗捧双鹅')).rejects.toThrow('empty_map_code_plan');
     const scaled={...duo,libraryMetadata:{...duo.libraryMetadata!,recommendedScale:1.04}};
-    expect(await run('逗捧双鹅',4.65,[scaled])).toBeUndefined();
-    expect(await run('逗捧双鹅',4.65,[duo,{...duo,id:'asset-aaff9988-12345678-md1'}])).toBeUndefined();
+    await expect(run('逗捧双鹅',4.65,[scaled])).rejects.toThrow('empty_map_code_plan');
+    await expect(run('逗捧双鹅',4.65,[duo,{...duo,id:'asset-aaff9988-12345678-md1'}])).rejects.toThrow('empty_map_code_plan');
   });
 
   it('retrieves finished small props by use and exact name without leaking them into unrelated scenes',()=>{

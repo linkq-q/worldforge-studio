@@ -63,6 +63,8 @@ export interface ChatApiOptions {
   traceStage?: string;
   maxAttempts?: 1 | 2 | 3;
   retryConnectionOnly?: boolean;
+  /** Map design/layout only. Replay the same request once if its transport broke mid-response. */
+  retryInterruptedStream?: boolean;
 }
 
 /** A failed chat transport that still delivered model output to the caller. */
@@ -308,6 +310,15 @@ export function isConnectionFailure(error: unknown): boolean {
     (cause.code === 'ETIMEDOUT' && 'syscall' in cause && cause.syscall === 'connect');
 }
 
+function interruptedTransport(error: unknown): boolean {
+  for (let depth=0; depth<4 && error && typeof error==='object'; depth++) {
+    if ('code' in error && ['ECONNRESET','EPIPE','UND_ERR_SOCKET','UND_ERR_BODY_TIMEOUT'].includes(String(error.code))) return true;
+    if (error instanceof Error && /response stream (?:was )?interrupted|^chat_stream_failed$|^terminated$/i.test(error.message)) return true;
+    error='cause' in error ? error.cause : undefined;
+  }
+  return false;
+}
+
 export async function llmChat(messages: readonly ChatMessage[], options: ChatApiOptions = {}): Promise<string> {
   if (currentCodexRun()) {
     const stage = options.traceStage ?? 'chat';
@@ -343,7 +354,7 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
   });
   trace('chat.request', { startedAt, body: JSON.parse(String(init.body)) });
   let lastError: unknown;
-  const maxAttempts = Math.min(options.maxAttempts ?? 3, options.retryConnectionOnly ? 2 : 3);
+  const maxAttempts = Math.min(options.maxAttempts ?? 3, options.retryConnectionOnly || options.retryInterruptedStream ? 2 : 3);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     options.signal?.throwIfAborted();
     const attemptStartedAt = Date.now();
@@ -355,10 +366,12 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
     });
     let response: Response;
     let receivedHeaders = false;
+    let accepted = false;
     let data: ChatApiResponse;
     try {
       response = await fetcher(url, init);
       receivedHeaders = true;
+      accepted = response.ok;
       const streaming = String(response.headers.get('content-type')).includes('text/event-stream');
       trace('chat.headers', { attempt, status: response.status, contentType: response.headers.get('content-type'), elapsedMs: Date.now() - attemptStartedAt });
       if (response.ok) options.onProgress?.({
@@ -367,7 +380,7 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
         detail: streaming ? '等待推理摘要' : '本次使用兼容 JSON 响应'
       });
       else options.onProgress?.({ phase: 'consulting', label: `模型服务返回 HTTP ${response.status}` });
-      data = await readChatApiResponse(response, options.onProgress, (type, value) => trace(`chat.${type}`, { attempt, value }));
+      data = await readChatApiResponse(response, options.onProgress, (type, value) => trace(`chat.${type}`, { attempt, value }), options.retryInterruptedStream);
       trace('chat.response', { attempt, status: response.status, elapsedMs: Date.now() - attemptStartedAt, response: data });
       if (reasoningLogPath) {
         try {
@@ -394,6 +407,11 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
     } catch (error) {
       trace('chat.attempt.error', { attempt, elapsedMs: Date.now() - attemptStartedAt, error, cancelled: options.signal?.aborted || isAbortError(error) });
       if (options.signal?.aborted || isAbortError(error)) throw error;
+      if (options.retryInterruptedStream && attempt < maxAttempts && (!receivedHeaders || accepted) && interruptedTransport(error)) {
+        options.onProgress?.({phase:'consulting',label:'连接中断，重试当前步骤'});
+        await abortableDelay(500,options.signal);
+        continue;
+      }
       if (options.retryConnectionOnly && receivedHeaders) throw error;
       if (attempt === maxAttempts || (options.retryConnectionOnly && !isConnectionFailure(error))) {
         if (error instanceof ChatPartialResponseError) throw error;
@@ -412,6 +430,11 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
       ? new ChatPartialResponseError(message, data.content)
       : new Error(message);
     trace('chat.attempt.rejected', { attempt, error });
+    if (options.retryInterruptedStream && response.ok && attempt < maxAttempts && interruptedTransport(error)) {
+      options.onProgress?.({phase:'consulting',label:'响应中断，重试当前步骤'});
+      await abortableDelay(500,options.signal);
+      continue;
+    }
     if (options.retryConnectionOnly || !isRetryableChatResponse(data, response.status) || attempt === maxAttempts) throw error;
     lastError = error;
     await abortableDelay(/overload|rate.?limit|server busy/i.test(data.error ?? '') ? attempt * 1000 : 300, options.signal);
@@ -429,7 +452,8 @@ function assetProviders(options: ModelApiOptions): readonly ModelProvider[] {
 async function readChatApiResponse(
   response: Response,
   onProgress?: ChatApiOptions['onProgress'],
-  observe?: (type: string, value: unknown) => void
+  observe?: (type: string, value: unknown) => void,
+  checkCompletion = false
 ): Promise<ChatApiResponse> {
   if (!String(response.headers.get('content-type')).includes('text/event-stream')) {
     const raw = await response.text();
@@ -458,6 +482,8 @@ async function readChatApiResponse(
   let reasoning = '';
   let error = '';
   const streamEvents = new Set<string>();
+  let openAiChunks = false;
+  let complete = false;
   // Reasoning deltas can arrive dozens of times per second; forwarding every
   // one floods the client progress panel and freezes its main thread. Coalesce
   // them into at most one summary per interval, flushed once at stream end.
@@ -489,7 +515,7 @@ async function readChatApiResponse(
     }
     if (dataLines.length === 0) return;
     const data = dataLines.join('\n');
-    if (data === '[DONE]') return;
+    if (data === '[DONE]') { complete=true; return; }
     const payload = JSON.parse(data) as {
       type?: string;
       delta?: string;
@@ -502,12 +528,16 @@ async function readChatApiResponse(
       ok?: boolean;
       done?: boolean;
       choices?: Array<{
+        finish_reason?: string | null;
         delta?: { content?: string; reasoning_content?: string };
         message?: { content?: string };
       }>;
     };
     const type = payload.type ?? event;
     const stage = payload.stage ?? event;
+    if (payload.choices?.[0]?.delta || type==='response.output_text.delta') openAiChunks=true;
+    if (payload.choices?.[0]?.finish_reason || type==='response.completed' || type==='response.output_text.done' ||
+        stage==='result' || stage==='done' || payload.done) complete=true;
     streamEvents.add(payload.stage ?? payload.type ?? event);
     // Some relays finish an HTTP 200 stream with just {error:{message}}.
     // Keep the partial text for diagnosis but never pass it off as a complete plan.
@@ -579,6 +609,7 @@ async function readChatApiResponse(
       if (done) break;
     }
     consume(buffer);
+    if (checkCompletion && !error && openAiChunks && !complete) error='Upstream response stream was interrupted';
   } catch (error) {
     observe?.('stream.error', { error, partialContent: content, partialReasoning: reasoning, unparsedTail: buffer });
     if (!isAbortError(error) && content.trim()) throw new ChatPartialResponseError(

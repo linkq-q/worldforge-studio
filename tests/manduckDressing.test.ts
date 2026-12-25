@@ -975,7 +975,7 @@ it('builds only the chosen extras, preserving the intended seating axis when its
   expect(requested.sort()).toEqual(['主持台', '插画卡'].sort());
   expect(modes.get('主持台')).toBe('voxel-pro');
   expect(modes.get('插画卡')).toBe('voxel');
-  expect(result.draftFallback).toBeUndefined();
+  expect(result.codePlan?.code).toBeTruthy();
   const out = applyMapOperations({ ...m, assets: [...assets, prop] }, result.operations);
   const seats = out.objects.filter((o) => o.assetId === 'bench');
   expect(seats.length).toBeGreaterThanOrEqual(4);
@@ -1010,7 +1010,7 @@ it('resolves a short library handle and preserves the cabinet and independent ad
     createAsset:async()=>{calls++;throw Error('unexpected generation');}
   });
   expect(calls).toBe(0);
-  expect(result.draftFallback).toBeUndefined();
+  expect(result.codePlan?.code).toBeTruthy();
   const out=applyMapOperations({...m,assets:all},result.operations);
   const host=out.objects.find(o=>o.assetId===cabinet?.id);
   expect(host).toBeDefined();

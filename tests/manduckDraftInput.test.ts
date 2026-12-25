@@ -42,10 +42,11 @@ it('fixes one surplus quote at a proven asset reference only at the compiler err
   const good=code.replace('box"','box');
   const result=await request(code);
   expect(validateCode).toHaveBeenLastCalledWith(good);
-  expect(result.draftFallback).toBeUndefined();
+  expect(result.codePlan?.code).toBeTruthy();
   expect(result.diagnostics?.some(d=>d.message.includes('引号')&&d.message.includes('4'))).toBe(true);
   for (const intact of [good,code.replace('box"','unknown"'),code.replace('box"','box""'),code.replace('box"','box" +name')]) {
-    await request(intact);
+    if (intact===good) await request(intact);
+    else await expect(request(intact)).rejects.toThrow();
     expect(validateCode).toHaveBeenLastCalledWith(intact);
   }
 });
@@ -55,22 +56,23 @@ it('accepts only clearly surplus closing brackets on generated role arguments be
   const fetchImpl:typeof fetch=async()=>Response.json({ok:true,content:++calls===1?levelDesign:plan});
   const validateCode=vi.fn();
   const reply=await generateMapCodeSuggestion('蜜蜂花园',map,[stock],{...setup,validateCode,fetchImpl});
-  expect(reply.draftFallback).toBeUndefined();
+  expect(reply.codePlan?.code).toBeTruthy();
   expect(calls).toBe(2);
   const {objects}=applyMapOperations(map,reply.operations);
   expect(objects.filter(o=>!isPerimeterId(o.id)).map(o=>o.assetId)).toEqual([stock.id,stock.id]);
   expect(objects.filter(o=>isPerimeterId(o.id))).toHaveLength(40);
   expect(validateCode).toHaveBeenCalledWith(plan.replaceAll('"]);','");'));
   expect(reply.diagnostics?.some(d=>d.message.includes('2 处')&&d.message.includes('方括号'))).toBe(true);
-  const manual=await generateMapCodeSuggestion('手填',map,[stock],{...setup,approvedCode:plan});
-  expect(manual.draftFallback?.kind).toBe('template');
+  await expect(generateMapCodeSuggestion('手填',map,[stock],{...setup,approvedCode:plan})).rejects.toThrow();
 });
 it('never rewrites a legal argument array or guesses a broken expression',async()=>{
   for(const code of [plan.replaceAll('"role-','["role-'),plan.replace('api.place','function)')]){
     let calls=0;
     const fetchImpl:typeof fetch=async()=>Response.json({ok:true,content:++calls===1?levelDesign:code});
     const validateCode=vi.fn();
-    await generateMapCodeSuggestion('蜜蜂花园',map,[stock],{...setup,validateCode,fetchImpl});
+    const request=generateMapCodeSuggestion('蜜蜂花园',map,[stock],{...setup,validateCode,fetchImpl});
+    if(code.includes('function)')) await expect(request).rejects.toThrow();
+    else await request;
     expect(validateCode).toHaveBeenCalledWith(code);
     expect(calls).toBe(2);
   }

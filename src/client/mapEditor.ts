@@ -2085,7 +2085,7 @@ class MapEditor {
             <span>Scene Code 代码处理（首次生成）</span>
             <select id="map-ai-code-revision-mode" ${this.state.busy ? 'disabled' : ''}>
               <option value="repair" ${this.mapAiCodeRevisionMode === 'repair' ? 'selected' : ''}>自动修错并按真实资产调整</option>
-              <option value="first-pass" ${this.mapAiCodeRevisionMode === 'first-pass' ? 'selected' : ''}>保留首稿（曼德鸭执行失败时提供模板）</option>
+              <option value="first-pass" ${this.mapAiCodeRevisionMode === 'first-pass' ? 'selected' : ''}>保留首稿（中断时重试一次）</option>
             </select>
           </label>
           <label class="field compact">
@@ -3314,23 +3314,6 @@ class MapEditor {
         undefined,
         (plan) => this.showCodePlanPreview(plan)
       );
-      if (suggestion.draftFallback?.kind==='template') {
-        this.clearCodePlanPreview(false);
-        this.pendingCode = null;
-        this.pendingCompositionPlan = null;
-        this.codePlanSaved = false;
-        this.mapAiLastFailure = null;
-        this.mapAiReplayToken = null;
-        this.mapPreviewKind = 'ai';
-        this.mapAiSuggestion = suggestion;
-        this.mapAiComparisonMap = map;
-        this.mapAiPreviewMap = applyMapOperations(this.mapWithEditorAssets(map),suggestion.operations);
-        this.mapAiPreviewVisible = true;
-        this.state.selectedObjectId = null;
-        this.state.message = suggestion.summary + ' 尚未应用。';
-        await this.refreshScene();
-        return;
-      }
       if (!suggestion.codePlan?.code) throw new Error('灰盒规划未返回可确认的场景 Code');
       this.pendingCode = { suggestion, prompt, ...libraries };
       this.codePlanSaved = false;
@@ -3521,13 +3504,12 @@ class MapEditor {
       this.mapAiComparisonMap = baseWasSaved ? previewBase : comparisonMap;
       this.mapAiPreviewVisible = true;
       this.state.selectedObjectId = null;
-      this.state.message = suggestion.draftFallback ? suggestion.summary + ' 尚未应用。'
-        : automatic ? '第二轮规划提升已完成，尚未应用' : 'AI 地图预览已生成，尚未应用';
+      this.state.message = automatic ? '第二轮规划提升已完成，尚未应用' : 'AI 地图预览已生成，尚未应用';
       this.clearCodePlanPreview(false);
       await this.refreshScene();
       if (quick) {
         updateAgentProgress(this.mapAgentProgress, { phase: 'complete', label: '轻量魔法预览完成，等待应用' });
-      } else if (!visualRepair && !suggestion.draftFallback) {
+      } else if (!visualRepair) {
         window.setTimeout(() => void this.runMapVisualFinalReview(), 0);
       }
     } catch (error) {
