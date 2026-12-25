@@ -3,16 +3,15 @@ import { sceneStudy } from '../scripts/manduckSceneStudy';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { createEmptyMap } from '../src/shared/map';
 import { manduckSceneLibrary } from '../src/server/manduckLibrary';
-import { floorRug, terraceFloors } from '../src/server/sceneStudyTools';
+import { floorRug, terraceFloors, upperPoint, tierConflict } from '../src/server/sceneStudyTools';
 import { generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import * as model from '../src/server/modelApi';
 
 const room = () => createEmptyMap('活动厅','study',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
 
-async function build(prompt:string, source:string){
-  const map=room();
+async function build(prompt:string, source:string, map=room()){
   const stock=manduckSceneLibrary().filter(a=>/^asset-(?:a08bdadc|8417cc98|226a9cbd|77003d7e)-/.test(a.id) ||
-    a.tags.some(t=>t.startsWith('slot:')));
+    a.tags?.some(t=>t.startsWith('slot:')));
   const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('门厅和活动区透过书架相连').mockResolvedValueOnce(source);
   try{
     const s=await generateMapCodeSuggestion(prompt,map,stock,{gameplayProfile:'manduck',scope:'scene',
@@ -37,6 +36,10 @@ it('returns nonoverlapping tiers with supported stair approaches and checks the 
   for(const wall of ['east','west','north','south'] as const){
     const [a,b]=terraceFloors(r,{levels:3,wall});
     expect(b.from[1]).toBe(a.y);
+    expect(upperPoint([a,b],3,.5,.5)).toEqual([b.x,b.y,b.z]);
+    expect(upperPoint([a,b],3,.5,1.2)).toBeUndefined();
+    expect(tierConflict([a,b],b.from,[.8,.7,.8],0)).toContain('梯');
+    expect(tierConflict([a,b],[b.x+b.width/2,b.y,b.z],[.9,1,.9],0)).toContain('楼板');
     expect(Math.abs(b.from[0]-a.x)).toBeLessThan(a.width/2-1);
     expect(Math.abs(b.from[2]-a.z)).toBeLessThan(a.depth/2-1);
     expect(Math.abs(b.to[0]-b.x)===b.width/2 || Math.abs(b.to[2]-b.z)===b.depth/2).toBeTruthy();
@@ -49,7 +52,11 @@ it('places both storeys as editable decks with one full flight per rise',async()
   const map=await build('三层餐厅',`function plan(api){
     const tiers=api.tiers({levels:3,wall:"west"});
     for(const f of tiers)api.place({assetId:"@8417cc98",position:[f.x,f.y,f.z]});
+    api.place({assetId:"@a08bdadc",position:[22,8,3]});
+    api.place({assetId:"@a08bdadc",position:tiers[1].from});
+    api.up(3,"@a08bdadc",.7,.5);
   }`);
+  expect(map.objects.filter(o=>o.assetId?.startsWith('asset-a08bdadc'))).toHaveLength(1);
   expect(map.objects.filter(o=>o.foundation?.support==='deck').map(o=>o.transform.position[1])).toEqual([4,8]);
   expect(map.objects.filter(o=>o.foundation?.top==='steps').map(o=>o.transform.position[1])).toEqual([0,4]);
 },20000);
@@ -71,4 +78,29 @@ it('furnishes small seats and wall slots without requiring a structured brief',a
   expect(map.interiorArtDirection?.rugs).toHaveLength(1);
   expect(map.interiorArtDirection?.rugs[0].size).toEqual([12,7]);
   expect(map.interiorArtDirection?.surfaces.floor).toBeDefined();
+},20000);
+
+it('handles a redundant handle marker, bare reference and excess windows without discarding the scene',async()=>{
+  const stock=manduckSceneLibrary().find(a=>a.id.startsWith('asset-a08bdadc'))!;
+  const map=await build('演讲厅',`function plan(api){
+    const id=api.place({assetId:"@${stock.id}",position:[0,0,0]});
+    api.place({assetId:"@8417cc98",position:[0,0,6],facing:id});
+    for(let i=0;i<33;i++)api.opening({id:'window'+i,kind:'window',wall:'north',offset:i-16,width:.8,height:1,bottom:5});
+  }`);
+  expect(map.room?.openings.length).toBe(32);
+  expect(map.objects.some(o=>o.assetId===stock.id)).toBe(true);
+  const p=map.spawnPoints[0];
+  expect(Math.hypot(p[0],p[2])).toBeGreaterThan(0);
+  expect(Math.hypot(p[0],p[2])).toBeLessThanOrEqual(2);
+},20000);
+
+it('snaps an implied zero to terrace level but keeps an explicit height or opt-out',async()=>{
+  const ground=createEmptyMap('运动场','playground',[60,16,60]);
+  ground.terrain.style='terrace';
+  const map=await build('露天球场',`function plan(api){
+    api.place({assetId:"@8417cc98",position:[1,0,1]});
+    api.place({assetId:"@8417cc98",position:[7,0,1],terrain:false});
+    api.place({assetId:"@8417cc98",position:[-7,4,1]});
+  }`,ground);
+  expect(map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98')).map(o=>o.transform.position[1])).toEqual([.5,0,4]);
 },20000);

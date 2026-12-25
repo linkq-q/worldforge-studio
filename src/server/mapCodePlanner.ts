@@ -74,7 +74,7 @@ import { resolveManduckIntersections, type IntersectionOrigin } from './manduckI
 import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } from './manduckDraftInput';
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
-import { floorRug, terraceFloors } from './sceneStudyTools';
+import { floorRug, terraceFloors, tierConflict, upperPoint } from './sceneStudyTools';
 import { manduckAccess, flightBrief, noStairs } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
@@ -1967,7 +1967,8 @@ function executeMapCodePlanInternal(
       return id;
     }
     if (!id.startsWith('@')) return id;
-    const found = catalog.get(id);
+    const found = catalog.get(id) ?? (options.studioTools && id.startsWith('@asset-') && assetById.has(id.slice(1))
+      ? id.slice(1) : undefined);
     if (found) requestedModels?.add(found);
     // A mistyped short handle must not grant access to another library,
     // nor discard every valid module of a first draft. Never fuzzy-match IDs.
@@ -2144,6 +2145,8 @@ function executeMapCodePlanInternal(
   });
   const studio = !!options.studioTools && !!options.freeComposition && isManduckDraft;
   const fittedDecks=new Set<string>();
+  const skippedWindows=new Set<string>();
+  let upperFloors:ReturnType<typeof terraceFloors>=[];
   const carpets:NonNullable<ReturnType<typeof floorRug>>[]=[];
   const allowStair = isManduckDraft ? manduckAccess(options.manduckIntent ?? '') : undefined;
   let skippedFlights = 0;
@@ -2192,7 +2195,7 @@ function executeMapCodePlanInternal(
   };
   const facingLinks = new Set<string>();
   const linkedHeading = (input:PlacementInput, position:Point3, ref:string) => {
-    const facing=input.facing;
+    const facing=studio && typeof input.facing==='string' ? {target:String(input.facing),offsetY:0} : input.facing;
     if (!isManduckDraft || !facing || Array.isArray(facing) || typeof facing.target!=='string')
       return placementRotation(facing,position,input.rotationY);
     const key=cleanText(facing.target,120);
@@ -2222,7 +2225,7 @@ function executeMapCodePlanInternal(
     absent.set(id, p ? [p[0],p[2]] : undefined);
     return id;
   };
-  const emitPlacement = (input: PlacementInput): string => {
+  const emitPlacement = (input: PlacementInput, checkTier=false): string => {
     if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
     if (!input || typeof input !== 'object') throw new Error('invalid_map_code_placement');
     if (input.terrain !== undefined && typeof input.terrain !== 'boolean') throw new Error('invalid_map_code_terrain_mode');
@@ -2236,13 +2239,20 @@ function executeMapCodePlanInternal(
       if (!assetId) unresolvedAssetIds.add(requestedAssetId!);
     }
     const roomOpeningId = input.roomOpeningId?.trim();
+    if (roomOpeningId && skippedWindows.has(roomOpeningId))return '';
     if (roomOpeningId && !roomOpenings.some((opening) => opening.id === roomOpeningId)) {
       throw new Error(`unknown_map_code_room_opening:${roomOpeningId}`);
     }
     if (input.position === undefined && !roomOpeningId) throw new Error('invalid_map_code_position');
+    // An outdoor programme often uses Y=0 for the nominal floor. Only lift
+    // standing pieces on the default half-metre terrace. Preserve explicit
+    // heights, foundations, beds under water and deliberate fixed contacts.
+    const p=input.position;
+    const groundZero=studio && !indoorRoom && !input.foundation && !input.contact && input.terrain===undefined &&
+      Array.isArray(p) && p.length===3 && p[1]===0 && sampleTerrainHeight(currentEnvironmentMap(),p[0],p[2])===.5;
     const terrain = map.sceneMode !== 'indoor'
       && input.position !== undefined
-      && (input.terrain === true || (input.terrain !== false && placementUsesTerrain(input.position)));
+      && (input.terrain === true || groundZero || (input.terrain !== false && placementUsesTerrain(input.position)));
     const terrainOffset = input.terrain === true && input.position !== undefined
       ? placementExplicitHeight(input.position)
       : undefined;
@@ -2261,12 +2271,24 @@ function executeMapCodePlanInternal(
     const dimensions = input.dimensions === undefined ? undefined : point3(input.dimensions);
     const recommended = (mainMode || spatialPlan) && !dimensions && !input.size && !input.foundation ? asset?.libraryMetadata?.recommendedScale : undefined;
     const fitted = fittedPlacementTransform(asset, input.scale ?? recommended ?? 1, dimensions, asset ? assetBoundsById.get(asset.id) : undefined);
+    const rotationY=linkedHeading(input,position,referenceId);
+    if (checkTier && upperFloors.length && assetId && !roomOpeningId) {
+      const dims=dimensions ?? dimensionsOf(assetId)?.map((n,i)=>n*Math.abs(fitted.scale[i])*
+        (input.size ? point3(input.size)[i] : 1)) as Point3 | undefined;
+      const issue=dims && tierConflict(upperFloors,position,dims,rotationY);
+      if(issue) {
+        facingLinks.delete(referenceId);
+        reportIssue({key:'tier:'+assetId+':'+position.join(','),code:'code.geometry-unresolved',
+          message:(asset?.name??assetId)+issue+'，保留通道，未在该处放置。',repaired:false});
+        return '';
+      }
+    }
     placements.push({
       referenceId,
       assetId,
       name: cleanText(input.name ?? assetById.get(assetId ?? '')?.name ?? '程序化物体', 80),
       position,
-      rotationY: linkedHeading(input,position,referenceId),
+      rotationY,
       scale: fitted.scale,
       size: dimensions ?? point3(input.size ?? [1, 1, 1]),
       ...(dimensions ? { fitToDimensions: true } : {}),
@@ -2537,7 +2559,7 @@ function executeMapCodePlanInternal(
   // structures, attachments and earlier placements retain their own coordinates.
   const placeLoose = (input: PlacementInput): string => {
     const before = placements.length;
-    const ref = emitPlacement(input);
+    const ref = emitPlacement(input,true);
     const p = placements[before];
     if(p && input.role!=='structure') looseRefs.add(p.referenceId);
     if (!p || facingLinks.has(ref) || !furnished.length || !p.assetId || p.foundation || p.roomOpeningId ||
@@ -2755,6 +2777,11 @@ function executeMapCodePlanInternal(
         openings: requestedOpenings
       }, map.box.size, room);
       const opening = normalizedRoom.openings.find((item) => item.id === id);
+      if (!opening && studio && requestedOpening.kind==='window' && roomOpenings.length>=32) {
+        skippedWindows.add(id);
+        reportIssue({key:'window-limit',code:'code.geometry-unresolved',message:'门窗已达32个，未开多余的窗。',repaired:false});
+        return id;
+      }
       if (!opening) throw new Error('invalid_map_code_room_opening');
       roomOpenings.splice(0, roomOpenings.length, ...normalizedRoom.openings);
       return opening.id;
@@ -5465,7 +5492,13 @@ function executeMapCodePlanInternal(
         api.ramp({name:(i+2)+'层楼梯',from:f.from,to:f.to,width:3,stairs:true});
         fittedDecks.add(deck);
       }
-      return floors;
+      upperFloors=floors;
+      return floors.map(f=>({...f,from:[...f.from],to:[...f.to]}));
+    },
+    up(level:number,assetId:string,u:number,v:number,rotationY=0){
+      record('up');
+      const position=upperPoint(upperFloors,level,u,v);
+      return position ? placeLoose({assetId,position,rotationY}) : '';
     },
     rug(rect:number[],style='amber'){
       record('rug');
@@ -6245,6 +6278,25 @@ function executeMapCodePlanInternal(
   }
   if (isManduckDraft && finalLayout && spatialPlan?.tones && !map.objects.length && !options.preserveFinishes) {
     choosePropLooks(operations.flatMap(op=>op.type==='object.add'?[op.object]:[]),assetById,spatialPlan.tones,seed);
+  }
+  if (studio && indoorRoom && options.automaticEndpoints && !spawnRequest && !map.objects.length &&
+      !operations.some(op=>op.type==='reference.set') && map.spawnPoints.length===1 && map.spawnPoints[0].every(v=>v===0)) {
+    const built=applyMapOperations(planningMap,operations);
+    const obstacles=getMapObjectAabbs(built).filter(b=>b.max[1]>.05 && b.min[1]<1.85);
+    const free=(x:number,z:number,r:number)=>!obstacles.some(b=>x>b.min[0]-r && x<b.max[0]+r &&
+      z>b.min[2]-r && z<b.max[2]+r);
+    if(!free(0,0,.45)) {
+      let moved=false;
+      for(let i=1;i<=8 && !moved;i++)for(let j=0;j<16;j++){
+        const x=.25*i*Math.sin(j*Math.PI/8),z=.25*i*Math.cos(j*Math.PI/8);
+        if(!free(x,z,.64) || !roomContainsPoint(indoorRoom,x,z))continue;
+        operations.push({type:'reference.set',point:[x,0,z],yaw:map.spawnYaw});
+        moved=true;
+        break;
+      }
+      reportIssue({key:'auto-centre',code:'code.route-unresolved',repaired:moved,
+        message:moved?'默认出生点 [0,0,0] 被占，已在2米内找到同层空位。':'默认出生点 [0,0,0] 被占，2米内未找到同层空位。'});
+    }
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
     ? applyMapOperations(planningMap, operations) : undefined;

@@ -52,3 +52,29 @@ export function floorRug(room:MapRoom, box:number[], style:string, seed:number, 
     center:[2*(x-room.position[0])/room.size[0],2*(z-room.position[2])/room.size[2]],
     size:rotate?[d,w]:[w,d]};
 }
+
+// Coordinates on a floor are fractions of that floor, not of the whole room.
+export function upperPoint(floors:Deck[], level:number, u:number, v:number):Vec3|undefined {
+  const f=floors[level-2];
+  if(!f || ![u,v].every(n=>Number.isFinite(n) && n>=0 && n<=1))return;
+  return [f.x+(u-.5)*(f.width-2),f.y,f.z+(v-.5)*(f.depth-2)];
+}
+
+export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation:number) {
+  const c=Math.abs(Math.cos(rotation)),s=Math.abs(Math.sin(rotation));
+  const dx=(w*c+d*s)/2,dz=(w*s+d*c)/2;
+  const tier=floors.find(f=>Math.abs(f.y-y)<.12);
+  if(tier && (Math.abs(x-tier.x)+dx>tier.width/2-.12 || Math.abs(z-tier.z)+dz>tier.depth/2-.12))
+    return '超出楼板';
+  for(const f of floors){
+    // Per-slice headroom leaves space below the high end of a flight.
+    const [a,b]=[f.from,f.to], run=Math.hypot(b[0]-a[0],b[2]-a[2]);
+    const alongX=Math.abs(b[0]-a[0])>.01;
+    if(Math.abs(alongX ? z-a[2] : x-a[0]) >= 1.62+(alongX ? dz : dx))continue;
+    const pos=((x-a[0])*(b[0]-a[0])+(z-a[2])*(b[2]-a[2]))/run;
+    const radius=alongX ? dx : dz;
+    if(pos+radius<=-1.65 || pos-radius>=run+1.65) continue;
+    const surface=(u:number)=>a[1]+(b[1]-a[1])*Math.max(0,Math.min(1,u/run));
+    if(y+h>surface(pos-radius)-.36 && y<surface(pos+radius)+2.05)return '侵入梯口或梯段';
+  }
+}
