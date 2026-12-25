@@ -7,6 +7,7 @@ import { vehicle } from './manduckActivity';
 type Source = { name: string; tags?: string[]; libraryMetadata?: MapAsset['libraryMetadata']; modelJson?: unknown };
 type Placement = {
   referenceId: string;
+  position?:number[];
   assetId: string | null;
   designGroupId?: string;
   roomOpeningId?: string;
@@ -118,7 +119,8 @@ export function bindDressing(
   placements: Placement[],
   model: (id: string) => Source | undefined,
   note: (message: string) => void,
-  flexibleTops = false
+  flexibleTops = false,
+  perFloor = false
 ) {
   const plans = new Map<string, DressingPlan>();
   const seatPools = new Map<string,Set<string>>();
@@ -159,6 +161,7 @@ export function bindDressing(
       const key = JSON.stringify([
         p.assetId,
         p.designGroupId,
+        perFloor && p.position ? Math.round(p.position[1]) : 0,
         at,
         part,
         !!req.decor,

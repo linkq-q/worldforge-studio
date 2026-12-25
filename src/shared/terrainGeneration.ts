@@ -1,3 +1,4 @@
+import { isSiteMaterial } from './manduckGround';
 import { getMandalaMaterial } from './mandalaMaterials';
 import { thermalErodeInPlace, carveDrainageInPlace } from './terrainErosion';
 import {
@@ -199,7 +200,7 @@ export function normalizeTerrainSurfaceParams(value: unknown, map: EditableMap):
   return {
     surface,
     ...(material !== 'default' ? { material } : {}),
-    ...(getMandalaMaterial(input.materialId) ? { materialId: String(input.materialId) } : {}),
+    ...(getMandalaMaterial(input.materialId) || isSiteMaterial(input.materialId) ? { materialId: String(input.materialId) } : {}),
     region,
     intensity: clamp(finiteNumber(input.intensity, 1), 0.05, 1),
     zoneId: cleanZoneId(input.zoneId, surfaceZoneId(surface, region)),

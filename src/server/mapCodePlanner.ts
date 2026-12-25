@@ -77,7 +77,7 @@ import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } f
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { addRoofLight, type RoofDesign } from '../shared/roomRoof';
-import { floorRug, atriumFloors, tierConflict, upperPoint } from './sceneStudyTools';
+import { floorRug, atriumFloors, tierConflict, upperOverlap, upperPoint } from './sceneStudyTools';
 import { manduckAccess, flightBrief, noStairs } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
@@ -1975,7 +1975,7 @@ function executeMapCodePlanInternal(
     if (found) requestedModels?.add(found);
     // A mistyped short handle must not grant access to another library,
     // nor discard every valid module of a first draft. Never fuzzy-match IDs.
-    if (!found && isManduckDraft && /^@[a-f0-9]{8}$/i.test(id)) {
+    if (!found && isManduckDraft && /^@[a-f0-9]{4,8}$/i.test(id)) {
       const unavailable=codeMissingAsset(id.slice(1),0);
       if (!skippedHandles.has(unavailable)) reportIssue({
         key:'catalogue:'+id,code:'asset.unplaced',repaired:false,
@@ -2148,6 +2148,8 @@ function executeMapCodePlanInternal(
   });
   const studio = !!options.studioTools && !!options.freeComposition && isManduckDraft;
   const fittedDecks=new Set<string>();
+  const occupiedBays:Parameters<typeof upperOverlap>[0][]=[];
+  const roofReferences=new Set<Point3>();
   const skippedWindows=new Set<string>();
   let upperFloors:ReturnType<typeof atriumFloors>=[];
   const carpets:NonNullable<ReturnType<typeof floorRug>>[]=[];
@@ -2277,10 +2279,35 @@ function executeMapCodePlanInternal(
     const recommended = (mainMode || spatialPlan) && !dimensions && !input.size && !input.foundation ? asset?.libraryMetadata?.recommendedScale : undefined;
     const fitted = fittedPlacementTransform(asset, input.scale ?? recommended ?? 1, dimensions, asset ? assetBoundsById.get(asset.id) : undefined);
     const rotationY=linkedHeading(input,position,referenceId);
-    if (checkTier && upperFloors.length && assetId && !roomOpeningId) {
+    if (checkTier && studio && indoorRoom && assetId && !roomOpeningId) {
       const dims=dimensions ?? dimensionsOf(assetId)?.map((n,i)=>n*Math.abs(fitted.scale[i])*
         (input.size ? point3(input.size)[i] : 1)) as Point3 | undefined;
-      const issue=dims && tierConflict(upperFloors,position,dims,rotationY);
+      let issue:string|undefined;
+      if(dims){
+        const [x,,z]=position;
+        const ceiling=indoorRoom.position[1]+indoorRoom.size[1]-indoorRoom.wallThickness;
+        const overhead=roofReferences.has(input.position as Point3) || asset?.tags?.includes('place-ceiling');
+        const onDeck=upperFloors.some(f=>Math.abs(f.y-position[1])<.12);
+        if(overhead && !onDeck) {
+          // Measure the support below a hanging item, including the full span
+          // across a gallery. Keep the mounting point when the height fits.
+          const radiusX=(Math.abs(Math.cos(rotationY))*dims[0]+Math.abs(Math.sin(rotationY))*dims[2])/2;
+          const radiusZ=(Math.abs(Math.sin(rotationY))*dims[0]+Math.abs(Math.cos(rotationY))*dims[2])/2;
+          const bottom=Math.max(indoorRoom.position[1],...upperFloors.filter(f=>(f.parts??[f]).some(b=>
+            Math.abs(b.x-x)<b.width/2+radiusX && Math.abs(b.z-z)<b.depth/2+radiusZ)).map(f=>f.y));
+          if(bottom+2.15+dims[1]>ceiling)issue='吊挂净高不足';
+          else position[1]=Math.max(bottom+2.15,Math.min(position[1],ceiling-dims[1]-.08));
+        }
+        if(indoorRoom.roof?.some(r=>r.full==='glass') && asset?.tags?.includes('place-ceiling') &&
+          /玻璃|采光|天窗|glass/i.test(asset.name) && Math.max(dims[0],dims[2])>Math.min(...[indoorRoom.size[0],indoorRoom.size[2]])*.45)
+          issue='已由整片玻璃屋顶采光';
+        issue??=tierConflict(upperFloors,position,dims,rotationY);
+        if(!issue && onDeck && upperFloors.some(f=>f.parts)){
+          const box={x,z,y:position[1],w:dims[0],d:dims[2],yaw:rotationY};
+          if(occupiedBays.some(p=>upperOverlap(p,box)))issue='与楼上既有设施重叠';
+          else occupiedBays.push(box);
+        }
+      }
       if(issue) {
         facingLinks.delete(referenceId);
         reportIssue({key:'tier:'+assetId+':'+position.join(','),code:'code.geometry-unresolved',
@@ -2750,12 +2777,14 @@ function executeMapCodePlanInternal(
       record('ceilingPoint');
       const room = requireIndoorRoom(indoorRoom);
       const point = roomInteriorPoint(room, localX, localZ);
-      return [
+      const position:Point3=[
         point[0],
         room.position[1] + room.size[1] - room.wallThickness
           - Math.max(0, finite(objectHeight)) - Math.max(0, finite(drop)),
         point[1]
       ];
+      if(studio && roofReferences.size<MAX_MAP_CODE_PLACEMENTS)roofReferences.add(position);
+      return position;
     },
     opening(input: RoomOpeningInput): string {
       record('opening');
@@ -5518,6 +5547,14 @@ function executeMapCodePlanInternal(
       upperFloors=floors;
       return structuredClone(floors);
     },
+    suspend(assetId:string,x:number,z:number,drop:number,rotationY=0) {
+      record('suspend');
+      const id=libraryId(assetId);
+      const height=dimensionsOf(id)?.[1];
+      if(!height)return '';
+      const h=height*(assetById.get(id)?.libraryMetadata?.recommendedScale??1);
+      return placeLoose({assetId:id,position:api.ceilingPoint(x,z,h,drop),rotationY});
+    },
     roof(input:RoofDesign) {
       record('roof');
       const ok=addRoofLight(indoorRoom,input);
@@ -5788,7 +5825,7 @@ function executeMapCodePlanInternal(
   const dressing = bindDressing(nests,placements,id=>assetById.get(id)??sourceByAssetId.get(id),
     message=>reportIssue({key:'nest:'+message,code:'asset.unplaced',message,repaired:false}),
     isManduckDraft && !map.objects.length &&
-      !/顶面|顶部|盖上|台面|桌面|沿上|表面|上面|不(?:要|可|许|能)?放|禁止|只放|留空|\b(?:top|rim|lid|surface|empty|only|avoid|never|without)\b/i.test(options.manduckIntent!));
+      !/顶面|顶部|盖上|台面|桌面|沿上|表面|上面|不(?:要|可|许|能)?放|禁止|只放|留空|\b(?:top|rim|lid|surface|empty|only|avoid|never|without)\b/i.test(options.manduckIntent!), studio && !!upperFloors.length);
   if (mode === 'discovery') {
     const placedAssetIds = new Set(placements.flatMap((placement) => placement.assetId ? [placement.assetId] : []));
     // A pole is placed only after binding its real foot geometry. Do not generate

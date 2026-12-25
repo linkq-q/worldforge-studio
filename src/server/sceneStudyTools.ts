@@ -7,7 +7,7 @@ import type { Vec3 } from '../shared/protocol';
 type Bay = {name:string; x:number; z:number; width:number; depth:number; points?:[number,number][]};
 type Deck = Omit<Bay,'name'> & {y:number; from:Vec3; to:Vec3; parts?:Bay[]};
 type Gallery = {shape?:'ring'|'eight'|'horseshoe'; north?:number; south?:number; west?:number; east?:number; bridge?:number};
-type Section = {levels:number; plan?:Gallery[]; rise?:number; wall?:Wing['wall']; span?:number; offset?:number};
+type Section = {levels:number; entry?:'nw'|'ne'|'sw'|'se'; plan?:Gallery[]; rise?:number; wall?:Wing['wall']; span?:number; offset?:number};
 type Wing = {levels:number; wall:'west'|'east'|'south'|'north'; span?:number; offset?:number; rise?:number};
 
 // Set back each successive floor by a flight plus its approach. Returning the actual
@@ -82,6 +82,8 @@ export function atriumFloors(room:MapRoom, input:Section):Deck[] {
   const crossMin=foot+4.5, crossMax=(high?lane:lower.r)-4.6;
   const flights:[Vec3,Vec3][]=[[[foot,y,cz],[lower.l,y+rise,cz]]];
   if(high)flights.push([[lane,y+rise,high.s-run],[lane,y+2*rise,high.s]]);
+  const flipX=input.entry==='ne'||input.entry==='se', flipZ=input.entry==='ne'||input.entry==='nw';
+  const move=([x,y,z]:Vec3):Vec3=>[flipX?left+right-x:x,y,flipZ?back+front-z:z];
   return bounds.map(({l,r,n,s},i)=>{
     const parts:Bay[]=[];
     function bay(name:string,x0:number,x1:number,z0:number,z1:number,flare=0) {
@@ -104,7 +106,13 @@ export function atriumFloors(room:MapRoom, input:Section):Deck[] {
       bay('bridge',x-1.85,x+1.85,n,s);
     }
     const [from,to]=flights[i];
-    return {...parts[0],y:to[1],parts,from,to};
+    for(const part of parts){
+      [part.x,,part.z]=move([part.x,y,part.z]);
+      if(flipX && (part.name==='west'||part.name==='east'))part.name=part.name==='east'?'west':'east';
+      if(flipZ && (part.name==='north'||part.name==='south'))part.name=part.name==='north'?'south':'north';
+      if(part.points)part.points=part.points.map(([x,z])=>[flipX?-x:x,flipZ?-z:z]);
+    }
+    return {...parts[0],y:to[1],parts,from:move(from),to:move(to)};
   });
 }
 
@@ -127,7 +135,10 @@ export function upperPoint(floors:Deck[], level:number, u:number, v:number, part
   const floor=floors[level-2];
   const f=part ? floor?.parts?.find(p=>p.name===part) : floor;
   if(!f || ![u,v].every(n=>Number.isFinite(n) && n>=0 && n<=1))return;
-  return [f.x+(u-.5)*(f.width-2),floor.y,f.z+(v-.5)*(f.depth-2)];
+  // Named parts expose their exact bounds to plan(). Do not pad twice: a
+  // 2 m inset applied as a scale factor compresses the gap between EVERY pair.
+  const inset=floor.parts?0:2;
+  return [f.x+(u-.5)*(f.width-inset),floor.y,f.z+(v-.5)*(f.depth-inset)];
 }
 
 export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation:number) {
@@ -148,4 +159,18 @@ export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation
     const surface=(u:number)=>a[1]+(b[1]-a[1])*Math.max(0,Math.min(1,u/run));
     if(y+h>surface(pos-radius)-.36 && y<surface(pos+radius)+2.05)return '侵入梯口或梯段';
   }
+}
+
+type Footprint={x:number;z:number;y:number;w:number;d:number;yaw:number};
+// Separating axes of both furniture footprints. Fixed-size padding alone
+// should never stop a small prop on a different level from being placed.
+export function upperOverlap(a:Footprint,b:Footprint){
+  if(Math.abs(a.y-b.y)>.12)return false;
+  function separated(p:Footprint,q:Footprint){
+    const c=Math.cos(p.yaw),s=Math.sin(p.yaw),dx=q.x-p.x,dz=q.z-p.z;
+    const u=Math.abs(Math.cos(q.yaw-p.yaw)),v=Math.abs(Math.sin(q.yaw-p.yaw));
+    return 2*Math.abs(c*dx-s*dz)>=p.w+q.w*u+q.d*v+.06 ||
+      2*Math.abs(s*dx+c*dz)>=p.d+q.d*u+q.w*v+.06;
+  }
+  return !separated(a,b) && !separated(b,a);
 }

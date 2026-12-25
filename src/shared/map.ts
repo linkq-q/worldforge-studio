@@ -824,7 +824,7 @@ export function placeRoomOpeningObjectInPlace(map: EditableMap, object: MapObjec
     object.transform.size=[opening.width+.08,opening.height+.08,room.wallThickness+.1];
     object.transform.scale=fit.max.map((v,i)=>1/Math.max(.001,v-fit.min[i])) as Vec3;
   }
-  const objectY = y + opening.bottom - (bounds?.min[1]??0) * object.transform.scale[1] * (fit?object.transform.size[1]:1) - (fit?.04:0);
+  const objectY = y + opening.bottom - (bounds?.min[1]??0) * object.transform.scale[1] * (fit?object.transform.size[1]:1) - (opening.fitted ? .04 : 0);
   object.heightMode = 'fixed';
   object.transform.position = opening.wall === 'north'
     ? [x + opening.offset, objectY, z - depth / 2 + inset]
@@ -860,7 +860,7 @@ export function syncRoomOpeningFromObjectInPlace(map: EditableMap, object: MapOb
   const asset = object.assetId ? map.assets?.find((item) => item.id === object.assetId) : undefined;
   const localMinY = asset ? calculateModelVisualBounds(asset.modelJson).min[1] : 0;
   const visualBottom = object.transform.position[1]
-    + localMinY * object.transform.scale[1] * (opening.fitted?object.transform.size[1]:1) + (opening.fitted?.04:0)
+    + localMinY * object.transform.scale[1] * (opening.fitted?object.transform.size[1]:1) + (opening.fitted ? .04 : 0)
     - room.position[1];
   opening.bottom = opening.kind === 'door'
     ? 0

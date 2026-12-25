@@ -1,3 +1,4 @@
+import { ribbonWindows } from './manduckRibbonWindows';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { bundledProp } from './manduckProps';
@@ -593,7 +594,7 @@ export class MapStore {
   async listAssetSummaries(): Promise<MapAssetSummary[]> {
     await this.ensureReady();
     const files = (await readdir(this.assetsDir).catch(() => [])).filter((file) => file.endsWith('.json'));
-    const summaries: MapAssetSummary[] = [];
+    const summaries: MapAssetSummary[] = ribbonWindows().map(assetSummary);
     // Keep only a small number of full model JSON documents live while reducing
     // the catalogue to metadata. Large local catalogues otherwise spike server
     // memory before the client has requested a single model.
@@ -612,7 +613,8 @@ export class MapStore {
   }
 
   async loadAsset(id: string): Promise<MapAsset> {
-    const preset = bundledWall(id) ?? bundledProp(id) ?? bundledSceneAsset(id);
+    const preset = bundledWall(id) ?? bundledProp(id) ?? bundledSceneAsset(id)
+      ?? (id.endsWith('-ribbon-v1') ? ribbonWindows().find(a => a.id === id) : undefined);
     if (preset) return preset;
     const text = await readFile(this.assetPath(id), 'utf8');
     return normalizeAsset(JSON.parse(text) as Partial<MapAsset>);

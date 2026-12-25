@@ -108,6 +108,46 @@ export function indoorWindowSky(map: EditableMap, walls: Map<RoomSurface,THREE.G
 // Roof daylight is visual only. The editable slab, collision and room outline
 // stay intact. The existing sun casts through real apertures in its shadow
 // proxy, so stairs, beams, objects and the mezzanine can still block the light.
+// A few broad, layered clouds on the same plane across every aperture.
+// Keep the clear upper sky between them. No extra scene pass or panorama.
+function roofSky(warm: boolean) {
+  const w=512,h=256;
+  const pixels=new Uint8Array(w*h*4);
+  const lobes=[
+    [.03,.25,.15,.11],[.16,.25,.11,.16],[.26,.22,.10,.09],[.34,.21,.10,.045],
+    [.41,.69,.08,.043],[.50,.70,.095,.094],[.61,.68,.12,.062],
+    [.82,.36,.10,.052],[.96,.38,.13,.12],[.88,.34,.18,.042],
+    [.07,.84,.16,.064],[.94,.85,.16,.08]
+  ];
+  const zenith=warm?[110,155,202]:[89,165,213];
+  const horizon=warm?[255,210,166]:[209,233,241];
+  const lit=warm?[255,244,214]:[255,251,235];
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+    const u=x/w,v=y/h;
+    let light=0,shade=0;
+    for (const [cx,cy,rx,ry] of lobes) {
+      const dx=Math.abs(u-cx)/rx;
+      if (dx>1.04) continue;
+      const dy=(v-cy)/ry;
+      const alpha=(d:number)=>Math.min(1,Math.max(0,(1-dx*dx-d*d)*12));
+      light=Math.max(light,alpha(dy));
+      shade=Math.max(shade,alpha(dy+.34));
+    }
+    const i=(y*w+x)*4;
+    for(let k=0;k<3;k++) {
+      const clear=zenith[k]+(horizon[k]-zenith[k])*(1-v)**1.7;
+      const base=clear+(horizon[k]-clear)*shade*.66;
+      pixels[i+k]=base+(lit[k]-base)*light*.93;
+    }
+    pixels[i+3]=255;
+  }
+  const tex=new THREE.DataTexture(pixels,w,h);
+  tex.colorSpace=THREE.SRGBColorSpace;
+  tex.magFilter=tex.minFilter=THREE.LinearFilter;
+  tex.needsUpdate=true;
+  return tex;
+}
+
 export function buildIndoorSkylights(
   map: EditableMap, preset: ManduckIndoorPreset, ceiling: THREE.Group, slab: THREE.Mesh
 ) {
@@ -115,7 +155,7 @@ export function buildIndoorSkylights(
   const [cx,fy,cz] = room.position, [w,h,d] = room.size;
   if (Math.min(w,d)<8 || h<4.8) return;
   const warm = preset==='warm-workshop', clean = preset==='clean-daylight';
-  if(room.roof?.length)return framedRoof(room,ceiling,slab,daylightSky(warm),clean ? 0x627a80 : warm ? 0x895936 : 0x916938);
+  if(room.roof?.length)return framedRoof(room,ceiling,slab,roofSky(warm),clean ? 0x627a80 : warm ? 0x895936 : 0x916938);
   const y = fy+h-room.wallThickness;
   const shape = new THREE.Shape(roomOutline(room).map(([x,z]) => new THREE.Vector2(x,-z)));
   shape.closePath();

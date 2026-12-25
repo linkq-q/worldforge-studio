@@ -1,9 +1,18 @@
+import { applyTerrainSurfaceInPlace } from '../src/shared/terrainGeneration';
 import { expect, it } from 'vitest';
 import { ribbonWindows } from '../src/server/manduckRibbonWindows';
 import { createEmptyMap, createMapObject, getMapObjectVisualAabbs, normalizeMap, placeRoomOpeningObjectInPlace, type MapAsset } from '../src/shared/map';
 import { calculateModelVisualBounds } from '../src/shared/modelBounds';
 import { isSiteMaterial } from '../src/shared/manduckGround';
 import { choosePropLooks, paintedAsset, readPropLook } from '../src/shared/manduckPropLook';
+
+it('keeps island sand through placement and reload, rejecting unknown site finishes',()=>{
+  const map=createEmptyMap();
+  for(const materialId of ['site-island-sand','site-missing']){
+    applyTerrainSurfaceInPlace(map,{surface:'sand',zoneId:materialId,materialId,region:{kind:'circle',center:[0,0],radius:3}});
+  }
+  expect(normalizeMap(map).visualSemantics.zones.map(z=>z.materialId)).toEqual(['site-island-sand',undefined]);
+});
 
 it('keeps the selected island sand ID on reload without changing unassigned sand', () => {
   const map = createEmptyMap();

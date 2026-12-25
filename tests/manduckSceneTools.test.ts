@@ -3,7 +3,7 @@ import { sceneStudy } from '../scripts/manduckSceneStudy';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { createEmptyMap } from '../src/shared/map';
 import { manduckSceneLibrary } from '../src/server/manduckLibrary';
-import { floorRug, terraceFloors, upperPoint, tierConflict } from '../src/server/sceneStudyTools';
+import { floorRug, terraceFloors, atriumFloors, upperOverlap, upperPoint, tierConflict } from '../src/server/sceneStudyTools';
 import { generateMapCodeSuggestion } from '../src/server/mapCodePlanner';
 import * as model from '../src/server/modelApi';
 
@@ -120,4 +120,29 @@ it('builds connected galleries around a common void and reserves the real landin
   expect(map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98'))).toHaveLength(2);
   expect(map.objects.some(o=>o.assetId?.startsWith('asset-a08bdadc'))).toBe(false);
   expect(map.room?.roof?.[0].outline).toHaveLength(8);
+},20000);
+
+it('reports a full-width gallery coordinate system and rejects overlapping furniture at that level',()=>{
+  const map=room().room!;
+  const layout=atriumFloors({...map,size:[60,18,28.32]},{levels:3,entry:'ne',plan:[{shape:'eight'},{}]});
+  const bay=layout[0].parts!.find(b=>b.name==='north')!;
+  const [x,y,z]=upperPoint(layout,2,.4,.7,bay.name)!;
+  expect(z).toBeCloseTo(bay.z+.2*bay.depth);
+  expect(x).toBeCloseTo(bay.x-.1*bay.width);
+  const chair={x,y,z,w:1,d:2,yaw:Math.PI/2};
+  expect(upperOverlap(chair,{...chair,x:x+1.85})).toBe(true);
+  expect(upperOverlap(chair,{...chair,z:z+1.15})).toBe(false);
+  expect(upperOverlap(chair,{...chair,y:y+6})).toBe(false);
+});
+
+it('retains independent groups when a bad helper mixes a handle into coordinates',async()=>{
+  const m=await build('交流展厅',`function plan(api){
+    api.place({assetId:0,position:["@8417cc98",0,0]});
+    api.suspend("@a08bdadc",2,3,1,0);
+    api.place({assetId:"@8417cc98",position:[1,0,0]});
+  }`);
+  expect(m.objects.some(o=>o.assetId?.startsWith('asset-8417cc98'))).toBe(true);
+  const hanging=m.objects.find(o=>o.assetId?.startsWith('asset-a08bdadc'));
+  expect(hanging!.transform.position[1]).toBeLessThan(12.5);
+  expect(hanging!.transform.position[1]).toBeGreaterThan(10);
 },20000);

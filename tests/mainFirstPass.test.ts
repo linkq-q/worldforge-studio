@@ -155,6 +155,9 @@ it('isolates an unknown catalogue handle in a new Manduck first pass and never a
     api.attach({parentId:bad,assetId:'@33445566',kind:'supported'});
   }`,room,models,{scope:'scene',promptMode:'main',requestMode:'generate',legacyApis:false,manduckIntent:'营地',spatialPolicy:'diagnose'});
   expect(applyMapOperations(room,inside.operations).objects).toHaveLength(1);
+  const short=run(layout.replaceAll('@c7d9bfcc','@054b'),'营地');
+  expect(applyMapOperations(base,short.operations).objects.map(o=>o.assetId)).toEqual(objects.map(o=>o.assetId));
+  expect(short.diagnostics?.filter(d=>d.message.includes('@054b'))).toHaveLength(1);
   expect(()=>run(layout)).toThrow('unknown_library_asset');
   expect(()=>run(layout.replaceAll('@c7d9bfcc','@wrong'),'营地')).toThrow('unknown_library_asset');
 });

@@ -1608,6 +1608,10 @@ function createTerrainSandSurface(map: EditableMap, size: number, surfaceWeight?
   // and storage exactly as they were unless a zone chose island sand.
   const channels = island.length ? 2 : 1;
   const islandOnly = {visualSemantics:{...map.visualSemantics,zones:island}};
+  // Background grass lies *under* a selected beach. Only local overlays mask it.
+  const overlays = {visualSemantics:{...map.visualSemantics,zones:map.visualSemantics.zones.filter(
+    zone=>zone.id!=='manduck:ground-base' && zone.tags.some(tag=>['grass','forest','snow','rocky'].includes(tag))
+  )}};
   const pixels = new Uint8Array(size * size * channels);
   const oceanLevel = Math.max(-Infinity, ...map.waterBodies.filter(water => water.type === 'ocean').map(water => water.level));
   for (let z = 0; z < size; z++) for (let x = 0; x < size; x++) {
@@ -1627,7 +1631,7 @@ function createTerrainSandSurface(map: EditableMap, size: number, surfaceWeight?
     pixels[i] = Math.round(255 * (submerged ? 0 : THREE.MathUtils.clamp(sand * (1 - cover), 0, 1)));
     if (channels===2 && !submerged && sand>0 && cover<1) {
       const selected = terrainSemanticSurfaceWeight(islandOnly,worldX,worldZ,['sand']);
-      pixels[i+1] = Math.round(255 * selected * (1-Math.max(cover,weight(['grass','forest','snow','rocky']))));
+      pixels[i+1] = Math.round(255 * selected * (1-Math.max(cover,terrainSemanticSurfaceWeight(overlays,worldX,worldZ,['grass','forest','snow','rocky']))));
     }
   }
   const texture = new THREE.DataTexture(pixels, size, size, channels===2 ? THREE.RGFormat : THREE.RedFormat);

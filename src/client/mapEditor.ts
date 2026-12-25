@@ -5410,6 +5410,7 @@ class MapEditor {
           ` : ''}
           ${libraryAsset && metadata ? `
             <div id="library-asset-preview" class="asset-preview"></div>
+            <button id="place-library-asset" ${this.state.busy ? 'disabled' : ''}>${this.placingAssetId === libraryAsset.id ? '取消放置' : '放入地图'}</button>
             <label class="field compact"><span>名称</span><input id="library-asset-name" maxlength="48" value="${escapeHtml(libraryAsset.name)}" /></label>
             <label class="field compact"><span>语义标签（逗号分隔）</span><input id="library-asset-tags" value="${escapeHtml(metadata.tags.join(', '))}" /></label>
             <div class="asset-library-inline">
@@ -5477,6 +5478,12 @@ class MapEditor {
     host.querySelector<HTMLInputElement>('#asset-library-file')?.addEventListener('change', (event) => {
       const file = (event.target as HTMLInputElement).files?.[0];
       if (file) void this.importAssetLibrary(file);
+    });
+    host.querySelector('#place-library-asset')?.addEventListener('click', () => {
+      if (this.placingAssetId === this.selectedLibraryAssetId) {
+        this.cancelAssetPlacement();
+        this.renderPanels();
+      } else void this.beginAssetPlacement(this.selectedLibraryAssetId);
     });
     host.querySelector<HTMLSelectElement>('#library-asset-list')?.addEventListener('change', (event) => {
       this.selectedLibraryAssetId = (event.target as HTMLSelectElement).value;
@@ -7057,8 +7064,7 @@ class MapEditor {
     this.renderPanels();
   }
 
-  private async beginAssetPlacement(): Promise<void> {
-    const assetId = this.state.selectedAssetId;
+  private async beginAssetPlacement(assetId = this.state.selectedAssetId): Promise<void> {
     if (!assetId || !this.scene) return;
     this.cancelAssetPlacement();
     this.placingAssetId = assetId;
@@ -7093,40 +7099,65 @@ class MapEditor {
   private cancelAssetPlacement(): void {
     this.placementRequestId += 1;
     this.placingAssetId = null;
+    if (this.renderer) this.renderer.domElement.style.cursor = '';
     if (!this.placementPreview) return;
     this.placementPreview.parent?.remove(this.placementPreview);
     disposeObject(this.placementPreview);
     this.placementPreview = null;
   }
 
-  private updatePlacementPreview(hit: THREE.Intersection | null): void {
-    if (!this.placementPreview || !this.state.map) return;
-    this.placementPreview.visible = Boolean(hit);
-    if (!hit) return;
-    const y = sampleTerrainHeight(this.state.map, hit.point.x, hit.point.z);
-    this.placementPreview.position.set(hit.point.x, y, hit.point.z);
-  }
-
-  private placeAssetAt(point: THREE.Vector3, wall?: 'north'|'south'|'west'|'east'): void {
-    if (!this.state.map || !this.placingAssetId) return;
-    const asset = this.state.assets.find((item) => item.id === this.placingAssetId);
-    if (!asset) return;
-    const object = createMapObject(asset.name, asset.id);
-    object.transform.position = [
-      point.x,
-      sampleTerrainHeight(this.state.map, point.x, point.z),
-      point.z
-    ];
-    if(wall && !installWindow(this.state.map,object,asset,wall,[point.x,point.y,point.z])) {
-      this.state.message='此处没有足够的完整墙面，请移开窗框或换一段墙';
-      this.renderPanels();
+  // Hover and click use the very same fit. A preview cannot punch a hole.
+  private placementAt(hits: THREE.Intersection[], commit: boolean) {
+    const map=this.state.map;
+    const asset=this.state.assets.find(a=>a.id===this.placingAssetId);
+    if (!map || !asset) return;
+    const object=createMapObject(asset.name,asset.id);
+    if (map.room && asset.tags?.includes('window') && asset.tags.includes('inset')) {
+      for (const hit of hits) {
+        const wall=findMapSurface(hit.object);
+        if (wall!=='north' && wall!=='south' && wall!=='west' && wall!=='east') continue;
+        if (!hit.object.parent?.visible || !hit.object.visible || hit.object.rotation.y) continue;
+        const target=commit ? map : {...map,room:{...map.room,openings:[...map.room.openings]}};
+        if (installWindow(target,object,asset,wall,[hit.point.x,hit.point.y,hit.point.z])) return object;
+        if (commit) {
+          this.state.message='此处没有足够的完整墙面，请移开窗框或换一段墙';
+          this.renderPanels();
+        }
+        return;
+      }
       return;
     }
+    const hit=groundSurfaceHit(hits);
+    if (!hit) return;
+    const {x,z}=hit.point;
+    object.transform.position=[x,sampleTerrainHeight(map,x,z),z];
+    return object;
+  }
+
+  private updatePlacementPreview(hits: THREE.Intersection[]) {
+    const preview=this.placementPreview;
+    if (!preview) return false;
+    const object=this.placementAt(hits,false);
+    preview.visible=Boolean(object);
+    if (!object) return false;
+    const {position,rotation,size,scale}=object.transform;
+    preview.position.set(...position);
+    if (object.roomOpeningId) {
+      preview.rotation.y=rotation[1];
+      preview.scale.set(size[0]*scale[0],size[1]*scale[1],size[2]*scale[2]);
+    }
+    return true;
+  }
+
+  private placeAssetAt(hits: THREE.Intersection[]): void {
+    if (!this.state.map) return;
+    const object=this.placementAt(hits,true);
+    if (!object) return;
     this.state.map.objects.push(object);
     this.state.selectedObjectId = object.id;
     this.markDirty();
     this.cancelAssetPlacement();
-    this.state.message = `${asset.name} 已放入地图`;
+    this.state.message = `${object.name} 已放入地图`;
     void this.refreshScene();
     this.renderPanels();
   }
@@ -7288,9 +7319,7 @@ class MapEditor {
         return;
       }
       if (this.placingAssetId) {
-        const hit = groundSurfaceHit(hits);
-        this.updatePlacementPreview(hit);
-        this.renderer.domElement.style.cursor = hit ? 'copy' : 'not-allowed';
+        this.renderer.domElement.style.cursor = this.updatePlacementPreview(hits) ? 'copy' : 'not-allowed';
         return;
       }
       if (this.state.tool !== 'select') {
@@ -7305,22 +7334,7 @@ class MapEditor {
       return;
     }
     if (first && this.placingAssetId) {
-      const hits=this.raycast(event);
-      const asset=this.state.assets.find(a=>a.id===this.placingAssetId);
-      const window=this.state.map?.room && asset?.tags?.includes('window') && asset.tags.includes('inset');
-      if(window) {
-        for(const hit of hits) {
-          const wall=findMapSurface(hit.object);
-          if(wall!=='north' && wall!=='south' && wall!=='west' && wall!=='east')continue;
-          if(hit.object.parent?.visible && hit.object.visible && !hit.object.rotation.y) {
-            this.placeAssetAt(hit.point,wall);
-            break;
-          }
-        }
-      } else {
-        const hit=groundSurfaceHit(hits);
-        if(hit)this.placeAssetAt(hit.point);
-      }
+      this.placeAssetAt(this.raycast(event));
       event.preventDefault();
       return;
     }

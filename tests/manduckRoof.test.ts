@@ -62,3 +62,14 @@ it.each(['north','south','east','west'] as const)('fits the real frame on %s and
   expect(box.max[1]).toBeCloseTo(hole.bottom+hole.height+.04);
   expect(box.max[i]-box.min[i]).toBeCloseTo(hole.width+.08);
 });
+
+it('caps full roof subdivisions even when the building grows and leaves the sky unbroken on an oval',async()=>{
+  for(const [shape,paneCount] of [['glass',34],['oval',9]] as const){
+    const map=room();
+    expect(addRoofLight(map.room!,{shape,size:[20,10],rise:4})).toBe(true);
+    const view=await buildEditableMapGroup(map);
+    const sky=view.group.getObjectByName('indoorSkylights')!;
+    expect(sky.userData.panes).toBe(paneCount);
+    expect(view.group.getObjectByName('room:ceiling')!.children[0].visible).toBe(false);
+  }
+});
