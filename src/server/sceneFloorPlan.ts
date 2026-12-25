@@ -163,7 +163,16 @@ function connect(lower:Rect[],upper:Rect[],shell:Rect,y:number,rise:number,block
             const gap=axes({name:'',left:Math.min(foot-sign*2,x),right:Math.max(foot-sign*2,x),back:t-1.8,front:t+1.8},swap);
             if(blocked.some(obstacle=>intersects(gap,obstacle)))continue;
             const trim=upper.some(b=>intersects(b,gap));
-            const cost=(trim?100:0)+inset+Math.min(t-low,high-t)*.12+
+            // A low flight crossing the edge of its supporting deck runs
+            // straight through the guard. Prefer to rise above the handrail first.
+            const clearRun=run*1.85/rise;
+            const across=foot+sign*clearRun;
+            const overEdge=(end-foot)*sign<clearRun && !lower.some(other=>{
+              const b=axes(other,swap);
+              return b.left<=Math.min(end,across)+.2 && b.right>=Math.max(end,across)-.2 &&
+                b.back<=t-1.5 && b.front>=t+1.5;
+            });
+            const cost=(overEdge?150:0)+(trim?100:0)+inset+Math.min(t-low,high-t)*.12+
               (Math.abs(x)+Math.abs(foot)+Math.abs(t))*.004;
             const apron=axes({name:'',left:Math.min(foot-sign*2,foot+sign*5.6),
               right:Math.max(foot-sign*2,foot+sign*5.6),back:t-1.9,front:t+1.9},swap);

@@ -77,7 +77,7 @@ import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } f
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { addRoofLight, type RoofDesign } from '../shared/roomRoof';
-import { MAX_RAMP_DEGREES } from './sceneFloorPlan';
+import { MAX_RAMP_DEGREES, type GroundObstacle } from './sceneFloorPlan';
 import { roofBays, floorRug, atriumFloors, tierConflict, upperOverlap, upperPoint } from './sceneStudyTools';
 import { manduckAccess, flightBrief, noStairs } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
@@ -789,6 +789,7 @@ interface CodeAssetRequirementInput {
 
 interface CodeExecutionOptions extends LayoutPreferences {
   discoveredEntry?: SpawnRequest;
+  stairObstacles?: GroundObstacle[];
   levelDesign?: string;
   objectsPer100m2?: number;
   /** Standalone historical scripts only; newly generated code never enables this. */
@@ -812,6 +813,7 @@ type OutdoorGrayboxReview = OutdoorDraftMeasurement & { circulation?: OutdoorDra
 
 interface CodeExecutionResult {
   discoveredEntry?: SpawnRequest;
+  stairObstacles?: GroundObstacle[];
   measurePlacement?: (referenceCount: number) => OutdoorGrayboxReview | undefined;
   routeOperations?: ReadonlyMap<MapOperation, string>;
   suggestion: MapAiSuggestion;
@@ -830,6 +832,7 @@ interface CodeExecutionIssue {
 
 interface MapCodeReplayContext {
   discoveredEntry?: SpawnRequest;
+  stairObstacles?: GroundObstacle[];
   layoutPreferences?: LayoutPreferences;
   requested?: ReturnType<typeof requestedObjectCount>;
   perimeterAsset?: MapAsset;
@@ -1519,6 +1522,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
   const replayContext: Omit<MapCodeReplayContext, 'expiresAt'> = {
     layoutPreferences: options.layoutPreferences,
     discoveredEntry: discovery.discoveredEntry,
+    stairObstacles: discovery.stairObstacles,
     perimeterAsset,
     requested,
     levelDesign,
@@ -1767,6 +1771,7 @@ function executeFinalMapCodeReplay(
   return runMapCodePlan(context.code, context.planningMap, context.assets, {
     ...context.layoutPreferences,
     discoveredEntry: context.discoveredEntry,
+    stairObstacles: context.stairObstacles,
     levelDesign: context.levelDesign,
     objectsPer100m2: context.objectsPer100m2,
     refineScope: context.refineScope,
@@ -1893,7 +1898,21 @@ function runMapCodePlan(
     bindings: options.assetBindings ? Object.fromEntries([...options.assetBindings].map(([key, family]) => [key, family.map((asset) => asset?.id ?? null)])) : undefined
   });
   try {
-    const result = executeMapCodePlanInternal(code, map, assets, options);
+    let result = executeMapCodePlanInternal(code, map, assets, options);
+    // Stock-only scripts return discovery directly. Re-evaluate once locally,
+    // allowing the script to furnish around the alternate stair it receives.
+    if (!result.requirements.length && result.stairObstacles?.length) {
+      try {
+        const next=executeMapCodePlanInternal(code,map,assets,{...options,stairObstacles:result.stairObstacles});
+        const decks=(draft:CodeExecutionResult)=>draft.suggestion.operations.filter(op=>
+          op.type==='object.add' && op.object.foundation?.support==='deck').length;
+        if(!next.suggestion.blocked && !next.requirements.length && !next.stairObstacles?.length &&
+          decks(next)>=decks(result) &&
+          next.issues.length<=result.issues.length) result=next;
+      } catch {
+        // A script may depend on its original stair. Retain its usable draft and diagnostics.
+      }
+    }
     recordGenerationTrace('code.execution.result', { elapsedMs: Date.now() - started, ...result });
     return result;
   } catch (error) {
@@ -1937,6 +1956,7 @@ function executeMapCodePlanInternal(
   const rampLandings: Array<{ name: string; point: Point3 }> = [];
   const missingAssetBindings = new Set<string>();
   const executionIssues = new Map<string, CodeExecutionIssue>();
+  const stairClashes: Array<GroundObstacle & {bottom:number}> = [];
   // Resolve only IDs declared by this program. Persisted IDs stay exact; display names are not aliases.
   const waterIds = new Map<string, string>();
   const resolveWaterId = (value: string): string => waterIds.get(value.trim()) ?? value.trim();
@@ -2300,6 +2320,10 @@ function executeMapCodePlanInternal(
           else position[1]=Math.max(bottom+2.15,Math.min(position[1],ceiling-dims[1]-.08));
         }
         issue??=tierConflict(upperFloors,position,dims,rotationY);
+        if(mode==='discovery' && issue==='侵入梯口或梯段' && position[1]<upperFloors[0].y){
+          const c=Math.abs(Math.cos(rotationY)),s=Math.abs(Math.sin(rotationY));
+          stairClashes.push({x,z,bottom:position[1],dx:(c*dims[0]+s*dims[2])/2,dz:(s*dims[0]+c*dims[2])/2});
+        }
         if(!issue && onDeck && upperFloors.some(f=>f.parts)){
           const box={x,z,y:position[1],w:dims[0],d:dims[2],yaw:rotationY};
           if(occupiedBays.some(p=>upperOverlap(p,box)))issue='与楼上既有设施重叠';
@@ -5548,7 +5572,8 @@ function executeMapCodePlanInternal(
       record('tiers');
       if(fittedDecks.size || noStairs(draftIntent))return [];
       const ground=floorReservations(undefined,undefined,true).occupied;
-      const floors=atriumFloors({...indoorRoom,openings:roomOpenings},input,ground);
+      const floors=atriumFloors({...indoorRoom,openings:roomOpenings},input,
+        options.stairObstacles?.length ? [...ground,...options.stairObstacles] : ground);
       if(!floors.length)reportIssue({key:'tiers-fit',code:'code.geometry-unresolved',
         message:'楼板未连通或缺少楼梯净空，未建造。可调整楼面后在脚本中再次调用。',repaired:false});
       for(const [i,f] of floors.entries()){
@@ -5710,6 +5735,34 @@ function executeMapCodePlanInternal(
     clearFlightProps(flights);
     const terrain = gradeOutdoorFlights(currentEnvironmentMap(), flights, spatialAabbs(true), MAX_RAMP_DEGREES, rampAdjustments);
     if (terrain) emitSceneOperation({type:'terrain.set', terrain});
+  }
+  // Free programs do not have the legacy zones needed by the berth solver.
+  // Resolve explicit surface contacts on the final water, without moving a
+  // shoreline, inferring a different body or lifting authored underwater XYZs.
+  if (studio && !indoorRoom && !spatialPlan && placements.some(p=>p.contact==='float')) {
+    const scene=currentEnvironmentMap();
+    for(const p of placements){
+      if(p.contact!=='float' || p.heightMode!=='terrain' || p.attachment || p.foundation)continue;
+      const [x,,z]=p.position;
+      const body=scene.waterBodies.find(w=>(!p.waterId || w.id===p.waterId) && isPointInsideWaterBody(w,x,z,scene));
+      if(!body){
+        reportIssue({key:'float:'+p.referenceId,code:'code.geometry-unresolved',repaired:false,
+          message:p.name+' 未落在指定水面内，保留原位。'});
+        continue;
+      }
+      const surface=waterSurfaceLevelAt(body,x,z);
+      const tags=assetById.get(p.assetId??'')?.tags??[];
+      const height=p.fitToDimensions?p.size[1]:(dimensionsOf(p.assetId??'')?.[1]??0)*Math.abs(p.scale[1])*p.size[1];
+      // Use the actual visual height. A standing bird's feet belong below
+      // the waterline, and even the tallest fish should stay just below the surface.
+      const draft=tags.includes('fish')?height+.04:
+        tags.includes('poultry')||tags.includes('bird')?height*.31:
+        tags.includes('vehicle')?height*.16:0;
+      const depth=Math.max(0,surface-sampleTerrainHeight(scene,x,z));
+      p.position=[x,surface-Math.min(draft,depth),z];
+      p.heightMode='fixed';
+      delete p.terrainOffset;
+    }
   }
   if (mainMode && modular && options.manduckIntent!==undefined && spatialPlan) {
     const scene=currentEnvironmentMap();
@@ -6729,7 +6782,16 @@ function executeMapCodePlanInternal(
     }];
   }
   validated.operations = boundedOperations;
+  // Discovery already runs the script. If a stair removes the base and
+  // another layer of a stack, keep both the stack and entry clear on refit.
+  const stairObstacles:GroundObstacle[]=stairClashes.filter(a=>a.bottom<=(indoorRoom?.position[1]??0)+.05 &&
+    stairClashes.some(b=>b.bottom>a.bottom+.25 && Math.abs(a.x-b.x)<a.dx+b.dx && Math.abs(a.z-b.z)<a.dz+b.dz));
+  if(stairObstacles.length && spawnRequest){
+    const [x,z]=spawnRequest.point;
+    stairObstacles.push({x,z,dx:1.5,dz:1.5});
+  }
   return {
+    stairObstacles,
     discoveredEntry: mode === 'discovery' && isManduckDraft && !indoorRoom && options.automaticEndpoints
       ? spawnRequest : undefined,
     measurePlacement,

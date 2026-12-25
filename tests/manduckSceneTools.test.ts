@@ -12,7 +12,7 @@ import * as model from '../src/server/modelApi';
 const room = () => createEmptyMap('活动厅','study',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
 
 async function build(prompt:string, source:string, map=room()){
-  const stock=manduckSceneLibrary().filter(a=>/^asset-(?:a08bdadc|8417cc98|226a9cbd|77003d7e)-/.test(a.id) ||
+  const stock=manduckSceneLibrary().filter(a=>/^asset-(?:a08bdadc|8417cc98|a6355cc0|226a9cbd|77003d7e)-/.test(a.id) ||
     a.tags?.some(t=>t.startsWith('slot:')));
   const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('门厅和活动区透过书架相连').mockResolvedValueOnce(source);
   try{
@@ -352,4 +352,50 @@ it('applies a clear indoor view chosen with two points even without a zone plan'
   expect(map.spawnPoints[0]).toEqual([8,0,6]);
   expect(map.spawnYaw).toBeCloseTo(Math.PI/2);
   expect(sceneStudy('D',room(),'室内活动',vi.fn()).layout!('brief','stock')[0]).toContain('api.spawn');
+},20000);
+
+it('resolves declared float contacts on the actual water without a legacy zone plan',async()=>{
+  const map=await build('水湾浮具',`function plan(api){
+    api.water("bay",{type:"lake",points:[[-18,-17],[-18,17],[18,17],[18,-17]],level:.45,depth:2,carveTerrain:true});
+    api.place({name:"浮标",assetId:"@8417cc98",position:[-7,1],contact:"float",waterId:"bay"});
+    api.place({name:"水下",assetId:"@8417cc98",position:[7,-.7,1]});
+    api.place({assetId:"@a6355cc0",position:[12,1],contact:"float",waterId:"bay"});
+    api.place({name:"浅滩",assetId:"@8417cc98",position:[25,1],contact:"float",waterId:"bay"});
+  }`,createEmptyMap('海湾','bay',[60,16,60]));
+  const point=(x:number)=>map.objects.find(o=>o.assetId?.startsWith('asset-8417cc98') && o.transform.position[0]===x)!;
+  expect(point(-7).heightMode).toBe('fixed');
+  expect(point(-7).transform.position).toEqual([-7,.45,1]);
+  expect(point(7).transform.position[1]).toBeCloseTo(-.7);
+  const fish=map.objects.find(o=>o.assetId?.startsWith('asset-a6355cc0'))!;
+  expect(fish.transform.position[1]).toBeLessThan(.1);
+  expect(fish.transform.position[1]).toBeGreaterThan(-.5);
+  expect(point(25).heightMode).toBe('terrain');
+},20000);
+
+it('prefers a takeoff with room to rise clear of the gallery guard',()=>{
+  const shell={...room().room!,size:[60,18,28.32] as [number,number,number]};
+  const [deck,top]=atriumFloors(shell,{plan:[
+    [['left',-30,-14.16,-14,14.16],['crossing',-14,-14.16,14,-9.2],['right',14,-14.16,30,14.16]],
+    [['third',-30,-14.16,30,14.16]]
+  ]});
+  const [x,,z]=top.from;
+  const u=x+Math.sign(top.to[0]-x)*3.3,v=z+Math.sign(top.to[2]-z)*3.3;
+  expect(deck.parts!.some(p=>Math.abs(u-p.x)<p.width/2 && Math.abs(v-p.z)<p.depth/2)).toBe(true);
+});
+
+it('uses discovered interference to avoid cutting the base out of a stack',async()=>{
+  const plan=[[['rear',-30,-14.16,30,-5.2],['wing',8,-5.2,30,14.16]]];
+  const [first]=atriumFloors(room().room!,{plan} as Parameters<typeof atriumFloors>[1]);
+  const [x,,z]=first.from;
+  const [next]=atriumFloors(room().room!,{plan} as Parameters<typeof atriumFloors>[1],[{x,z,dx:.5,dz:.5}]);
+  const [sx,,sz]=next.from;
+  const map=await build('两层拼装展厅', `function plan(api){
+    api.tiers({plan:${JSON.stringify(plan)}});
+    for(let i=0;i<4;i++)api.place({assetId:"@8417cc98",position:[${x},i,${z}],dimensions:[1,1,1]});
+    api.spawn([${sx},${sz}],[0,0]);
+  }`);
+  const items=map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98'));
+  expect(items.map(o=>o.transform.position[1])).toEqual([0,1,2,3]);
+  expect(map.spawnPoints[0]).toEqual([sx,0,sz]);
+  expect(map.objects.some(o=>o.name.includes('楼梯'))).toBe(true);
 },20000);
