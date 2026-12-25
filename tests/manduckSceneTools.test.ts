@@ -1,3 +1,4 @@
+import { roomContainsPoint } from '../src/shared/roomOutline';
 import { playingCourts } from '../src/shared/playingCourts';
 import { expect, it, vi } from 'vitest';
 import { sceneStudy } from '../scripts/manduckSceneStudy';
@@ -268,4 +269,49 @@ it('resolves only unambiguous names and keeps a deck with a cut-out usable',()=>
   expect(upperPoint(floors,1,.5,.5)).toBeUndefined();
   expect(upperPoint(floors,'b',.5,.5)?.[1]).toBe(12);
   expect(upperPoint(floors.map(f=>({...f,parts:[{...f,name:'repeat'}]})),'repeat',.5,.5)).toBeUndefined();
+});
+
+it('uses an unoccupied stair approach when ground furniture has already been placed',async()=>{
+  const base=atriumFloors(room().room!,{plan:[[['room',-26,-10,-9,8]]]})[0];
+  const blocked=base.from;
+  const built=await build('二楼阅览室',`function plan(api){
+    api.place({assetId:"@8417cc98",position:${JSON.stringify(blocked)}});
+    api.tiers({plan:[[['room',-26,-10,-9,8]]]});
+  }`);
+  const flight=built.objects.find(o=>o.foundation?.top==='steps')!;
+  expect(flight).toBeDefined();
+  const [x,,z]=flight.transform.position;
+  expect(Math.hypot(x-(blocked[0]+base.to[0])/2,z-(blocked[2]+base.to[2])/2)).toBeGreaterThan(1.5);
+  expect(built.objects.find(o=>o.assetId?.startsWith('asset-8417cc98'))?.transform.position).toEqual(blocked);
+},20000);
+
+it('keeps a route between the stairs through a furnished upper room',()=>{
+  const upper=atriumFloors({...room().room!,size:[60,18,28.32]},{plan:[
+    [['study',-29,-13,29,13]], [['attic',-29,-13,-9,13]]
+  ]});
+  expect(upper).toHaveLength(2);
+  const a=upper[0].to;
+  expect(upper[0].access?.length).toBeGreaterThan(0);
+  const path=upper[0].access![0];
+  expect(tierConflict(upper,[path.x,a[1],path.z],[1,1,1],0)).toContain('通道');
+});
+
+it('fits a full-height gallery inside cut corners without losing either storey',()=>{
+  const shell={...room().room!,size:[60,18,28.32] as [number,number,number],
+    cuts:(['nw','ne','sw','se'] as const).map(corner=>({corner,kind:'chamfer' as const,x:2.2,z:2.2}))};
+  const tiers=atriumFloors(shell,{plan:[
+    [['westResearch',-30,-14.16,-7,14.16],['northGallery',-7,-14.16,24,-6.5]],
+    [['eastObservatory',7,-14.16,30,14.16],['upperLanding',-13,-14.16,7,-6.5]]
+  ]});
+  expect(tiers.map(s=>s.y)).toEqual([6,12]);
+  for(const tier of tiers) for(const p of tier.parts!) {
+    for(const u of [-.5,.5])for(const v of [-.5,.5])
+      expect(roomContainsPoint(shell,p.x+u*p.width,p.z+v*p.depth)).toBe(true);
+  }
+});
+
+it('leaves a walkable approach into the main room beyond the last landing',()=>{
+  const [top]=atriumFloors(room().room!,{plan:[[['main',-28,-10,-8,10]]]});
+  expect(top.access?.length).toBeGreaterThan(0);
+  expect(top.access!.some(strip=>Math.hypot(strip.x-top.to[0],strip.z-top.to[2])>2.1)).toBe(true);
 });

@@ -1,4 +1,4 @@
-import { floorPlan, type FloorPatch } from './sceneFloorPlan';
+import { floorPlan, type FloorPatch, type GroundObstacle } from './sceneFloorPlan';
 import type { MapRoom } from '../shared/map';
 import type { ProceduralRug } from '../shared/interiorArtDirection';
 import { rugPresets } from '../shared/rugDesign';
@@ -6,7 +6,7 @@ import { roomContainsPoint } from '../shared/roomOutline';
 import type { Vec3 } from '../shared/protocol';
 
 type Bay = {name:string; x:number; z:number; width:number; depth:number; points?:[number,number][]};
-type Deck = Omit<Bay,'name'> & {y:number; from:Vec3; to:Vec3; stairs?:{from:Vec3;to:Vec3}[]; parts?:Bay[]};
+type Deck = Omit<Bay,'name'> & {y:number; from:Vec3; to:Vec3; access?:{x:number;z:number;width:number;depth:number}[]; stairs?:{from:Vec3;to:Vec3}[]; parts?:Bay[]};
 type Gallery = {shape?:'ring'|'eight'|'horseshoe'; north?:number; south?:number; west?:number; east?:number; bridge?:number};
 type Section = {levels:number; entry?:'nw'|'ne'|'sw'|'se'; plan?:Gallery[]; rise?:number; wall?:Wing['wall']; span?:number; offset?:number};
 type Wing = {levels:number; wall:'west'|'east'|'south'|'north'; span?:number; offset?:number; rise?:number};
@@ -47,12 +47,12 @@ export function terraceFloors(room: MapRoom, {levels,wall,span,offset=0,rise=4}:
 // flare out into the void. The rectangular live area stays clear of the splays.
 // Every landing is part of a gallery, including the foot of the second flight.
 type FloorRequest = {plan:FloorPatch[][]|FloorPatch[]; levels?:number; rise?:number};
-export function atriumFloors(room:MapRoom, input:Section|FloorRequest):Deck[] {
+export function atriumFloors(room:MapRoom, input:Section|FloorRequest,ground?:GroundObstacle[]):Deck[] {
   if(Array.isArray(input?.plan) && input.plan.some(Array.isArray)) {
     const first=input.plan[0];
     const rows=Array.isArray(first) && typeof first[0]==='string' ? [input.plan] : input.plan;
     if(input.levels!==undefined && input.levels!==rows.length+1)return [];
-    return floorPlan(room,rows as FloorPatch[][],input.rise);
+    return floorPlan(room,rows as FloorPatch[][],input.rise,ground);
   }
   return galleryFloors(room,input as Section);
 }
@@ -151,7 +151,8 @@ export function upperPoint(floors:Deck[], level:number|string, u:number, v:numbe
     if(matching.length!==1)return;
     floor=matching[0];
   }
-  const f=part ? floor?.parts?.find(p=>p.name===part) : floor;
+  if(!floor)return;
+  const f=part ? floor.parts?.find(p=>p.name===part) : floor;
   if(!f || ![u,v].every(n=>Number.isFinite(n) && n>=0 && n<=1))return;
   // Named parts expose their exact bounds to plan(). Do not pad twice: a
   // 2 m inset applied as a scale factor compresses the gap between EVERY pair.
@@ -163,6 +164,7 @@ export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation
   const c=Math.abs(Math.cos(rotation)),s=Math.abs(Math.sin(rotation));
   const dx=(w*c+d*s)/2,dz=(w*s+d*c)/2;
   const tier=floors.find(f=>Math.abs(f.y-y)<.12);
+  if(tier?.access?.some(p=>Math.abs(x-p.x)<dx+p.width/2 && Math.abs(z-p.z)<dz+p.depth/2))return '占用楼梯换层通道';
   // The return flight can start on a short spur several metres beyond the
   // gallery. Reserve the entire spur plus the turn back onto the gallery.
   if(tier?.parts?.some(p=>p.name==='landing' &&
