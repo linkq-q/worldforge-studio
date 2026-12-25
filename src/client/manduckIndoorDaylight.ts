@@ -44,6 +44,10 @@ export function indoorWindowPanes(preset: ManduckIndoorPreset, batches: THREE.Ob
   const entries = batches.flatMap(object => {
     const mesh = object as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
     const material = mesh.material;
+    if (material?.userData?.roofGlass) {
+      mesh.castShadow=false;
+      return [];
+    }
     if (!material?.userData?.manduckWindow && !material?.userData?.daylightTrim) return [];
     return [{mesh,material,cast:mesh.castShadow,colour:material.emissive.clone()}];
   });

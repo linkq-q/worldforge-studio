@@ -56,7 +56,7 @@ import { fixtureCount } from './manduckLibrary';
 import { choosePropLooks } from '../shared/manduckPropLook';
 import { furnishingSets, repeatedFront, viewingTarget } from './manduckSets';
 import { serviceStreets } from './manduckStreets';
-import { courtSport, netEnvelope } from '../shared/playingCourts';
+import { courtSport, netEnvelope, playingCourts } from '../shared/playingCourts';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
 import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
@@ -77,7 +77,7 @@ import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } f
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { addRoofLight, type RoofDesign } from '../shared/roomRoof';
-import { floorRug, atriumFloors, tierConflict, upperOverlap, upperPoint } from './sceneStudyTools';
+import { roofBays, floorRug, atriumFloors, tierConflict, upperOverlap, upperPoint } from './sceneStudyTools';
 import { manduckAccess, flightBrief, noStairs } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
@@ -2056,9 +2056,10 @@ function executeMapCodePlanInternal(
   let designCallCount = spatialPlan ? 1 : 0;
   let noChangeReason = '';
   let spawnRequest: SpawnRequest | undefined;
-  const emitSceneOperation = (operation: MapOperation) => {
+  const emitSceneOperation = (operation: MapOperation, first=false) => {
     if (sceneOperations.length >= MAX_MAP_CODE_SCENE_OPERATIONS) throw new Error('map_code_scene_operation_limit');
-    sceneOperations.push(operation);
+    if (first) sceneOperations.unshift(operation);
+    else sceneOperations.push(operation);
   };
   // Only a named, single-storey connection proves its floor. Keep mixed,
   // explicit and existing routes reserved across levels.
@@ -2298,9 +2299,6 @@ function executeMapCodePlanInternal(
           if(bottom+2.15+dims[1]>ceiling)issue='吊挂净高不足';
           else position[1]=Math.max(bottom+2.15,Math.min(position[1],ceiling-dims[1]-.08));
         }
-        if(indoorRoom.roof?.some(r=>r.full==='glass') && asset?.tags?.includes('place-ceiling') &&
-          /玻璃|采光|天窗|glass/i.test(asset.name) && Math.max(dims[0],dims[2])>Math.min(...[indoorRoom.size[0],indoorRoom.size[2]])*.45)
-          issue='已由整片玻璃屋顶采光';
         issue??=tierConflict(upperFloors,position,dims,rotationY);
         if(!issue && onDeck && upperFloors.some(f=>f.parts)){
           const box={x,z,y:position[1],w:dims[0],d:dims[2],yaw:rotationY};
@@ -2988,9 +2986,19 @@ function executeMapCodePlanInternal(
         const [width,height,depth]=map.box.size;
         const rim=spatialPlan && {width,depth,highest:Math.max(spatialPlan.watch[1],...spatialPlan.zones.map(z=>z.y))};
         const aligned=intent!==undefined ? alignDraftShelves(input,intent,height,rim) : undefined;
-        emitSceneOperation(manduckRelief(currentEnvironmentMap(),aligned?.form??input,intent,(index,cells)=>
+        // Only operations from this empty draft are reorderable. Carving
+        // water before generating the height field would erase the shore.
+        const firstWater=sceneOperations.findIndex(op=>op.type==='water.add');
+        const shapeFirst=studio && firstWater>=0 && intent!==undefined &&
+          sceneOperations.every(op=>op.type==='water.add' || op.type==='terrain.surface');
+        const ground=manduckRelief(shapeFirst?map:currentEnvironmentMap(),aligned?.form??input,intent,(index,cells)=>
           reportIssue({key:'small-terrace:'+index,code:'code.geometry-unresolved',repaired:false,
-            message:'第 '+(index+1)+' 块台地仅覆盖 '+cells+' 个内部采样点，保留该处已有地面，未放大范围。'})));
+            message:'第 '+(index+1)+' 块台地仅覆盖 '+cells+' 个内部采样点，保留该处已有地面，未放大范围。'}));
+        emitSceneOperation(ground,shapeFirst);
+        if(shapeFirst) {
+          reportIssue({key:'ground-water-order',code:'code.declaration-normalized',repaired:true,
+            message:'先生成空场地的起伏，再按原岸线开挖水体。'});
+        }
         if (aligned) reportIssue({key:'shelf-levels',code:'code.declaration-normalized',repaired:true,
           message:'按半米层级和站立净空对齐自动台面（米） '+aligned.summary+'。'});
         if (intent!==undefined) {
@@ -5555,8 +5563,16 @@ function executeMapCodePlanInternal(
       const h=height*(assetById.get(id)?.libraryMetadata?.recommendedScale??1);
       return placeLoose({assetId:id,position:api.ceilingPoint(x,z,h,drop),rotationY});
     },
-    roof(input:RoofDesign) {
+    roof(input:RoofDesign | {shape:'assembly';assetId:string;bays?:number}) {
       record('roof');
+      if(input?.shape==='assembly') {
+        const id=libraryId(input.assetId),dims=dimensionsOf(id);
+        if(!dims || !assetById.get(id)?.tags?.includes('place-ceiling') || indoorRoom.roof?.length)return false;
+        const bays=roofBays(indoorRoom,dims,input.bays);
+        if(!bays.length || upperFloors.some(f=>f.y+2.15>bays[0].position[1]))return false;
+        for(const bay of bays)placeLoose({assetId:id,...bay});
+        return addRoofLight(indoorRoom,{shape:'open'});
+      }
       const ok=addRoofLight(indoorRoom,input);
       if(!ok)reportIssue({key:'roof-fit',code:'code.geometry-unresolved',message:'天窗轮廓越界、非凸或与其他开口冲突。',repaired:false});
       return ok;
@@ -5896,6 +5912,37 @@ function executeMapCodePlanInternal(
       }
     }
   }
+  // A broad run of prefabricated glazing owns the roof. A single pendant,
+  // side canopy or short, local feature must never erase the ceiling.
+  if (studio && indoorRoom && !map.objects.length && !indoorRoom.cuts?.length) {
+    const arches=placements.filter(p=>{
+      const a=p.assetId && assetById.get(p.assetId);
+      return a && !p.attachment && a.tags?.includes('place-ceiling') &&
+        /拱顶|穹顶|玻璃屋顶|玻璃顶|采光顶|vault|glazed roof/i.test(a.name);
+    });
+    if(arches.length>=2 && arches.every(p=>p.assetId===arches[0].assetId)) {
+      const dims=dimensionsOf(arches[0].assetId!);
+      const bays=dims && roofBays(indoorRoom,dims,arches.length);
+      if(bays?.length && !upperFloors.some(f=>f.y+2.15>bays[0].position[1])) {
+        const axis=bays[0].position[0]===bays[1].position[0]?2:0;
+        const other=axis===0?2:0;
+        arches.sort((a,b)=>a.position[axis]-b.position[axis]);
+        if(arches.every((a,i)=>Math.abs(a.position[axis]-bays[i].position[axis])<.6*indoorRoom.size[axis]/arches.length &&
+            Math.abs(a.position[other]-indoorRoom.position[other])<1 && Math.abs(a.position[1]-bays[i].position[1])<1)) {
+          arches.forEach((a,i)=>{
+            const bay=bays[i];
+            a.rotationY=bay.rotationY;
+            a.position=bay.position;
+            a.size=bay.dimensions;
+            a.scale=fittedPlacementTransform(assetById.get(a.assetId!),1,a.size).scale;
+            a.fitToDimensions=true;
+          });
+          indoorRoom.roof=[];
+          addRoofLight(indoorRoom,{shape:'open'});
+        }
+      }
+    }
+  }
   const roomOperation = indoorRoom
     ? { type: 'room.set', room: { ...indoorRoom, openings: roomOpenings } } satisfies MapOperation
     : null;
@@ -5903,6 +5950,43 @@ function executeMapCodePlanInternal(
   const terrainMap = baseOperations.length > 0
     ? applyMapOperations(planningMap, baseOperations)
     : planningMap;
+  const halfCourts=new Set<string>();
+  // Only an unambiguous pair on the same flat pitch can be aligned.
+  // Resolve before independent props attach, so hosts and children agree.
+  if(studio && !map.objects.length && !indoorRoom &&
+      !/展示|售卖|展览/i.test(draftIntent)) {
+    for(const sport of ['basketball','football'] as const) {
+      if(!(sport==='basketball'?/篮球|basketball/i:/足球|football|soccer/i).test(draftIntent))continue;
+      const pair=placements.filter(p=>!p.attachment && p.assetId &&
+        courtSport(p.name,'',draftIntent,assetById.get(p.assetId)?.name)===sport);
+      const pad=pair.map(({position:[x,,z]})=>terrainMap.visualSemantics.zones.find(zone=>
+        zone.tags.includes('paving') && zone.region?.kind==='polygon' &&
+        pointInPolygon(x,z,zone.region.points)));
+      if(sport==='basketball' && (pair.length===1 || pad.length>1 && pad.every(Boolean) && new Set(pad).size===pad.length)) {
+        for (const fixture of pair)halfCourts.add(fixture.referenceId);
+        continue;
+      }
+      if(pair.length!==2 || pad[0]!==pad[1] || /朝向|背对|并排|单侧|半场|单边|同向|面向|并列|half.court|facing/i.test(draftIntent))continue;
+      const [a,b]=pair.map(p=>p.position);
+      const angle=Math.atan2(b[0]-a[0],b[2]-a[2]);
+      // Without a shared playing surface, do not turn two side-by-side
+      // practice hoops into a diagonal full court.
+      if(!pad[0] && pair.some(p=>Math.abs(Math.sin(p.rotationY-angle))>.2))continue;
+      const objects=pair.map((p,i)=>{
+        const obj=createMapObject(p.name,p.assetId);
+        obj.transform.position=[...p.position];
+        if(p.heightMode==='terrain')obj.transform.position[1]=sampleTerrainHeight(terrainMap,p.position[0],p.position[2]);
+        obj.transform.rotation[1]=angle+i*Math.PI;
+        obj.courtSport=sport;
+        return obj;
+      });
+      if(!playingCourts({...terrainMap,objects}).length)continue;
+      if(pair.every((p,i)=>Math.cos(p.rotationY-objects[i].transform.rotation[1])>.98))continue;
+      pair.forEach((p,i)=>p.rotationY=objects[i].transform.rotation[1]);
+      reportIssue({key:'paired-court:'+sport,code:'code.declaration-normalized',repaired:true,
+        message:'已将同一平场的一对球门或球架朝向场内，保留两端位置。'});
+    }
+  }
   const objectOperations: Extract<MapOperation, { type: 'object.add' }>[] = [];
   const objectIdByReference = new Map<string, string>();
   const fitToDimensionsObjectIds = new Set<string>();
@@ -6001,6 +6085,7 @@ function executeMapCodePlanInternal(
       const source=placement.assetId ? assetById.get(placement.assetId) : undefined;
       const sport=courtSport(object.name ?? '',source?.prompt ?? '',map.name+' '+options.manduckIntent,source?.name);
       if (sport) object.courtSport=sport;
+      if (sport==='basketball' && halfCourts.has(placement.referenceId))object.halfCourt=true;
     }
     if(studio && placement.assetId && !placement.roomOpeningId && !placement.foundation) {
       const model=assetById.get(placement.assetId);

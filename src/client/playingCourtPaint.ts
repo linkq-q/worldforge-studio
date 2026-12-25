@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { PlayingCourt } from '../shared/playingCourts';
 
 /** All strokes share the net's local X and the play axis Z. No floor colliders. */
-export function playingCourtPaint({x,y,z,yaw,sport,width,length}:PlayingCourt) {
+export function playingCourtPaint({x,y,z,yaw,sport,width,length,half}:PlayingCourt) {
   const canvas=document.createElement('canvas');
   canvas.height=2048;
   canvas.width=Math.round(canvas.height*width/length);
@@ -19,7 +19,7 @@ export function playingCourtPaint({x,y,z,yaw,sport,width,length}:PlayingCourt) {
     ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(u,v);ctx.stroke();
   };
   ctx.strokeRect(-w+stripe/2,-l+stripe/2,width-stripe,length-stripe);
-  line(-w,0,w,0);
+  if(!half)line(-w,0,w,0);
   if (sport==='badminton') {
     for (const sign of [-1,1]) {
       const sideline=sign*w*5.18/6.1,serve=sign*l*1.98/6.7;
@@ -33,9 +33,10 @@ export function playingCourtPaint({x,y,z,yaw,sport,width,length}:PlayingCourt) {
     const circle=(u:number,v:number,r:number,a=0,b=2*Math.PI)=>{
       ctx.beginPath();ctx.arc(u,v,r,a,b);ctx.stroke();
     };
-    circle(0,0,w*.24);
-    for(let i=0;i<2;i++){
-      const u=w*.325,v=l*.58;
+    if(half)ctx.rotate(Math.PI);
+    else circle(0,0,w*.24);
+    for(let i=0;i<(half?1:2);i++){
+      const u=w*.325,v=half?l-5.2:l*.58;
       ctx.fillStyle=hoop?'#b7553f':'#286842';
       ctx.fillRect(-u,v,2*u,l-v);ctx.strokeRect(-u,v,2*u,l-v);
       if(hoop){circle(0,v,.24*w);circle(0,l*.89,w*.88,Math.PI,Math.PI*2);

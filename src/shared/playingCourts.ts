@@ -14,7 +14,7 @@ export function courtSport(alias:string,description:string,brief:string,assetNam
   }
 }
 export interface PlayingCourt {
-  sport:CourtSport; x:number; y:number; z:number; yaw:number; width:number; length:number;
+  sport:CourtSport; half?:boolean; x:number; y:number; z:number; yaw:number; width:number; length:number;
 }
 
 export function netEnvelope(sport:'volleyball'|'badminton',a:number,b:number) {
@@ -37,9 +37,14 @@ export function playingCourts(map:EditableMap) {
     if (used.has(o.id)) continue;
     const sport=o.courtSport!,t=o.transform;
     let [x,y,z]=t.position,yaw=t.rotation[1],width:number,length:number;
-    if (sport==='basketball'||sport==='football') {
+    const half=sport==='basketball' && o.halfCourt;
+    if(half) {
+      length=11; width=13.5;
+      x+=Math.sin(yaw)*(length/2-.6);
+      z+=Math.cos(yaw)*(length/2-.6);
+    } else if (sport==='basketball'||sport==='football') {
       const opposed=fixtures.flatMap(other=>{
-        if (other===o || used.has(other.id) || other.courtSport!==sport) return [];
+        if (other===o || other.halfCourt || used.has(other.id) || other.courtSport!==sport) return [];
         const {position:p,rotation:r}=other.transform;
         const u=p[0]-x,v=p[2]-z,span=Math.hypot(u,v);
         const dot=(a:number)=>Math.sin(a)*u+Math.cos(a)*v;
@@ -82,7 +87,7 @@ export function playingCourts(map:EditableMap) {
       return true;
     };
     const scale=(sport==='football'||sport==='basketball'?[1]:[1,.96,.92,.86,.8,.74]).find(fits);
-    if (scale) result.push({sport,x,y:floor,z,yaw,width:width*scale,length:length*scale});
+    if (scale) result.push({sport,...(half?{half:true}:{}),x,y:floor,z,yaw,width:width*scale,length:length*scale});
   }
   return result;
 }

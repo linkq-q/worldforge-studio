@@ -30,7 +30,7 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
   // Budget bays per opening, not cells per square metre. A truss spans both
   // pitches and the crown. Faceting an oval must not multiply its mullions.
   let panesCount=0;
-  for(const {outline,rise} of roof){
+  for(const {outline,rise,profile} of roof){
     if(full==='open')break;
     if(!full)shape.holes.push(new THREE.Path(loop(outline)));
     const rim=outline.map(([x,z])=>new THREE.Vector3(x,y,z));
@@ -39,6 +39,48 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
     const quad=top.length===4;
     const major=quad && rim[0].distanceTo(rim[1])<rim[1].distanceTo(rim[2]) ? 1:0;
     const divide=quad ? Math.min(full ? 7 : 4,Math.max(2,Math.ceil(rim[major].distanceTo(rim[major+1])/(full?10:8)))):1;
+    // Curvature uses small invisible triangles. Visible ribs have a separate
+    // budget and follow the entire section from one eave to the other.
+    if(rise>0 && profile) {
+      for(let i=0;i<rim.length;i++)beam(rim[i],rim[(i+1)%rim.length],full ? .34 : .23);
+      if(profile==='vault') {
+        const [a,b,c,e]=[0,1,2,3].map(k=>rim[(k+major)%4]);
+        const at=(u:number,v:number)=>a.clone().lerp(b,u).lerp(e.clone().lerp(c,u),v)
+          .setY(y+rise*4*v*(1-v));
+        const spans=Math.min(full?7:4,Math.max(2,Math.round(a.distanceTo(b)/(full?9:7))));
+        const steps=16;
+        for(let j=0;j<steps;j++) {
+          const v=j/steps,end=(j+1)/steps;
+          triangle(at(0,v),at(1,v),at(0,end));
+          triangle(at(0,end),at(1,v),at(1,end));
+          for(let k=0;k<=spans;k++){
+            const u=k/spans;
+            beam(at(u,v),at(u,end),full ? .24 : .135);
+            if(k===0 || k===spans)triangle(at(u,0),at(u,v),at(u,end));
+          }
+        }
+        const ties=full ? [.25,.5,.75] : [.5];
+        for(const v of ties)beam(at(0,v),at(1,v),full ? .135 : .09);
+        panesCount+=spans*(ties.length+1)+2;
+      } else {
+        const at=(i:number,t:number)=>rim[i].clone().lerp(centre,1-Math.cos(t))
+          .setY(y+rise*Math.sin(t));
+        const steps=9;
+        const ribs=new Set(Array.from({length:8},(_,i)=>Math.floor(rim.length*i/8)));
+        for(let i=0;i<rim.length;i++) {
+          const j=(i+1)%rim.length;
+          for(let k=0;k<steps;k++){
+            const v=k*Math.PI/(2*steps),end=(k+1)*Math.PI/(2*steps);
+            triangle(at(i,v),at(j,v),at(i,end));
+            if(k<steps-1)triangle(at(j,v),at(i,end),at(j,end));
+            if(ribs.has(i) && k<6)beam(at(i,v),at(i,end),.14);
+            if(k===6)beam(at(i,v),at(j,v),.125);
+          }
+        }
+        panesCount+=ribs.size+1;
+      }
+      continue;
+    }
     const ribs=Math.min(rim.length,8);
     const bars=new Set(Array.from({length:ribs},(_,k)=>Math.floor(k*rim.length/ribs)));
     for(let i=0;i<rim.length;i++){
@@ -47,12 +89,6 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
       beam(a,b,full ? .34 : .22);
       if(!rise)continue;
       beam(c,e,full ? .28 : .15);
-      // On a conservatory only, tie the long rafters together at the same
-      // height all around. A single light band keeps the ridge sky open.
-      if (full && rise >= 2) {
-        beam(a.clone().lerp(c,.44),b.clone().lerp(e,.44),.115);
-        panesCount+=quad && i%2===major ? divide : 1;
-      }
       triangle(a,b,c);triangle(c,b,e);
       if(bars.has(i))beam(a,c,full ? .34 : .16);
       if(quad && i%2===major){
@@ -63,7 +99,9 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
     if(quad){
       const [a,b,c,e]=[0,1,2,3].map(k=>top[(k+major)%4]);
       for(let k=1;k<divide;k++)beam(a.clone().lerp(b,k/divide),e.clone().lerp(c,k/divide),full ? .19 : .12);
-      panesCount+=divide+(rise?2*divide+2:0);
+      const centreBar=!rise && b.distanceTo(c)>4;
+      if(centreBar)beam(a.clone().lerp(e,.5),b.clone().lerp(c,.5),.1);
+      panesCount+=divide*(centreBar?2:1)+(rise?2*divide+2:0);
     }else panesCount+=1+(rise?ribs:0);
   }
   group.userData.panes=panesCount;
@@ -84,6 +122,19 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   const glass=new THREE.Mesh(geometry,glassMaterial);
   glass.name='indoorSkylightGlass';
+  if (full==='open') {
+    // Sky backdrop viewed through the asset's own glazing. No slab, extra
+    // pane, collision, depth-write or shadow over a prefabricated roof.
+    // Only the upper aperture sees sky. Looking down from outside or
+    // over the wall must never reveal the edge of a room-sized sky dome.
+    glass.geometry.dispose();
+    glass.geometry=new THREE.PlaneGeometry(w,d).rotateX(Math.PI/2);
+    glass.position.set(cx,y+.02,cz);
+    glass.name='indoorOpenSky';
+    glassMaterial.side=THREE.FrontSide;
+    glassMaterial.depthWrite=false;
+    glass.renderOrder=-10;
+  }
   group.add(glass);
   if(frames.length){
     const grid=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({

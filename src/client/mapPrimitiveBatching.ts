@@ -28,7 +28,7 @@ export interface MapPrimitiveBatchInput {
   objectGroup: THREE.Group;
   asset: MapAsset;
   assetTags: string[];
-  litWindow?: boolean;
+  litWindow?: boolean|'roof';
   generatedInterior?: boolean;
   generatedExterior?: boolean;
 }
@@ -174,6 +174,14 @@ export async function buildMapPrimitiveBatches(
         material.roughness=finish.roughness ?? material.roughness;
         metals.add(material);
       }
+      if (baseRecipe?.roofGlass && material instanceof THREE.MeshStandardMaterial) {
+        material.color.setHex(0xb4e2ea);
+        material.transparent=true;
+        material.opacity=.13;
+        material.roughness=.24;
+        material.depthWrite=false;
+        material.userData.roofGlass=true;
+      }
       if (typeof baseRecipe?.windowGlass==='number' && material instanceof THREE.MeshStandardMaterial) {
         material.emissive.setHex(baseRecipe.windowGlass);
         material.emissiveIntensity=.42;
@@ -208,7 +216,7 @@ export async function buildMapPrimitiveBatches(
 
   for (const input of inputs) {
     objectGroups.set(input.objectId, input.objectGroup);
-    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow && options.indoorDaylight ? 'daylight' : input.litWindow, input.generatedInterior || input.generatedExterior || input.asset.tags?.includes('finish-voxel'));
+    const template = await takeTemplate(input.asset, templates, options.materialTagPolicy, yieldIfNeeded, input.litWindow===true && options.indoorDaylight ? 'daylight' : input.litWindow, input.generatedInterior || input.generatedExterior || input.asset.tags?.includes('finish-voxel'));
     await yieldIfNeeded();
     preparedTemplates.add(template);
     const batchableNodeIds = new Set<string>();
@@ -351,10 +359,10 @@ async function takeTemplate(
   templates: Map<string, Promise<PreparedTemplate>>,
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
-  litWindow:boolean|'daylight'=false,
+  litWindow:boolean|'daylight'|'roof'=false,
   generatedProp=false
 ): Promise<PreparedTemplate> {
-  const key=asset.id+(litWindow ? ':window' : '')+(generatedProp ? ':voxel' : '');
+  const key=asset.id+(litWindow==='roof' ? ':roof' : litWindow ? ':window' : '')+(generatedProp ? ':voxel' : '');
   let template = templates.get(key);
   if (!template) {
     template = prepareTemplate(asset, materialTagPolicy, yieldIfNeeded, litWindow, generatedProp);
@@ -415,7 +423,7 @@ async function prepareTemplate(
   asset: MapAsset,
   materialTagPolicy: MapMaterialTagPolicy,
   yieldIfNeeded: () => Promise<void>,
-  litWindow:boolean|'daylight',
+  litWindow:boolean|'daylight'|'roof',
   generatedProp:boolean
 ): Promise<PreparedTemplate> {
   const modelJson = enforceReadableFoliageColors(asset.modelJson);
@@ -443,6 +451,13 @@ async function prepareTemplate(
     // catalogue finish normally reads as a dark reflective object.
     const mat=part.mesh?.material;
     if (litWindow && mat && typeof mat.materialId==='string' && /^mandala-[\w-]+-glass(?:-|$)/.test(mat.materialId)) {
+      if(litWindow==='roof') {
+        delete mat.materialId;
+        part.tags=[];
+        delete part.materialTagRequiresRuntimeStandalone;
+        part.materialTagBaseRecipe={key:'manduck:skylight',roofGlass:true};
+        continue;
+      }
       const tint=mat.materialId==='mandala-room-glass' ? 0xb7dff2 : typeof mat.color==='number' ? mat.color : 0xf1dcb7;
       mat.color=new THREE.Color(tint).multiplyScalar(.3).getHex();
       delete mat.materialId;

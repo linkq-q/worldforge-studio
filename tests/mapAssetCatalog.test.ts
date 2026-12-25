@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { handleMapHttp } from '../src/server/mapHttp';
+import { ribbonWindows } from '../src/server/manduckRibbonWindows';
 import { MapStore } from '../src/server/mapStore';
 
 const tempDirs: string[] = [];
@@ -45,15 +46,23 @@ describe('editor asset catalog', () => {
       const catalog = JSON.parse(catalogText) as { assets: Array<Record<string, unknown>> };
 
       expect(catalogResponse.status).toBe(200);
-      expect(catalog.assets).toHaveLength(1);
-      expect(catalog.assets[0]).toMatchObject({
+      const windows = ribbonWindows();
+      expect(catalog.assets.map(entry => entry.id).sort()).toEqual([asset.id, ...windows.map(w => w.id)].sort());
+      expect(catalog.assets.find(entry => entry.id === asset.id)).toMatchObject({
         id: asset.id,
         name: asset.name,
         colliderBoxCount: asset.colliderPlan.boxes.length,
         colliderFallbackUsed: asset.colliderPlan.fallbackUsed
       });
-      expect(catalog.assets[0]).not.toHaveProperty('modelJson');
-      expect(catalog.assets[0]).not.toHaveProperty('colliderPlan');
+      for (const entry of catalog.assets) {
+        expect(entry).not.toHaveProperty('modelJson');
+        expect(entry).not.toHaveProperty('colliderPlan');
+      }
+      for (const w of windows) {
+        const detail = await fetch('http://127.0.0.1:' + port + '/api/editor/assets/' + w.id);
+        expect(detail.status).toBe(200);
+        expect(await detail.json()).toMatchObject({ asset: { id: w.id, modelJson: w.modelJson } });
+      }
 
       const fullResponse = await fetch(`http://127.0.0.1:${port}/api/editor/assets/${asset.id}`);
       const fullText = await fullResponse.text();

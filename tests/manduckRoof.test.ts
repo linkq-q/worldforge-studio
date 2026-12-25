@@ -1,3 +1,4 @@
+import { roofBays } from '../src/server/sceneStudyTools';
 import * as THREE from 'three';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildEditableMapGroup } from '../src/client/mapRenderer';
@@ -64,7 +65,7 @@ it.each(['north','south','east','west'] as const)('fits the real frame on %s and
 });
 
 it('caps full roof subdivisions even when the building grows and leaves the sky unbroken on an oval',async()=>{
-  for(const [shape,paneCount] of [['glass',34],['oval',9]] as const){
+  for(const [shape,paneCount] of [['glass',30],['oval',9]] as const){
     const map=room();
     expect(addRoofLight(map.room!,{shape,size:[20,10],rise:4})).toBe(true);
     const view=await buildEditableMapGroup(map);
@@ -72,4 +73,38 @@ it('caps full roof subdivisions even when the building grows and leaves the sky 
     expect(sky.userData.panes).toBe(paneCount);
     expect(view.group.getObjectByName('room:ceiling')!.children[0].visible).toBe(false);
   }
+});
+
+it('tiles a real arched module continuously and does not imply a second roof',()=>{
+  const r=room().room!;
+  const bays=roofBays(r,[4.8,3.1,27.1],5);
+  expect(bays).toHaveLength(5);
+  expect(bays[1].position[0]-bays[0].position[0]).toBeCloseTo(bays[0].dimensions[0]);
+  expect(bays[0].position[0]-bays[0].dimensions[0]/2).toBeCloseTo(-30+r.wallThickness/2);
+  expect(bays[4].position[0]+bays[4].dimensions[0]/2).toBeCloseTo(30-r.wallThickness/2);
+  expect(bays[3].dimensions[2]).toBeCloseTo(r.size[2]-r.wallThickness);
+  expect(roofBays(r,[1,2,1],4)).toHaveLength(0);
+  expect(roofBays(r,[27.1,3.1,4.8])[0].rotationY).toBeCloseTo(Math.PI/2);
+});
+it.each(['vault','dome','glass'] as const)('builds a continuous curved %s with few visible divisions',async shape=>{
+  const map=room();
+  expect(addRoofLight(map.room!,{shape,size:[20,10],angle:19,rise:3})).toBe(true);
+  const fresh=normalizeMap(map);
+  expect(fresh.room!.roof?.[0].profile).toBe(shape==='dome'?'dome':'vault');
+  const view=await buildEditableMapGroup(fresh);
+  const glass=view.group.getObjectByName('indoorSkylightGlass') as THREE.Mesh;
+  const p=glass.geometry.getAttribute('position');
+  expect(new Set(Array.from({length:p.count},(_,i)=>p.getY(i).toFixed(2))).size).toBeGreaterThan(6);
+  expect(glass.parent!.userData.panes).toBeLessThanOrEqual(30);
+});
+
+it('keeps a real sky behind an open roof without adding a ceiling, grid or shadow',async()=>{
+  const map=room();
+  expect(addRoofLight(map.room!,{shape:'open'})).toBe(true);
+  const {group}=await buildEditableMapGroup(map);
+  const sky=group.getObjectByName('indoorOpenSky') as THREE.Mesh<THREE.BufferGeometry,THREE.Material>;
+  expect(sky.material.depthWrite).toBe(false);
+  expect(sky.castShadow).toBe(false);
+  expect(group.getObjectByName('indoorSkylightGlass')).toBeUndefined();
+  expect(group.getObjectByName('room:ceiling')!.children[0].visible).toBe(false);
 });

@@ -64,7 +64,7 @@ api.route({id,points:[[x,z],...],width,curve?:"catmull-rom",surface:"none"}) 记
 api.nest([{host:款式ID或实例ID,at:"top",items:[小物款式ID,...]}]) 后置陈列，可选 top/seat/inside/under 真实接触面，尽量多种备选，留给玩家混入的位置。api.assetSpace(款式ID) 返回局部支撑面 supportSurfaces 和部件 parts。api.stock("组名") 返回款式ID数组。
 游戏默认 8 人，站姿高 1.8m、半径 0.45m。只用下方目录，不申请新模型。`;
 const indoor = `室内地面 Y=0。api.roomPoint(x,z,高度=0) 返回室内 XYZ。api.ceilingPoint(x,z,物高,顶下距离) 返回吊挂物底面 XYZ。先选 api.roomFinishes({look:"套装ID"})。门窗用 api.opening({id,kind:"window"或"door",wall:"north"或"south"或"west"或"east",offset,bottom,width,height}) 返回洞口ID，offset 是沿墙坐标。门扇用 api.place({assetId,roomOpeningId:洞口ID})，窗引入天光。api.hang({wall,assetId,count}) 布置墙挂。若需切角，在开门窗和放物前一次 api.roomShape([{corner:"nw",kind:"chamfer",x:3,z:3}])，角可用 nw/ne/sw/se，kind 也可 notch。主题单层。`;
-const outdoor = `室外围墙自动生成，留出边距。api.spawn([x,z],yaw度数) 设置出生点。api.place 的 position:[x,z] 自动贴地。先处理场地与水，再在实际地面上组织活动。api.water("id",{type:"lake"或"river"或"ocean",points:[[x,z],...],level:0,depth:2,width:6})，海与湖用多边形，河用中心线。api.environmentSample([x,z],{footprint:[宽,深]}) 返回 height,slope,waterDistance,insideBounds,heightRange，结合采样选择位置。重要道路用 api.route 的 surface:"soil"。api.surface({id,surface:"paving"或"grass"或"sand",region:{kind:"polygon",points:[[x,z],...]}}) 绘地块，也可 region:{kind:"circle",center:[x,z],radius}。路、地面和设施共用几何依据，交接自然。`;
+const outdoor = `室外围墙自动生成，留出边距。api.spawn([x,z],yaw度数) 设置出生点。api.place 的 position:[x,z] 自动贴地。先处理场地，再在实际地面上组织活动。api.water("id",{type:"lake"或"river"或"ocean",points:[[x,z],...],level:0,depth:2,width:6})，海与湖用多边形，河用中心线。api.environmentSample([x,z],{footprint:[宽,深]}) 返回 height,slope,waterDistance,insideBounds,heightRange，结合采样选择位置。重要道路用 api.route 的 surface:"soil"。api.surface({id,surface:"paving"或"grass"或"sand",region:{kind:"polygon",points:[[x,z],...]}}) 绘地块，也可 region:{kind:"circle",center:[x,z],radius}。路、地面和设施共用几何依据，交接自然。`;
 
 // Choose the empty shell before either call. Existing constructions and
 // explicit dimensions are preserved, and both designers see the same height.
@@ -100,21 +100,31 @@ export function studyStock(assets:MapAsset[],indoor:boolean,brief:string):MapAss
 const guided = `
 先想一眼能读出的主题关系，再定需要的工具。让参观者或使用者从一个活动自然进入下一个，在途中留几处能转身搜查的开口。主体旁边需要承上启下的中等轮廓，远近、大小、高低要能从地面分辨。让玩家在其中自然冒充不同事物。想象场所刚营业时谁能挪动什么、收纳和归还从哪边操作、使用中留下哪些偏移。为固定设施找到建筑轴线和面向，区分永久、临时和自然生长。需要立体空间时先想剖面，从底层能看见哪些楼上的活动，光从什么形状的开口落到哪里。有水域的题材再考虑水陆两侧能模仿的活动。`;
 const arrange = `
-用同一段程序构造可辨认的前景、中景和远景。让每片活动都有一两个一眼能读出用途的大轮廓，相邻活动借用同一条路、檐下或同一片看台。每种设施问自己备多少件才合常理，主角、器材和收纳件的数量要有主次。先落实题目必需的场所、设施和几种有差异的参与者，再组织周围。沿真实工作面或地形延伸，不让人群、树木全排成等距曲线或沿边框贴一圈。玩家默认从原点入场，留出视线和站位。每组需要一处可以从侧面冲过去的断口；留一片可看清对方的开敞场地，给主要活动保留呼吸感。保留组内联系与组间空隙，给8人留穿行、观察和折返空间。有人使用的成排设施要有分组过道，避免机械塞满和独占半场的空白。自写布置函数优先，compose 适合规则中型设施，返回为空就用实测尺寸直接摆必要主体。小座位、参与者、悬挂展品优先用 place。物件尺寸是米，dimensions 三轴同比变化。成群展示需要不同体量和轮廓时，主动在库里找到多种独立中件，错开剪影，别用一堆微小复制品代替。难搬动的展柜、固定座席共用建筑、街沿或舞台的基准，保持等退距和正面搜查通道，转角处断开。台下听众可围合，归还器材成组靠边且只够实际使用。刚被使用过的轻件才允许局部偏转。自然物随生长条件成疏密不同的小群，混用不同轮廓。先在可用空间铺开各活动的完整组合；只有组间净距不足1.5米才疏开一组让路，留下几处能冒充同类的空缺；小物依然分散、多样。只选能说出谁在此为何使用的东西，附属建筑件要组成可理解的整体。小物在目录写 carry-top/seat/inside/under/head 的承载位用 nest，批量用同一款式ID作host，提供几个尺寸合适的备选，本地按组留空。脚本辅助函数建议解构命名参数，避免资产ID与坐标错位。款式ID从目录完整照抄。球类场地会按球网或正对的一对球门/篮架自动画线，球网横跨短边，以其中心和朝向留出整场，球门或篮架本地 +Z 对着场中央。`;
+用同一段程序构造可辨认的前景、中景和远景。让每片活动都有一两个一眼能读出用途的大轮廓，相邻活动借用同一条路、檐下或同一片看台。每种设施问自己备多少件才合常理，主角、器材和收纳件的数量要有主次。先落实题目必需的场所、设施和几种有差异的参与者，再组织周围。沿真实工作面或地形延伸，不让人群、树木全排成等距曲线或沿边框贴一圈。玩家默认从原点入场，留出视线和站位。每组需要一处可以从侧面冲过去的断口；留一片可看清对方的开敞场地，给主要活动保留呼吸感。保留组内联系与组间空隙，给8人留穿行、观察和折返空间。有人使用的成排设施要有分组过道，避免机械塞满和独占半场的空白。自写布置函数优先，compose 适合规则中型设施，返回为空就用实测尺寸直接摆必要主体。小座位、参与者、悬挂展品优先用 place。物件尺寸是米，dimensions 三轴同比变化。成群展示需要不同体量和轮廓时，主动在库里找到多种独立中件，错开剪影，别用一堆微小复制品代替。难搬动的展柜、固定座席共用建筑、街沿或舞台的基准，保持等退距和正面搜查通道，转角处断开。台下听众可围合，归还器材成组靠边且只够实际使用。刚被使用过的轻件才允许局部偏转。自然物随生长条件成疏密不同的小群，混用不同轮廓。用真实容量推导排数和组数，在场地里铺开各活动的完整组合，服务台、存放带和在用设施都要看得见。只有组间净距不足1.5米才疏开一组让路，留下几处能冒充同类的空缺；小物依然分散、多样。只选能说出谁在此为何使用的东西，附属建筑件要组成可理解的整体。小物在目录写 carry-top/seat/inside/under/head 的承载位用 nest，批量用同一款式ID作host，提供几个尺寸合适的备选，本地按组留空。脚本辅助函数建议解构命名参数，避免资产ID与坐标错位。款式ID从目录完整照抄。球类场地会按球网或正对的一对球门/篮架自动画线，球网横跨短边，以其中心和朝向留出整场，球门或篮架本地 +Z 对着场中央。`;
 const interiors = `
 从下面选一套墙面地板呼应主要家具的材质和光色，控制大面积底色。真实采光窗会自动装框，门窗合计不超过32个，开口不可交叠。墙挂要用 wall-mounted。用 api.rug([中心X,中心Z,宽,深],"amber"或"pine"或"red"或"compass") 在一楼铺地毯，返回成功与否。用一两块建立主次。根据用途选择，围坐、听讲、休息和阅读区可以铺足以托住一组座席的大毯，主通道可用长毯，比赛场与湿区保留原地面。
 需要多层时，先 const floors=api.tiers({levels:总层数2或3,entry:"nw"或"ne"或"sw"或"se"按楼梯方向,plan:[二楼设计,三楼设计]})。设计对象用 {shape:"ring"中庭环廊或"eight"双庭连桥或"horseshoe"开口马蹄,west:西翼进深,east:东翼进深,north:北廊进深,south:南廊进深,bridge:横桥x}，数值可省，环廊两端可不对称。让上下层交替开合，服务人群多的楼层可以搭跨庭桥，安静空间可收为偏向一侧的书廊。按每层用途改变轮廓，隔空相望，按层高约6米自动接好转向楼梯与护栏。floors[0]为二楼，依次返回 {y,from,to,parts}，from、to 为梯口XYZ。每层 parts 是可放置区数组，每区 {name,x,z,width,depth}。遍历实际 parts 设计活动，楼上用 api.up(层数2或3,款式ID,u,v,朝向弧度,区.name)，u,v 是该区由西向东、由北向南的0到1比例，返回实例ID或空串。给梯口与层间穿行留宽，入口前后2米保留。
 高位模型含标本、吊灯优先 api.suspend(款式ID,x,z,顶下净距米数,朝向弧度)，按真实高度吊挂，大中小组错落穿插，给视线留出前后深度，主体离顶足够远。
-为白天室内设计自然光。选一处跟建筑呼应的有辨识度的大开口，通常一处就够了，减少重复。api.roof({shape:"strip"条窗或"octagon"八角或"oval"椭圆,center:[x,z],size:[宽,深],angle:平面旋转度数,rise:起拱米数0至6}) 。可选不同朝向，也可 {shape:"polygon",points:[[x,z],...],rise:2} 用凸多边形。开口完全在房内且互不重叠，返回布尔。光要照到中庭、舞台或活动处，随建筑形态选择，不用满铺。通透建筑可单独用 api.roof({shape:"glass",rise:4}) 做整片玻璃坡顶，已有完整屋顶的用 {shape:"open"} 取消外层顶。立面用连续长窗，门窗不可重叠。`;
+从上层和入口抬头看，屋顶和楼板一起构图。每面长墙先考虑活动需要的采光和陈列。选择一套整体采光方式，侧窗足够时可保留原顶。开口要服从下面的活动和空间轴线。环廊或多楼层共用一个采光中心，沿挑空布置一樘，周围留大片干净顶面；规整内装优先清爽方框。只有不同厅分开采光才多开。
+api.roof({shape:"classic"平框或"vault"连续筒拱或"dome"椭圆穹顶或"octagon"八角,center:[x,z],size:[宽,深],angle:平面旋转度数,rise:起拱米数0至6})，可用 {shape:"polygon",points:[[x,z],...],rise:2} 画凸多边形。开口完全在室内且互不重叠，返回成功与否。通透建筑优先用库存里的可拼曲顶 api.roof({shape:"assembly",assetId:拱顶建筑件ID})，程序按真实尺寸拼完整屋面，自动取消盒盖，勿重复摆架。已有自搭屋面用 {shape:"open"}，没有合适构件才用 {shape:"glass",rise:4} 做整片弧形玻璃顶。立面用连续长窗，门窗不可重叠。`;
 const grounds = `
-室外普通落地一律 position:[x,z]，默认半米台地上 [x,0,z] 也会贴地。与水无关的场地按陆地规划。需要水域时用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于海湾、河口以外的片状水域以及延伸到边界的海面，边线贴场地边即可，河用 type:"river" 加 width 和一条不闭合的中心线。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。地块与路在入口接合，支路与主路宽度有别。为共享活动保留草地穿入场心的间隙，树荫也要靠近内场活动，不沿四周排树墙。围墙已自动生成，勿再用外围组件作内场隔墙。运动、游憩类凹地在放物与水之前 api.relief({baseY:0.5,forms:[{kind:"bowl",center:[x,z],size:[宽,深],y:-2.6}]}) 直接塑造连续碗池，留出整个滑行面。临水区域也要有不同尺度的水上生命或浮具，在水域内部用 api.place({assetId,position:[x,z],contact:"float",waterId:"已建水域id"})。街边经营要沿街临路，支路进入不同店面，保持组间草隙。自然物随内场地势散布，遮阳与休息设施形成相隔的三两簇，从岸上看到水中的活动。运动场内安排参与者和器材，场外安排配套。`;
+室外普通落地一律 position:[x,z]，默认半米台地上 [x,0,z] 也会贴地。地块与路在入口接合，支路与主路宽度有别。为共享活动保留草地穿入场心的间隙，树荫也要靠近内场活动，不沿四周排树墙。围墙已自动生成，勿再用外围组件作内场隔墙。街边经营先规划相交的街道和摊位朝向，围绕交点安排较大棚屋与共享摊岛，沿街分段排铺，留出横穿空间和组间草隙。铺地只托起对应活动，路段止于入口。自然物随内场地势散布，遮阳与休息设施形成相隔的三两簇。球场连同缓冲必须在同一块平地。成对器材互相正对，旋转用 Math.atan2(对面x-自己x,对面z-自己z)。比赛参与者和器材在场内，配套在场外。`;
+const waterside = `需要水域时用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于海湾、河口以外的片状水域以及延伸到边界的海面，边线贴场地边即可，河用 type:"river" 加 width 和一条不闭合的中心线。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。临水区域也要有不同尺度的水上生命或浮具，在水域内部用 api.place({assetId,position:[x,z],contact:"float",waterId:"已建水域id"})。`;
+const reliefGuide = `凹地仅用于适合滑行或起伏的区域，独立避开球场。先于水和放物调用 api.relief({baseY:0.5,forms:[{kind:"bowl",center:[x,z],size:[宽,深],y:-2.6}]}) 直接塑造连续碗池，留出整个滑行面。`;
 
 export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string, capture:(v:Sketch)=>void): Study {
   if (arm==='A') return {};
   const size=map.room?.size ?? map.box.size;
   const enhanced=arm==='D';
   const roomGuide=enhanced || /(?:[23二三两]层|[23二三]楼)/.test(prompt) ? indoor.replace('主题单层。','') : indoor;
-  const landGuide=enhanced ? outdoor.replace(/api.water.*?中心线。/,'')+grounds : outdoor;
+  const topic=prompt.split('本次库存')[0];
+  const water=/水上|泳|海|岸|河|溪|湖|池塘|水域|水边|桥|沙滩|码头|湿地|滨水|水鸟|江畔|水乡|池边|港湾|water|river|lake|beach/i.test(topic);
+  const sculpt=/滑板|碗池|越野|坡地|山地|地形|滑雪|高差|洼地|起伏|skate|bowl/i.test(topic);
+  let landGuide=outdoor;
+  if(enhanced) {
+    const site=grounds+(sculpt?reliefGuide:'')+(water?waterside:'');
+    landGuide=outdoor.replace(/api.water.*?中心线。/,'')+site;
+  }
   return {
     studioTools:enhanced,
     plan:questions+(arm==='C'?sketch:enhanced?guided:''),

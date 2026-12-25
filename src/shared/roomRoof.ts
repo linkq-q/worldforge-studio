@@ -2,9 +2,9 @@ import type { MapRoom } from './map';
 import { roomContainsPoint, roomOutline } from './roomOutline';
 
 type Point=[number,number];
-export type RoofLight={outline:Point[]; rise:number; full?:'glass'|'open'};
+export type RoofLight={outline:Point[]; rise:number; full?:'glass'|'open'; profile?:'vault'|'dome'};
 export type RoofDesign={
-  shape:'glass'|'open'|'octagon'|'oval'|'strip'|'polygon';
+  shape:'glass'|'open'|'octagon'|'oval'|'strip'|'polygon'|'vault'|'dome'|'classic';
   center?:Point; size?:Point; angle?:number; rise?:number; points?:Point[];
 };
 const pair=(p:unknown):p is Point=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
@@ -27,7 +27,8 @@ export function normalizeRoof(room:MapRoom, lights:RoofLight[]|undefined) {
   for(const light of lights.slice(0,8)){
     const rise=Number.isFinite(light?.rise)?Math.min(7,Math.max(0,light.rise)):0;
     if(light?.full==='open'||light?.full==='glass'){
-      if(!valid.length)return [{outline:roomOutline(room),full:light.full,rise:room.cuts?.length?0:rise}];
+      if(!valid.length)return [{outline:roomOutline(room),full:light.full,rise:room.cuts?.length?0:rise,
+        ...(!room.cuts?.length && light.full==='glass' && light.profile==='vault' ? {profile:'vault' as const} : {})}];
       continue;
     }
     const loop=light?.outline;
@@ -43,14 +44,19 @@ export function normalizeRoof(room:MapRoom, lights:RoofLight[]|undefined) {
       }
       return true;
     })||valid.some(p=>!separated(loop,p.outline)))continue;
-    valid.push({outline:loop.map(([x,z])=>[x,z]),rise});
+    const profile=light.profile==='vault' && loop.length===4 ? 'vault' :
+      light.profile==='dome' && loop.length>=8 ? 'dome' : undefined;
+    valid.push({outline:loop.map(([x,z])=>[x,z]),rise,...(profile?{profile}:{})});
   }
   return valid;
 }
 
 export function addRoofLight(room:MapRoom, design:RoofDesign) {
   if(!design || room.roof?.some(r=>r.full))return false;
-  const {shape,points,angle=0,rise=0}=design;
+  const {shape,points,angle=0}=design;
+  if(!['glass','open','octagon','oval','strip','polygon','vault','dome','classic'].includes(shape))return false;
+  const profile=shape==='glass'||shape==='vault'?'vault':shape==='dome'||shape==='oval'?'dome':undefined;
+  const rise=shape==='classic'?0:design.rise??(profile?2.4:0);
   const center=design.center??[room.position[0],room.position[2]];
   const size=design.size??[12,8];
   if(!pair(center)||!pair(size)||!Number.isFinite(angle)||Math.min(...size)<1)return false;
@@ -58,7 +64,7 @@ export function addRoofLight(room:MapRoom, design:RoofDesign) {
   const full=shape==='glass'||shape==='open'?shape:undefined;
   if(shape==='polygon' && points)outline=points;
   else if(!full){
-    const n=shape==='oval'?24:shape==='octagon'?8:4;
+    const n=profile==='dome'?24:shape==='octagon'?8:4;
     const a=angle*Math.PI/180;
     for(let i=0;i<n;i++){
       const t=(i+.5)*2*Math.PI/n;
@@ -67,7 +73,7 @@ export function addRoofLight(room:MapRoom, design:RoofDesign) {
     }
   }
   const old=room.roof??[];
-  const next=normalizeRoof(room,[...old,{outline,full,rise}]);
+  const next=normalizeRoof(room,[...old,{outline,full,rise,profile}]);
   if(next.length<=old.length)return false;
   room.roof=next;
   return true;

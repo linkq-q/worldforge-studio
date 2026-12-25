@@ -145,6 +145,10 @@ export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation
   const c=Math.abs(Math.cos(rotation)),s=Math.abs(Math.sin(rotation));
   const dx=(w*c+d*s)/2,dz=(w*s+d*c)/2;
   const tier=floors.find(f=>Math.abs(f.y-y)<.12);
+  // The return flight can start on a short spur several metres beyond the
+  // gallery. Reserve the entire spur plus the turn back onto the gallery.
+  if(tier?.parts?.some(p=>p.name==='landing' &&
+    Math.abs(x-p.x)<1.6+dx && Math.abs(z-p.z)<p.depth/2+1.65+dz))return '占用梯厅通道';
   if(tier && !(tier.parts??[tier]).some(p=>
     Math.abs(x-p.x)+dx<=p.width/2-.12 && Math.abs(z-p.z)+dz<=p.depth/2-.12))
     return '超出楼板';
@@ -173,4 +177,24 @@ export function upperOverlap(a:Footprint,b:Footprint){
       2*Math.abs(s*dx+c*dz)>=p.d+q.d*u+q.w*v+.06;
   }
   return !separated(a,b) && !separated(b,a);
+}
+
+// A repeatable roof module spans one axis. Fit its ends to the wall centres
+// and stretch only the pitch of the repeated bays, never the height of the arch.
+export function roofBays(room:MapRoom,dims:Vec3,count?:number) {
+  const [w,h,d]=room.size,[x,y,z]=room.position,t=room.wallThickness;
+  const span=Math.max(dims[0],dims[2]),pitch=Math.min(dims[0],dims[2]);
+  if (room.cuts?.length || pitch<.25 || span<pitch*1.5 || h-dims[1]<3) return [];
+  const alongX=Math.abs(span-d)<Math.abs(span-w);
+  const across=(alongX?d:w)-t,length=(alongX?w:d)-t;
+  if (Math.abs(across/span-1)>.2) return [];
+  const n=count??Math.max(1,Math.round(length/(pitch*1.65)));
+  if (!Number.isInteger(n) || n<1 || n>20 || length/n>pitch*2.65 || length/n<pitch*.75) return [];
+  const alongLocalX=dims[0]<dims[2];
+  const dimensions:Vec3=alongLocalX?[length/n,dims[1],across]:[across,dims[1],length/n];
+  return Array.from({length:n},(_,i)=>{
+    const s=((i+.5)/n-.5)*length;
+    const position:Vec3=[x+(alongX?s:0),y+h-t-dims[1]-.1,z+(alongX?0:s)];
+    return {position,dimensions,rotationY:alongX===alongLocalX?0:Math.PI/2};
+  });
 }

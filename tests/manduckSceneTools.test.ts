@@ -1,3 +1,4 @@
+import { playingCourts } from '../src/shared/playingCourts';
 import { expect, it, vi } from 'vitest';
 import { sceneStudy } from '../scripts/manduckSceneStudy';
 import { applyMapOperations } from '../src/shared/mapOperations';
@@ -145,4 +146,64 @@ it('retains independent groups when a bad helper mixes a handle into coordinates
   const hanging=m.objects.find(o=>o.assetId?.startsWith('asset-a08bdadc'));
   expect(hanging!.transform.position[1]).toBeLessThan(12.5);
   expect(hanging!.transform.position[1]).toBeGreaterThan(10);
+},20000);
+
+it('only describes special terrain when it fits the outdoor activity and gives galleries a single light focus',()=>{
+  const ground=createEmptyMap('街区','g',[60,16,60]);
+  const guide=(prompt:string)=>sceneStudy('D',ground,prompt,vi.fn()).layout!('brief','stock')[0];
+  expect(guide('社区篮球公园')).not.toContain('api.relief(');
+  expect(guide('社区篮球公园')).not.toContain('api.water(');
+  expect(guide('海边的滑板公园')).toContain('api.relief(');
+  expect(guide('海边的滑板公园')).toContain('api.water(');
+  const indoor=sceneStudy('D',room(),'中庭',vi.fn()).layout!('brief','stock')[0];
+  expect(indoor).toContain('共用一个采光中心');
+  expect(indoor).toContain('shape:"assembly"');
+});
+
+it('turns an isolated pair towards its own playing area without changing existing map furniture',async()=>{
+  const ground=createEmptyMap('练习场','court',[60,16,60]);
+  ground.terrain.style='terrace';
+  const map=await build('篮球比赛',`function plan(api){
+    api.place({assetId:"@8417cc98",name:"篮球架",position:[5,-12],rotationY:Math.PI});
+    api.place({assetId:"@8417cc98",name:"篮球架",position:[5,12],rotationY:0});
+  }`,ground);
+  const pair=map.objects.filter(o=>o.courtSport==='basketball');
+  expect(pair).toHaveLength(2);
+  expect(Math.cos(pair[0].transform.rotation[1])).toBeCloseTo(1);
+  expect(Math.cos(pair[1].transform.rotation[1])).toBeCloseTo(-1);
+},20000);
+
+it('keeps the turn at a long landing passable even beyond the flight clearance',()=>{
+  const f={x:0,z:-5,width:20,depth:8,y:6,from:[0,0,9],to:[0,6,-1],
+    parts:[{x:0,z:-5,name:'north',width:20,depth:8},{name:'landing',x:0,z:2,width:5,depth:6}]} as const;
+  expect(tierConflict([{...f,from:[...f.from],to:[...f.to],parts:[...f.parts]}],[0,6,-2.5],[2,2,.7],0)).toContain('梯厅');
+});
+
+it('forms the ground before carving a draft shoreline even if the calls arrived in reverse order',async()=>{
+  const ground=createEmptyMap('滑板场','bank',[60,16,60]);
+  ground.terrain.style='terrace';
+  const map=await build('河边滑板公园',`function plan(api){
+    api.water("shore",{type:"river",points:[[22,-25],[22,25]],width:5,level:.45,depth:2,carveTerrain:true});
+    api.relief({baseY:.5,forms:[{kind:"bowl",center:[-10,0],size:[18,14],y:-2.6}]});
+    api.place({assetId:"@8417cc98",position:[7,0,1]});
+  }`,ground);
+  expect(map.waterBodies).toHaveLength(1);
+  expect(map.terrain.style).not.toBe('terrace');
+  expect(Math.min(...map.terrain.heights)).toBeLessThan(-2);
+},20000);
+
+it('does not join two separate half courts across the street',async()=>{
+  const ground=createEmptyMap('练习场','court',[60,16,60]);
+  ground.terrain.style='terrace';
+  const map=await build('三对三篮球比赛和练习',`function plan(api){
+    api.surface({id:'first',surface:'paving',region:{kind:'polygon',points:[[-11,-18],[11,-18],[11,4],[-11,4]]}});
+    api.surface({id:'second',surface:'paving',region:{kind:'polygon',points:[[14,5],[28,5],[28,20],[14,20]]}});
+    api.place({assetId:"@8417cc98",name:"篮球架",position:[0,-14],rotationY:0});
+    api.place({assetId:"@8417cc98",name:"篮球架",position:[16,12.5],rotationY:Math.PI/2});
+  }`,ground);
+  const courts=playingCourts(map);
+  expect(courts).toHaveLength(2);
+  expect(courts[0]).toMatchObject({x:0,half:true});
+  expect(courts[1]).toMatchObject({z:12.5,half:true});
+  expect(courts[1].x+courts[1].length/2).toBeLessThan(28);
 },20000);

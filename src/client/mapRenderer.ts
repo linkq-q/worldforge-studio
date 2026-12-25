@@ -405,7 +405,9 @@ export async function buildNormalizedEditableMapGroupCore(mapInput: EditableMap,
         generatedInterior: presetRoom && !!automatic,
         generatedExterior: map.sceneMode==='outdoor' && map.renderSchemeId===MANDUCK_FARM.id &&
           !!automatic,
-        litWindow: !!object.roomOpeningId && litWindows.has(object.roomOpeningId) }]
+        litWindow: map.room?.roof?.[0]?.full==='open' && asset.tags?.includes('place-ceiling') &&
+          /拱顶|穹顶|玻璃屋顶|玻璃顶|采光顶|vault|glazed roof/i.test(asset.name)
+          ? 'roof' as const : !!object.roomOpeningId && litWindows.has(object.roomOpeningId) }]
       : [];
   }), {
     scene: options.scene ?? new THREE.Scene(),
