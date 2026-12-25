@@ -4,7 +4,10 @@ import { rugPresets } from '../shared/rugDesign';
 import { roomContainsPoint } from '../shared/roomOutline';
 import type { Vec3 } from '../shared/protocol';
 
-type Deck = {x:number; y:number; z:number; width:number; depth:number; from:Vec3; to:Vec3};
+type Bay = {name:string; x:number; z:number; width:number; depth:number; points?:[number,number][]};
+type Deck = Omit<Bay,'name'> & {y:number; from:Vec3; to:Vec3; parts?:Bay[]};
+type Gallery = {shape?:'ring'|'eight'|'horseshoe'; north?:number; south?:number; west?:number; east?:number; bridge?:number};
+type Section = {levels:number; plan?:Gallery[]; rise?:number; wall?:Wing['wall']; span?:number; offset?:number};
 type Wing = {levels:number; wall:'west'|'east'|'south'|'north'; span?:number; offset?:number; rise?:number};
 
 // Set back each successive floor by a flight plus its approach. Returning the actual
@@ -39,6 +42,72 @@ export function terraceFloors(room: MapRoom, {levels,wall,span,offset=0,rise=4}:
   return result;
 }
 
+// Two joined wings, transverse galleries and optional catwalk. The inner corners
+// flare out into the void. The rectangular live area stays clear of the splays.
+// Every landing is part of a gallery, including the foot of the second flight.
+export function atriumFloors(room:MapRoom, input:Section):Deck[] {
+  const {levels,plan}=input;
+  if(!plan && input.wall)return terraceFloors(room,{...input,wall:input.wall});
+  const [cx,y,cz]=room.position,[w,h,d]=room.size;
+  const edge=room.wallThickness+.16;
+  const reach=(side:string)=>Math.max(0,...(room.cuts??[]).filter(c=>c.corner.includes(side)).map(c=>c.x));
+  const left=cx-w/2+edge+reach('w'),right=cx+w/2-edge-reach('e');
+  const back=cz-d/2+edge,front=cz+d/2-edge;
+  const clamp=(n:number|undefined,def:number,min:number,max:number)=>
+    Math.min(max,Math.max(min,Number.isFinite(n) ? n! : def));
+  const rise=Math.min(clamp(input.rise,6,5,6.5),(h-4.5)/(levels-1));
+  if(![2,3].includes(levels)||rise<4 || right-left<46 || front-back<25)return [];
+  const run=rise*1.85;
+  const design=Array.isArray(plan) ? plan : [];
+  const bounds=Array.from({length:levels-1},(_,i)=>{
+    const part=design[i]??{};
+    const width=right-left;
+    const l=left+clamp(part.west,i?8:width*.19,5,width*.24);
+    const r=right-clamp(part.east,i?width*.21:9,5,width*.24);
+    const n=part.shape==='horseshoe'&&i ? back : back+clamp(part.north,i?4.5:6,4,7);
+    const s=part.shape==='horseshoe'&&!i ? front : front-clamp(part.south,i?6.5:5,4,7);
+    return {l,r,n,s};
+  });
+  const lower=bounds[0], high=bounds[1];
+  const lane=levels===3 ? Math.min(lower.r,high.r)-4.8 : 0;
+  if(high) {
+    // Leave a standing pad beyond the stair foot and a separate gap to the
+    // gallery overhead. The flight must cross open air all the way up.
+    high.s=Math.min(high.s,lower.s+2);
+    high.n=Math.min(high.n,high.s-run-2.4);
+    if(high.n-back<3)high.n=back;
+    lower.n=Math.min(lower.n,high.s-run);
+  }
+  const foot=lower.l+run;
+  const crossMin=foot+4.5, crossMax=(high?lane:lower.r)-4.6;
+  const flights:[Vec3,Vec3][]=[[[foot,y,cz],[lower.l,y+rise,cz]]];
+  if(high)flights.push([[lane,y+rise,high.s-run],[lane,y+2*rise,high.s]]);
+  return bounds.map(({l,r,n,s},i)=>{
+    const parts:Bay[]=[];
+    function bay(name:string,x0:number,x1:number,z0:number,z1:number,flare=0) {
+      if(x1-x0<.1 || z1-z0<.1)return;
+      const x=(x0+x1)/2,z=(z0+z1)/2,a=x1-x,b=z1-z;
+      const part:Bay={name,x,z,width:2*a,depth:2*b};
+      if(flare){
+        const side=flare*a;
+        part.points=[[-side,-b],[side+flare*1.7,-b],[side,-b+1.7],[side,b-1.7],[side+flare*1.7,b],[-side,b]];
+      }
+      parts.push(part);
+    }
+    bay('west',left,l,n,s,1);
+    bay('east',r,right,n,s,-1);
+    bay('north',left,right,back,n);
+    bay('south',left,right,s,front);
+    if(!i && high && n<high.s-run-.1)bay('landing',lane-2.45,lane+2.45,n,high.s-run);
+    if(design[i]?.shape==='eight' && n>back && s<front && crossMin<=crossMax) {
+      const x=clamp(design[i]?.bridge,cx,crossMin,crossMax);
+      bay('bridge',x-1.85,x+1.85,n,s);
+    }
+    const [from,to]=flights[i];
+    return {...parts[0],y:to[1],parts,from,to};
+  });
+}
+
 export function floorRug(room:MapRoom, box:number[], style:string, seed:number, index:number):ProceduralRug|undefined {
   if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite))return;
   const [x,z,w,d]=box;
@@ -54,17 +123,19 @@ export function floorRug(room:MapRoom, box:number[], style:string, seed:number, 
 }
 
 // Coordinates on a floor are fractions of that floor, not of the whole room.
-export function upperPoint(floors:Deck[], level:number, u:number, v:number):Vec3|undefined {
-  const f=floors[level-2];
+export function upperPoint(floors:Deck[], level:number, u:number, v:number, part?:string):Vec3|undefined {
+  const floor=floors[level-2];
+  const f=part ? floor?.parts?.find(p=>p.name===part) : floor;
   if(!f || ![u,v].every(n=>Number.isFinite(n) && n>=0 && n<=1))return;
-  return [f.x+(u-.5)*(f.width-2),f.y,f.z+(v-.5)*(f.depth-2)];
+  return [f.x+(u-.5)*(f.width-2),floor.y,f.z+(v-.5)*(f.depth-2)];
 }
 
 export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation:number) {
   const c=Math.abs(Math.cos(rotation)),s=Math.abs(Math.sin(rotation));
   const dx=(w*c+d*s)/2,dz=(w*s+d*c)/2;
   const tier=floors.find(f=>Math.abs(f.y-y)<.12);
-  if(tier && (Math.abs(x-tier.x)+dx>tier.width/2-.12 || Math.abs(z-tier.z)+dz>tier.depth/2-.12))
+  if(tier && !(tier.parts??[tier]).some(p=>
+    Math.abs(x-p.x)+dx<=p.width/2-.12 && Math.abs(z-p.z)+dz<=p.depth/2-.12))
     return '超出楼板';
   for(const f of floors){
     // Per-slice headroom leaves space below the high end of a flight.

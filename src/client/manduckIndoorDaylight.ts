@@ -1,3 +1,4 @@
+import { framedRoof } from './roomRoof';
 import * as THREE from 'three';
 import type { EditableMap, ManduckIndoorPreset, RoomSurface } from '../shared/map';
 import { roomContainsPoint, roomOutline } from '../shared/roomOutline';
@@ -5,7 +6,7 @@ import { activeInteriorSurfaceFinish } from '../shared/interiorArtDirection';
 
 export function indoorDaylight(map?: EditableMap | null): ManduckIndoorPreset | undefined {
   if (!map?.lighting?.indoorDaylight || map.sceneMode !== 'indoor' || map.renderSchemeId ||
-      !map.room?.openings.some(o => o.kind === 'window') ||
+      (!map.room?.roof?.length && !map.room?.openings.some(o => o.kind === 'window')) ||
       activeInteriorSurfaceFinish(map.interiorArtDirection, 'ceiling')?.recipe === 'glass.panel') return;
   const preset = map.lighting.indoorPreset;
   return preset === 'workshop' ? undefined : preset;
@@ -114,6 +115,7 @@ export function buildIndoorSkylights(
   const [cx,fy,cz] = room.position, [w,h,d] = room.size;
   if (Math.min(w,d)<8 || h<4.8) return;
   const warm = preset==='warm-workshop', clean = preset==='clean-daylight';
+  if(room.roof?.length)return framedRoof(room,ceiling,slab,daylightSky(warm),clean ? 0x627a80 : warm ? 0x895936 : 0x916938);
   const y = fy+h-room.wallThickness;
   const shape = new THREE.Shape(roomOutline(room).map(([x,z]) => new THREE.Vector2(x,-z)));
   shape.closePath();

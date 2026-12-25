@@ -7,7 +7,7 @@ import { playingCourts } from '../shared/playingCourts';
 import { playingCourtPaint } from './playingCourtPaint';
 import { ornamentedRugTexture } from './ornamentedRug';
 import { getMandalaMaterial } from '../shared/mandalaMaterials';
-import { isSiteMaterial } from '../shared/manduckGround';
+import { ISLAND_SAND, isSiteMaterial } from '../shared/manduckGround';
 import { sitePattern, streetMask } from './siteSurface';
 import { MANDUCK_SCENE_LIBRARY } from '../shared/manduckLibrary';
 import { MANDUCK_FARM } from '../shared/renderScheme';
@@ -703,7 +703,7 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
   let skylights: ReturnType<typeof buildIndoorSkylights>;
   for (const segment of buildRoomShellSegments(map)) {
     const finish = activeInteriorSurfaceFinish(map.interiorArtDirection, segment.surface);
-    const glass = finish?.recipe === 'glass.panel';
+    const glass = finish?.recipe === 'glass.panel' && !(segment.surface==='ceiling' && map.room.roof?.length);
     const diffuse = roomTexture(map, segment.surface, swatches, segment);
     const parameters = {
       color: finish?.materialId ? '#ffffff' : map.box.colors[segment.surface], map: diffuse,
@@ -744,7 +744,7 @@ function buildRoomShell(map: EditableMap): RoomShellRender | null {
       shadowMesh.receiveShadow = false;
       shadowShell.add(shadowMesh);
       const daylight = segment.surface==='ceiling' && indoorDaylight(map);
-      if (daylight) skylights = buildIndoorSkylights(map,daylight,surfaceGroups.get('ceiling')!,shadowMesh);
+      if (daylight || (segment.surface==='ceiling' && map.room.roof?.length)) skylights = buildIndoorSkylights(map,daylight || 'gallery',surfaceGroups.get('ceiling')!,shadowMesh);
     }
   }
 
@@ -1422,6 +1422,7 @@ function installTerrainSandShader(
     shader.uniforms.uTerrainSnowCover = { value: state.snowCover };
     shader.uniforms.uTerrainSnowSurface = { value: state.snowSurface };
     shader.uniforms.uTerrainSandSurface = { value: state.sandSurface };
+    shader.uniforms.uIslandSandColor = { value: new THREE.Color('#d8c291') };
     shader.uniforms.uTerrainColorSurface = { value: state.colorSurface };
     shader.uniforms.uTerrainColorBounds = { value: state.colorBounds };
     shader.uniforms.uTerrainMapSize = { value: state.mapSize };
@@ -1448,6 +1449,7 @@ function installTerrainSandShader(
         uniform float uTerrainSnowCover;
         uniform sampler2D uTerrainSnowSurface;
         uniform sampler2D uTerrainSandSurface;
+        uniform vec3 uIslandSandColor;
         uniform vec2 uTerrainMapSize;
         uniform float uTerrainOceanLevel;
         varying vec3 vTerrainWorldNormal;
@@ -1481,7 +1483,9 @@ function installTerrainSandShader(
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec3 nativeSnow = texture2D(uTerrainSnowSurface, vTerrainSandPosition.xz / uTerrainMapSize + 0.5).rgb;
         float nativeSnowMask = nativeSnow.r * smoothstep(0.05, 0.25, normalize(vTerrainWorldNormal).y);
-        float terrainSandMask = texture2D(uTerrainSandSurface, vTerrainSandPosition.xz / uTerrainMapSize + 0.5).r;
+        vec2 terrainSandChannels = texture2D(uTerrainSandSurface, vTerrainSandPosition.xz / uTerrainMapSize + 0.5).rg;
+        float terrainSandMask = terrainSandChannels.r;
+        float islandMask = terrainSandChannels.g;
         vec3 terrainRockNormal = normalize(vTerrainWorldNormal);
         float terrainRockSlope = smoothstep(0.28, 0.62, 1.0 - abs(terrainRockNormal.y));
         float terrainRockMask = terrainRockSlope * (1.0 - terrainSandMask) * (1.0 - nativeSnow.r);
@@ -1536,6 +1540,15 @@ function installTerrainSandShader(
           vec3 terrainRockBumpedNormal = perturbNormalArb(-vViewPosition, normal,
             vec2(dFdx(terrainRockRelief), dFdy(terrainRockRelief)) * 0.28, faceDirection);
           normal = normalize(mix(normal, terrainRockBumpedNormal, terrainRockMask * uTerrainDetailStrength));
+          // The island's small dunes alter lighting, never the playable height.
+          float islandDune = sin(sandP.y*.64 + sin(sandP.x*.43)*1.3)*.010
+            + sin(sandP.x*.48 - sandP.y*.31 + .8)*.006;
+          float islandHeight = (islandDune + sandShape*.0025*sandRippleFade*terrainSandAntialias)
+            * (1.0-islandWet);
+          // Ignore the generic scratch normal so the sand only has wind ripples.
+          vec3 islandNormal = perturbNormalArb(-vViewPosition, nonPerturbedNormal,
+            vec2(dFdx(islandHeight), dFdy(islandHeight)), faceDirection);
+          if (islandMask > 0.0) normal = normalize(mix(normal, islandNormal, islandMask));
         #endif
       `)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -1558,10 +1571,24 @@ function installTerrainSandShader(
         roughnessFactor = mix(roughnessFactor, 0.34, uTerrainWetness * 0.65);
         roughnessFactor = mix(roughnessFactor, 0.94, uTerrainSnowCover);
         roughnessFactor = mix(roughnessFactor, 0.82 + nativeSnow.b * 0.14, nativeSnowMask);
+        // hAIde titleHubGroundSurface + titleHubTerrain. Reuse the existing
+        // ripple phase and antialiasing; avoid the generic terrain tint here.
+        float islandWet = 1.0-smoothstep(.30,1.1,vTerrainSandPosition.y-uTerrainOceanLevel);
+        if (islandMask > 0.0) {
+          vec2 p = vTerrainSandPosition.xz*.46 + 8.0;
+          float patchTone = sin(p.x*.43 + sin(p.y*.37)*1.7)*sin(p.y*.51-p.x*.19)*.5+.5;
+          float ripple = (sandCrest*.055-sandTrough*.06)*sandStrengthVariation
+            * sandRippleFade*terrainSandAntialias*(1.0-islandWet*.48);
+          vec3 shade = uIslandSandColor * (.965+patchTone*.07) * (1.0+ripple);
+          float luminance = dot(shade, vec3(.299,.587,.114));
+          shade = mix(shade, mix(vec3(luminance),shade,.38)*.78, islandWet*.72);
+          diffuseColor.rgb = mix(diffuseColor.rgb, shade, islandMask);
+          roughnessFactor = mix(roughnessFactor, mix(.92,.68,islandWet*.75), islandMask);
+        }
       `);
     syncTerrainSandShader(state);
   };
-  material.customProgramCacheKey = () => 'worldforge-terrain-sand-snow-rock-v7';
+  material.customProgramCacheKey = () => 'worldforge-terrain-sand-snow-rock-v8';
   return state;
 }
 
@@ -1576,7 +1603,12 @@ function updateTerrainSandZones(state: TerrainSandFlowState, map: EditableMap): 
 
 /** hAIde's verified sand mask, generalized to semantic sand with paving/soil exclusion. */
 function createTerrainSandSurface(map: EditableMap, size: number, surfaceWeight?: TerrainSurfaceWeightSampler): THREE.DataTexture {
-  const pixels = new Uint8Array(size * size);
+  const island = map.visualSemantics.zones.filter(zone=>zone.materialId===ISLAND_SAND && zone.tags.includes('sand'));
+  // A single-channel WebGL texture returns zero in green. Keep the old mask
+  // and storage exactly as they were unless a zone chose island sand.
+  const channels = island.length ? 2 : 1;
+  const islandOnly = {visualSemantics:{...map.visualSemantics,zones:island}};
+  const pixels = new Uint8Array(size * size * channels);
   const oceanLevel = Math.max(-Infinity, ...map.waterBodies.filter(water => water.type === 'ocean').map(water => water.level));
   for (let z = 0; z < size; z++) for (let x = 0; x < size; x++) {
     const worldX = ((x + 0.5) / size - 0.5) * map.box.size[0];
@@ -1591,9 +1623,14 @@ function createTerrainSandSurface(map: EditableMap, size: number, surfaceWeight?
     );
     const submerged = Number.isFinite(oceanLevel)
       && sampleTerrainHeight(map, worldX, worldZ) <= oceanLevel + 0.03;
-    pixels[z * size + x] = Math.round(255 * (submerged ? 0 : THREE.MathUtils.clamp(sand * (1 - cover), 0, 1)));
+    const i = (z * size + x)*channels;
+    pixels[i] = Math.round(255 * (submerged ? 0 : THREE.MathUtils.clamp(sand * (1 - cover), 0, 1)));
+    if (channels===2 && !submerged && sand>0 && cover<1) {
+      const selected = terrainSemanticSurfaceWeight(islandOnly,worldX,worldZ,['sand']);
+      pixels[i+1] = Math.round(255 * selected * (1-Math.max(cover,weight(['grass','forest','snow','rocky']))));
+    }
   }
-  const texture = new THREE.DataTexture(pixels, size, size, THREE.RedFormat);
+  const texture = new THREE.DataTexture(pixels, size, size, channels===2 ? THREE.RGFormat : THREE.RedFormat);
   texture.name = `terrain-sand:${map.id}`;
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.colorSpace = THREE.NoColorSpace;

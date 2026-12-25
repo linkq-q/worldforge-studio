@@ -82,7 +82,7 @@ function wantsDaylight(map: EditableMap, prompt: string, operations: readonly Ma
   if (operations.some(op=>op.type==='sun.set') || map.lighting.sunPosition.some((v,i)=>v!==DEFAULT_SUN_POSITION[i])) return false;
   let openings=map.room!.openings;
   for (const op of operations) if (op.type==='room.set' && op.room.openings) openings=op.room.openings;
-  return openings.some(o=>o.kind==='window');
+  return openings.some(o=>o.kind==='window') || operations.some(op=>op.type==='room.set' && !!op.room.roof?.length);
 }
 
 // A long row of pale hosts can disappear against a pale wall. Estimate broad

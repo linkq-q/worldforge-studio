@@ -10,11 +10,13 @@ export const propTones = {
 export type PropTone = keyof typeof propTones;
 export const toneIds = Object.keys(propTones) as PropTone[];
 type Finish = { id:string; name:string; stockFinish:string; materialId?:string };
+export const WORKSHOP_TIMBER = 'workshop-timber';
 export const propFinishes: Finish[] = [
   {id:'paint',name:'哑光漆',stockFinish:'paint'},
   {id:'linen',name:'织物',stockFinish:'linen',materialId:'mandala-alchemy-fabric'},
   {id:'tile',name:'瓦面',stockFinish:'tile',materialId:'mandala-farm-stone'},
   {id:'ceramic',name:'素砖',stockFinish:'tile'},
+  {id:WORKSHOP_TIMBER,name:'工坊刨木（仅木件）',stockFinish:'timber',materialId:'mandala-alchemy-gallery-timber'},
   ...['red','blue','green','purple'].map((key,i)=>({id:'cloth-'+key,name:['朱红布','靛蓝布','碧绿布','绛紫布'][i],
     stockFinish:'linen',materialId:'mandala-alchemy-fabric-'+key})),
   ...['metal','gold','silver'].map((key,i)=>({id:key,name:['搪瓷','黄铜','银饰'][i],
@@ -65,7 +67,7 @@ export function applyPropLook(objects:MapObject[], target:MapObject, look:PropLo
   return count;
 }
 
-type Part = {id:string; parent?:string; name?:string; label?:string; mesh?:{
+type Part = {id:string; parent?:string; name?:string; label?:string; tags?:{tag:string;value?:unknown}[]; mesh?:{
   type:string; params?:Record<string,number>; color?:number; material?:Record<string,unknown>
 }};
 const rgb=(n:number)=>[n>>16&255,n>>8&255,n&255];
@@ -113,10 +115,44 @@ function pigment(source:number,base:number,tone:PropTone) {
   return target.map((c,i)=>Math.max(10,Math.min(248,Math.round(c+offset+(rgb(source)[i]-c)*.12))))
     .reduce((n,c)=>n*256+c,0);
 }
+// A legacy base:wood can live on an ancestor and trigger another triplanar
+// grain after the stock shader. Strip only that layer on the render copy.
+function workshopTimber(asset:MapAsset):MapAsset {
+  const {nodes}=(asset.modelJson??{}) as {nodes?:Part[]};
+  if(!Array.isArray(nodes)||asset.tags?.some(t=>t==='plant'||t==='tree'||t==='animal'||t==='character'))return asset;
+  const index=new Map(nodes.map(n=>[n.id,n]));
+  const recipe=stockRecipeById(WORKSHOP_TIMBER);
+  const boards=(id:unknown)=>typeof id==='string'&&/-(wood|timber)(-|$)/.test(id)&&!/(?:bark|cork)$/.test(id);
+  const wood=(t:{tag:string;value?:unknown})=>t.tag==='base'&&t.value==='wood'||t.tag==='catalog-material'&&boards(t.value);
+  const wooden=(n:Part)=>{
+    const m=n.mesh?.material;
+    if(!n.mesh || n.mesh.type!=='box' || m?.transparent || m?.emissive || Number(m?.opacity)<1)return false;
+    if(m?.stockFinish)return m.stockFinish==='timber';
+    if(m?.materialId)return boards(m.materialId);
+    let p:Part|undefined=n;
+    for(let i=0;p&&i<32;i++,p=p.parent?index.get(p.parent):undefined){
+      const tag=Array.isArray(p.tags) && (p.tags.find(t=>t.tag==='catalog-material')??p.tags.find(t=>t.tag==='base'||t.tag==='water'));
+      if(tag)return wood(tag);
+    }
+    return false;
+  };
+  if(!nodes.some(wooden))return asset;
+  const selected=nodes.map(n=>{
+    let result=n;
+    if(Array.isArray(n.tags)&&n.tags.some(wood))result={...n,tags:n.tags.filter(t=>!wood(t))};
+    if(n.mesh && wooden(n)){
+      result={...result,mesh:{...n.mesh,material:{...n.mesh.material,...recipe}}};
+    }
+    return result;
+  });
+  return {...asset,id:asset.id+'#'+WORKSHOP_TIMBER,modelJson:{...asset.modelJson as object,nodes:selected}};
+}
+
 // Render-only copy. No mutations of the library, collision model or object assetId.
 export function paintedAsset(asset:MapAsset, input?:PropLook):MapAsset {
   const look=readPropLook(input);
   if(!look)return asset;
+  if(look.finish===WORKSHOP_TIMBER)return workshopTimber(look.tone?paintedAsset(asset,{tone:look.tone}):asset);
   const group=body(asset.modelJson);
   if(!group)return asset;
   const {tone,finish}=look,recipe=propFinishes.find(f=>f.id===finish);
@@ -161,6 +197,7 @@ export function choosePropLooks(objects:Partial<Omit<MapObject,'transform'>>[],a
     counts.set(key,i+1);
     const slot=(Math.abs(hash)+i*3)%7;
     const tone=slot<3?tones.main:slot===3?tones[o.designGroupId]:undefined;
-    if(!o.propLook && validTone(tone))o.propLook={tone};
+    if((!o.propLook || (o.propLook.finish===WORKSHOP_TIMBER && !o.propLook.tone)) && validTone(tone))
+      o.propLook={...o.propLook,tone};
   }
 }

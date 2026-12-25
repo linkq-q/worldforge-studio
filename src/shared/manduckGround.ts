@@ -13,8 +13,12 @@ export function groundPalette(ground:SiteFinish|undefined, seed:number) {
   return siteFinishes[ground ?? families[(seed>>>0)%families.length]];
 }
 type Surface = (typeof siteFinishes)[SiteFinish][keyof typeof siteFinishes.farm];
-export type SiteMaterial = Extract<Surface,`site-${string}`>;
+// A beach finish is an explicit zone choice. Adding it to the rotating road
+// palettes would reshuffle previously seeded maps and put sand on streets.
+export const ISLAND_SAND = 'site-island-sand';
+export type SiteMaterial = Extract<Surface,`site-${string}`> | typeof ISLAND_SAND;
 const builtins = new Set<string>(Object.values(siteFinishes).flatMap(s=>Object.values(s)));
+builtins.add(ISLAND_SAND);
 export function isSiteMaterial(id: unknown): id is SiteMaterial {
   return typeof id==='string' && id.startsWith('site-') && builtins.has(id);
 }

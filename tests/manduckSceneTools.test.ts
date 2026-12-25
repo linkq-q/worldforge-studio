@@ -104,3 +104,20 @@ it('snaps an implied zero to terrace level but keeps an explicit height or opt-o
   }`,ground);
   expect(map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98')).map(o=>o.transform.position[1])).toEqual([.5,0,4]);
 },20000);
+
+it('builds connected galleries around a common void and reserves the real landings',async()=>{
+  const map=await build('三层展厅',`function plan(api){
+    const t=api.tiers({levels:3,plan:[{shape:'eight',bridge:-3},{shape:'horseshoe',west:10}]});
+    api.up(2,"@8417cc98",.45,.5,0,"east");
+    api.up(3,"@8417cc98",.6,.5,0,"west");
+    api.place({assetId:"@a08bdadc",position:[5,6,0]});
+    api.roof({shape:'octagon',center:[0,0],size:[16,11],angle:27,rise:3});
+  }`,createEmptyMap('展厅','study',[60,18,28.32],'voxel','indoor',[60,18,28.32]));
+  const decks=map.objects.filter(o=>o.foundation?.support==='deck' && o.foundation.top==='level');
+  expect(decks.filter(d=>d.transform.position[1]===6).length).toBeGreaterThanOrEqual(5);
+  expect(decks.filter(d=>d.transform.position[1]===12).length).toBeGreaterThanOrEqual(3);
+  expect(map.objects.filter(o=>o.foundation?.top==='steps')).toHaveLength(2);
+  expect(map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98'))).toHaveLength(2);
+  expect(map.objects.some(o=>o.assetId?.startsWith('asset-a08bdadc'))).toBe(false);
+  expect(map.room?.roof?.[0].outline).toHaveLength(8);
+},20000);

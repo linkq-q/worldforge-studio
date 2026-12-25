@@ -1,3 +1,5 @@
+import { WORKSHOP_TIMBER } from '../shared/manduckPropLook';
+import { clashOpening } from '../shared/map';
 import { proposeLevelFlight, validateLevelFlight } from './manduckLevelFlight';
 import { familyName, furnishingGap, plantingRow, safeSibling, stallDisplayCount } from './manduckVariant';
 import { canShapeManduckGround } from './manduckTerrainForms';
@@ -74,7 +76,8 @@ import { resolveManduckIntersections, type IntersectionOrigin } from './manduckI
 import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } from './manduckDraftInput';
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
-import { floorRug, terraceFloors, tierConflict, upperPoint } from './sceneStudyTools';
+import { addRoofLight, type RoofDesign } from '../shared/roomRoof';
+import { floorRug, atriumFloors, tierConflict, upperPoint } from './sceneStudyTools';
 import { manduckAccess, flightBrief, noStairs } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
@@ -2101,7 +2104,7 @@ function executeMapCodePlanInternal(
         ...normalizeCodeSurfaceParams({
           surface,
           material,
-          materialId: input.materialId,
+          materialId: studio && surface==='soil' && !input.materialId ? 'mandala-farm-earth' : input.materialId,
           // Terrain path regions keep up to 64 points, including the end of a closed or curved guide.
           region: { kind: 'path', points: mapGuidePolyline(guide, 64), width },
           intensity: input.intensity ?? 1,
@@ -2146,7 +2149,7 @@ function executeMapCodePlanInternal(
   const studio = !!options.studioTools && !!options.freeComposition && isManduckDraft;
   const fittedDecks=new Set<string>();
   const skippedWindows=new Set<string>();
-  let upperFloors:ReturnType<typeof terraceFloors>=[];
+  let upperFloors:ReturnType<typeof atriumFloors>=[];
   const carpets:NonNullable<ReturnType<typeof floorRug>>[]=[];
   const allowStair = isManduckDraft ? manduckAccess(options.manduckIntent ?? '') : undefined;
   let skippedFlights = 0;
@@ -2268,7 +2271,9 @@ function executeMapCodePlanInternal(
         asset?.prompt,
         ...(asset?.tags ?? [])
       ].filter(Boolean).join(' ')));
-    const dimensions = input.dimensions === undefined ? undefined : point3(input.dimensions);
+    const aperture=studio && roomOpeningId ? roomOpenings.find(o=>o.id===roomOpeningId && o.kind==='window') : undefined;
+    const dimensions:Point3|undefined = aperture ? [aperture.width+.08,aperture.height+.08,Math.max(.18,(indoorRoom?.wallThickness??.2)+.1)] :
+      input.dimensions === undefined ? undefined : point3(input.dimensions);
     const recommended = (mainMode || spatialPlan) && !dimensions && !input.size && !input.foundation ? asset?.libraryMetadata?.recommendedScale : undefined;
     const fitted = fittedPlacementTransform(asset, input.scale ?? recommended ?? 1, dimensions, asset ? assetBoundsById.get(asset.id) : undefined);
     const rotationY=linkedHeading(input,position,referenceId);
@@ -2763,6 +2768,7 @@ function executeMapCodePlanInternal(
       const requestedOpening = {
         id,
         kind: input.kind === 'window' ? 'window' as const : 'door' as const,
+        ...(studio && input.kind==='window'?{fitted:true}:{}),
         wall: normalizeRoomWall(input.wall),
         offset: input.offset ?? 0,
         bottom: input.bottom ?? (input.kind === 'window' ? 1 : 0),
@@ -2783,6 +2789,11 @@ function executeMapCodePlanInternal(
         return id;
       }
       if (!opening) throw new Error('invalid_map_code_room_opening');
+      if(studio && existingIndex<0 && opening.kind==='window' && roomOpenings.some(o=>clashOpening(o,opening))) {
+        skippedWindows.add(id);
+        reportIssue({key:'overlap:'+id,code:'code.geometry-unresolved',message:'窗框与既有洞口重叠，略过 '+id,repaired:false});
+        return id;
+      }
       roomOpenings.splice(0, roomOpenings.length, ...normalizedRoom.openings);
       return opening.id;
     },
@@ -3077,7 +3088,7 @@ function executeMapCodePlanInternal(
       const params = normalizeCodeSurfaceParams({
         surface,
         material: form?.material,
-        materialId: form?.materialId,
+        materialId: studio && surface==='sand' && !form?.materialId ? 'site-island-sand' : form?.materialId,
         region: codeTerrainRegion(region),
         intensity,
         zoneId: codeSurfaceId(surfaceId),
@@ -4057,6 +4068,15 @@ function executeMapCodePlanInternal(
     },
     place(input: PlacementInput): string {
       record('place');
+      // A bad positional argument in a local helper used to abort all later
+      // independent activities. Never invent a position for that instance.
+      if(studio && !input?.roomOpeningId && Array.isArray(input?.position) &&
+        (!input.position.every(Number.isFinite) || typeof input.assetId!=='string' ||
+        (input.rotationY!==undefined && !Number.isFinite(input.rotationY)))) {
+        reportIssue({key:'place-args:'+placements.length,code:'code.geometry-unresolved',repaired:false,
+          message:'摆放参数类型错误，跳过此实例及附属陈列。'});
+        return '';
+      }
       return placeLoose(input);
     },
     gates(input?:PisteBinding) {
@@ -5482,22 +5502,31 @@ function executeMapCodePlanInternal(
     });
   }
   if (studio && indoorRoom) Object.assign(exposed,{
-    tiers(input:Parameters<typeof terraceFloors>[1]) {
+    tiers(input:Parameters<typeof atriumFloors>[1]) {
       record('tiers');
       if(fittedDecks.size || noStairs(draftIntent))return [];
-      const floors=terraceFloors({...indoorRoom,openings:roomOpenings},input);
+      const floors=atriumFloors({...indoorRoom,openings:roomOpenings},input);
       for(const [i,f] of floors.entries()){
-        const deck=api.foundation({name:(i+2)+'层回廊',support:'deck',position:[f.x,f.y,f.z],
-          width:f.width,depth:f.depth,cornerRadius:0,thickness:.3,posts:'none'});
+        for(const p of f.parts??[{...f,name:'回廊'}]){
+          const deck=api.foundation({name:(i+2)+'层回廊 '+p.name,support:'deck',position:[p.x,f.y,p.z],
+            ...(p.points?{shape:'polygon',points:p.points}:{}),
+            width:p.width,depth:p.depth,cornerRadius:0,thickness:.3,posts:'none'});
+          fittedDecks.add(deck);
+        }
         api.ramp({name:(i+2)+'层楼梯',from:f.from,to:f.to,width:3,stairs:true});
-        fittedDecks.add(deck);
       }
       upperFloors=floors;
-      return floors.map(f=>({...f,from:[...f.from],to:[...f.to]}));
+      return structuredClone(floors);
     },
-    up(level:number,assetId:string,u:number,v:number,rotationY=0){
+    roof(input:RoofDesign) {
+      record('roof');
+      const ok=addRoofLight(indoorRoom,input);
+      if(!ok)reportIssue({key:'roof-fit',code:'code.geometry-unresolved',message:'天窗轮廓越界、非凸或与其他开口冲突。',repaired:false});
+      return ok;
+    },
+    up(level:number,assetId:string,u:number,v:number,rotationY=0,part?:string){
       record('up');
-      const position=upperPoint(upperFloors,level,u,v);
+      const position=upperPoint(upperFloors,level,u,v,part);
       return position ? placeLoose({assetId,position,rotationY}) : '';
     },
     rug(rect:number[],style='amber'){
@@ -5738,6 +5767,24 @@ function executeMapCodePlanInternal(
   if (placements.length === 0 && sceneOperations.length === 0 && missingAssetBindings.size === 0 && renderPromptSuggestions.length === 0) {
     throw new Error('empty_map_code_plan');
   }
+  if(studio && !map.objects.length && !/不要小物|全部留空|空座位|不加配饰|禁止陈列/.test(draftIntent)){
+    // A seat can be too small for the selected bag. Supply compact alternatives
+    // before solving contact and access. Limit to repeated, compatible hosts.
+    const candidates=assets.filter(a=>/^asset-da710(303|308|309|310)-/.test(a.id)).map(a=>a.id);
+    const hats=assets.filter(a=>a.tags?.includes('hat')).map(a=>a.id).slice(0,6);
+    for(const id of new Set(placements.map(p=>p.assetId))){
+      if(!id)continue;
+      const tags=assetById.get(id)?.tags;
+      const at=tags?.includes('carry-seat')?'seat':tags?.includes('carry-head')?'head':undefined;
+      const pool=at==='seat'?candidates:hats;
+      if(!at || !pool.length || placements.filter(p=>p.assetId===id).length<3)continue;
+      const prior=nests.filter(n=>n.at===at && n.host===id);
+      if(prior.length) {
+        for(const n of prior)n.items=[...new Set([...n.items,...pool])].slice(0,8);
+      } else if(!nests.some(n=>n.at===at && placements.some(p=>p.assetId===id && p.referenceId===n.host)))
+        nests.push({host:id,at,items:pool});
+    }
+  }
   const dressing = bindDressing(nests,placements,id=>assetById.get(id)??sourceByAssetId.get(id),
     message=>reportIssue({key:'nest:'+message,code:'asset.unplaced',message,repaired:false}),
     isManduckDraft && !map.objects.length &&
@@ -5917,6 +5964,16 @@ function executeMapCodePlanInternal(
       const source=placement.assetId ? assetById.get(placement.assetId) : undefined;
       const sport=courtSport(object.name ?? '',source?.prompt ?? '',map.name+' '+options.manduckIntent,source?.name);
       if (sport) object.courtSport=sport;
+    }
+    if(studio && placement.assetId && !placement.roomOpeningId && !placement.foundation) {
+      const model=assetById.get(placement.assetId);
+      if(model && /"tag":"base","value":"wood"/.test(JSON.stringify(model.modelJson)))
+        object.propLook={...object.propLook,finish:WORKSHOP_TIMBER};
+      if(model && /遮阳伞|沙滩伞|遮阳棚|遮阳篷|阳伞|帐篷|摊棚/.test(model.name)) {
+        const k=placements.filter(p=>p.assetId===model.id).indexOf(placement);
+        const tone=([undefined,'honey','marine',undefined,'coral','cream'] as const)[k%6];
+        if(tone)object.propLook={...object.propLook,tone};
+      }
     }
     objectOperations.push(operation);
     objectIdByReference.set(placement.referenceId, objectId);

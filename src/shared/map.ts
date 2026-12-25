@@ -1,3 +1,4 @@
+import { normalizeRoof, type RoofLight } from './roomRoof';
 import { readPropLook, type PropLook } from './manduckPropLook';
 import { syncPerimeter, type PerimeterStyle } from './manduckPerimeter';
 import {
@@ -78,6 +79,7 @@ export type RoomWallDisplayMode = 'full' | 'cutaway' | 'half' | 'hidden';
 export interface MapRoomOpening {
   id: string;
   kind: 'door' | 'window';
+  fitted?: boolean;
   wall: RoomWall;
   /** Horizontal offset from the wall centre in metres. */
   offset: number;
@@ -93,6 +95,7 @@ export interface MapRoom {
   size: Vec3;
   wallThickness: number;
   openings: MapRoomOpening[];
+  roof?: RoofLight[];
   /** Corner chamfers/notches that make the footprint an irregular polygon (≤ 7 sides). */
   cuts?: MapRoomCut[];
 }
@@ -609,6 +612,7 @@ export function normalizeMapRoom(
     openings.push({
       id,
       kind,
+      ...(kind==='window' && raw.fitted===true?{fitted:true}:{}),
       wall,
       offset: clamp(
         finiteNumber(raw.offset, (spanMin + spanMax) / 2),
@@ -621,7 +625,10 @@ export function normalizeMapRoom(
     });
     seen.add(id);
   }
-  return cuts.length ? { position, size, wallThickness, openings, cuts } : { position, size, wallThickness, openings };
+  const room:MapRoom={ position, size, wallThickness, openings, ...(cuts.length?{cuts}:{}) };
+  const roof=normalizeRoof(room,input.roof??fallback.roof);
+  if(roof.length)room.roof=roof;
+  return room;
 }
 
 export function buildRoomShellSegments(map: Pick<EditableMap, 'room'>): RoomShellSegment[] {
@@ -771,6 +778,34 @@ export function getRoomShellAabbs(map: Pick<EditableMap, 'room'>): MapObjectAabb
   }));
 }
 
+export function clashOpening(a:MapRoomOpening,b:MapRoomOpening) {
+  return a.wall===b.wall && a.id!==b.id &&
+    Math.abs(a.offset-b.offset)<(a.width+b.width)/2+.085 &&
+    Math.min(a.bottom+a.height,b.bottom+b.height)>Math.max(a.bottom,b.bottom)-.085;
+}
+
+// Receive an actual ray hit on a straight wall. The opening belongs to the
+// new instance. An occupied stretch of wall or an oversized pane is a no-op.
+export function installWindow(map:EditableMap, object:MapObject, asset:MapAsset, wall:RoomWall, hit:Vec3) {
+  const room=map.room;
+  if(!room || room.openings.length>=32 || !asset.tags?.includes('window') || !asset.tags.includes('inset'))return false;
+  const [x,y,z]=room.position;
+  const [min,max]=roomWallSpan(room,wall);
+  const box=calculateModelVisualBounds(asset.modelJson);
+  const width=box.max[0]-box.min[0]-.08,height=box.max[1]-box.min[1]-.08;
+  const horizontal=wall==='north'||wall==='south';
+  const t=room.wallThickness;
+  if(width<.4 || height<.4 || width>max-min-2*t || height>room.size[1]-2*t)return false;
+  const opening:MapRoomOpening={id:createId('window'),kind:'window',fitted:true,wall,width,height,
+    offset:clamp(horizontal?hit[0]-x:hit[2]-z,min+width/2+t,max-width/2-t),
+    bottom:clamp(hit[1]-y-height/2,.05,room.size[1]-t-height-.04)};
+  if(room.openings.some(o=>clashOpening(o,opening)))return false;
+  room.openings.push(opening);
+  object.roomOpeningId=opening.id;
+  placeRoomOpeningObjectInPlace({...map,assets:[asset]},object);
+  return true;
+}
+
 export function placeRoomOpeningObjectInPlace(map: EditableMap, object: MapObject): void {
   const room = map.room;
   if (!room || !object.roomOpeningId) return;
@@ -783,8 +818,13 @@ export function placeRoomOpeningObjectInPlace(map: EditableMap, object: MapObjec
   const [width, , depth] = room.size;
   const inset = room.wallThickness / 2;
   const asset = object.assetId ? map.assets?.find((item) => item.id === object.assetId) : undefined;
-  const localMinY = asset ? calculateModelVisualBounds(asset.modelJson).min[1] : 0;
-  const objectY = y + opening.bottom - localMinY * object.transform.scale[1];
+  const bounds=asset && calculateModelVisualBounds(asset.modelJson);
+  const fit=opening.fitted && bounds;
+  if(fit) {
+    object.transform.size=[opening.width+.08,opening.height+.08,room.wallThickness+.1];
+    object.transform.scale=fit.max.map((v,i)=>1/Math.max(.001,v-fit.min[i])) as Vec3;
+  }
+  const objectY = y + opening.bottom - (bounds?.min[1]??0) * object.transform.scale[1] * (fit?object.transform.size[1]:1) - (fit?.04:0);
   object.heightMode = 'fixed';
   object.transform.position = opening.wall === 'north'
     ? [x + opening.offset, objectY, z - depth / 2 + inset]
@@ -810,20 +850,22 @@ export function syncRoomOpeningFromObjectInPlace(map: EditableMap, object: MapOb
   const horizontal = opening.wall === 'north' || opening.wall === 'south'
     ? object.transform.position[0] - room.position[0]
     : object.transform.position[2] - room.position[2];
-  const wallLength = opening.wall === 'north' || opening.wall === 'south' ? room.size[0] : room.size[2];
+  const previous={...opening};
+  const [start,end]=roomWallSpan(room,opening.wall);
   opening.offset = clamp(
     horizontal,
-    -wallLength / 2 + opening.width / 2 + room.wallThickness,
-    wallLength / 2 - opening.width / 2 - room.wallThickness
+    start + opening.width / 2 + room.wallThickness,
+    end - opening.width / 2 - room.wallThickness
   );
   const asset = object.assetId ? map.assets?.find((item) => item.id === object.assetId) : undefined;
   const localMinY = asset ? calculateModelVisualBounds(asset.modelJson).min[1] : 0;
   const visualBottom = object.transform.position[1]
-    + localMinY * object.transform.scale[1]
+    + localMinY * object.transform.scale[1] * (opening.fitted?object.transform.size[1]:1) + (opening.fitted?.04:0)
     - room.position[1];
   opening.bottom = opening.kind === 'door'
     ? 0
     : clamp(visualBottom, 0, room.size[1] - room.wallThickness - opening.height);
+  if(opening.fitted && room.openings.some(o=>clashOpening(opening,o))) Object.assign(opening,previous);
   placeRoomOpeningObjectInPlace(map, object);
 }
 

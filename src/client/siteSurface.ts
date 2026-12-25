@@ -1,8 +1,8 @@
-import type { SiteMaterial } from '../shared/manduckGround';
+import { ISLAND_SAND, type SiteMaterial } from '../shared/manduckGround';
 
 type Channel = 'bump'|'roughness'|undefined;
 type Tile = { kind:'leaf'|'soil'|'paver'; color:[number,number,number]; rough:number; courses?:number };
-const tiles:Record<SiteMaterial,Tile> = {
+const tiles:Record<Exclude<SiteMaterial, typeof ISLAND_SAND>,Tile> = {
   'site-shade':      {kind:'leaf', color:[139,174,108],rough:218},
   'site-bank':       {kind:'leaf', color:[128,165,128],rough:214},
   'site-meadow':     {kind:'leaf', color:[134,166,98],rough:211},
@@ -16,6 +16,9 @@ const tiles:Record<SiteMaterial,Tile> = {
 
 // Same metre scale and strokes in all channels. No baked shadows or pixel noise.
 export function sitePattern(ctx:CanvasRenderingContext2D,id:SiteMaterial,scale:[number,number],channel:Channel) {
+  // The island relief is evaluated in metres in the sand shader. A flat
+  // fallback here also keeps a previous pavement out of the height texture.
+  if (id===ISLAND_SAND) return channel==='bump' ? '#808080' : channel==='roughness' ? '#ebebeb' : '#d8c291';
   const recipe=tiles[id], size=576, cell=document.createElement('canvas');
   cell.width=cell.height=size;
   const c=cell.getContext('2d');

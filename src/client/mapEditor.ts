@@ -46,6 +46,7 @@ import {
   normalizeMapRoom,
   normalizeMapSceneMode,
   normalizeWorldScaleProfile,
+  installWindow,
   placeRoomOpeningObjectInPlace,
   reassignRegionGenerationOwnersInPlace,
   refineTerrainResolution,
@@ -1844,7 +1845,9 @@ class MapEditor {
     const subtree = copyMapObjectSubtree(map, object.id);
     if (!subtree) return;
     const deletedIds = new Set(subtree.objects.map((item) => item.id));
+    const close=new Set(map.objects.filter(o=>deletedIds.has(o.id)).map(o=>o.roomOpeningId));
     map.objects = map.objects.filter((item) => !deletedIds.has(item.id));
+    if(map.room)map.room.openings=map.room.openings.filter(o=>!o.fitted || !close.has(o.id) || map.objects.some(m=>m.roomOpeningId===o.id));
     if (this.lightingSoloObjectId && deletedIds.has(this.lightingSoloObjectId)) this.lightingSoloObjectId = null;
     if (this.aimingLightTargetId && deletedIds.has(this.aimingLightTargetId)) this.aimingLightTargetId = null;
     this.state.selectedObjectId = null;
@@ -7104,7 +7107,7 @@ class MapEditor {
     this.placementPreview.position.set(hit.point.x, y, hit.point.z);
   }
 
-  private placeAssetAt(point: THREE.Vector3): void {
+  private placeAssetAt(point: THREE.Vector3, wall?: 'north'|'south'|'west'|'east'): void {
     if (!this.state.map || !this.placingAssetId) return;
     const asset = this.state.assets.find((item) => item.id === this.placingAssetId);
     if (!asset) return;
@@ -7114,6 +7117,11 @@ class MapEditor {
       sampleTerrainHeight(this.state.map, point.x, point.z),
       point.z
     ];
+    if(wall && !installWindow(this.state.map,object,asset,wall,[point.x,point.y,point.z])) {
+      this.state.message='此处没有足够的完整墙面，请移开窗框或换一段墙';
+      this.renderPanels();
+      return;
+    }
     this.state.map.objects.push(object);
     this.state.selectedObjectId = object.id;
     this.markDirty();
@@ -7297,8 +7305,22 @@ class MapEditor {
       return;
     }
     if (first && this.placingAssetId) {
-      const hit = groundSurfaceHit(this.raycast(event));
-      if (hit) this.placeAssetAt(hit.point);
+      const hits=this.raycast(event);
+      const asset=this.state.assets.find(a=>a.id===this.placingAssetId);
+      const window=this.state.map?.room && asset?.tags?.includes('window') && asset.tags.includes('inset');
+      if(window) {
+        for(const hit of hits) {
+          const wall=findMapSurface(hit.object);
+          if(wall!=='north' && wall!=='south' && wall!=='west' && wall!=='east')continue;
+          if(hit.object.parent?.visible && hit.object.visible && !hit.object.rotation.y) {
+            this.placeAssetAt(hit.point,wall);
+            break;
+          }
+        }
+      } else {
+        const hit=groundSurfaceHit(hits);
+        if(hit)this.placeAssetAt(hit.point);
+      }
       event.preventDefault();
       return;
     }
