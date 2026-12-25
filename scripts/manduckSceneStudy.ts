@@ -1,0 +1,84 @@
+import type { EditableMap } from '../src/shared/map';
+import type { MapCodePlannerOptions } from '../src/server/mapCodePlanner';
+import { roomLookBrief } from '../src/shared/roomFinishLibrary';
+
+// Isolated two-call study. The same case has one locked inventory for all arms.
+type Study = NonNullable<MapCodePlannerOptions['sceneStudy']>;
+type Sketch = {
+  boxes: {id:string; center:number[]; size:number[]; min:number[]; max:number[]}[];
+  lines: {id:string; points:number[][]; length:number}[];
+  issues:string[];
+};
+const round = (v:number) => Math.round(v*100)/100;
+const point = (v:unknown, n:number): v is number[] =>
+  Array.isArray(v) && v.length===n && v.every(a=>Number.isFinite(a) && Math.abs(a)<1000);
+
+// Closed drawing vocabulary. Parse literal geometry only, never evaluate planner text.
+export function drawSketch(brief:string, [w,h,d]:number[]): Sketch {
+  const result:Sketch = {boxes:[],lines:[],issues:[]};
+  const names = new Set<string>();
+  const inside = (x:number,z:number) => Math.abs(x)<=w/2 && Math.abs(z)<=d/2;
+  for (const row of brief.split('\n')) {
+    const match = /^\s*(box|line)\((.*)\);?\s*$/.exec(row);
+    if (!match) continue;
+    try {
+      const [id,c,s] = JSON.parse('['+match[2]+']');
+      if (typeof id!=='string'||!id.trim()||names.has(id)||names.size>=24) throw Error();
+      if (match[1]==='box') {
+        if (!point(c,3)||!point(s,3)||s.some(v=>v<=0)) throw Error();
+        const min=c.map((v,i)=>round(v-s[i]/2)),max=c.map((v,i)=>round(v+s[i]/2));
+        if (!inside(min[0],min[2]) || !inside(max[0],max[2]) || min[1]<0 || max[1]>h)
+          result.issues.push(id+' 越出场地包围盒');
+        result.boxes.push({id,center:c,size:s,min,max});
+      } else {
+        if (!Array.isArray(c)||c.length<2||c.length>48||!c.every(p=>point(p,2))) throw Error();
+        if (c.some(([x,z])=>!inside(x,z))) result.issues.push(id+' 线越界');
+        const length=c.slice(1).reduce((n,p,i)=>n+Math.hypot(p[0]-c[i][0],p[1]-c[i][1]),0);
+        result.lines.push({id,points:c,length:round(length)});
+      }
+      names.add(id);
+    } catch {result.issues.push('未识别草图指令 '+row.slice(0,64));}
+  }
+  if (!names.size) result.issues.push('未取得可计算的白盒');
+  for(const [i,a] of result.boxes.entries()) for(const b of result.boxes.slice(i+1)) {
+    const overlap=a.min.map((v,j)=>Math.min(a.max[j],b.max[j])-Math.max(v,b.min[j]));
+    if (overlap.every(n=>n>0)) result.issues.push(a.id+' 与 '+b.id+' 体块相交，确认是否刻意');
+  }
+  return result;
+}
+
+const questions = `你负责曼德鸭派对游戏的关卡策划与建筑空间设计。猎鸭和躲鸭都能跳和短飞，玩家可自由变身为环境物件。收到的是一项具体的场景委托。
+先从玩家的第一眼和移动过程、场所里的人怎样使用它、追逃与伪装能发生在哪里，挑出决定这张图成败的尖锐问题。每个问题要能改变空间设计，舍去换个题目也成立的空话。
+用简短自然语言提问，再给出一个鲜明的核心构思，让不同活动借同一个空间关系彼此呼应，指出最值得留空和最值得做丰富的地方及原因。把具体解法交给下一位写程序的设计师。题面中的关系优先。只用库存。中文，约300字。`;
+const sketch = `
+另用轻量白盒表达你最重要的空间判断。在文末每行写一条可计算指令，参数用 JSON 字面量，示例 box("短名",[0,2,1],[6,4,3]) 表示中心 XYZ 和宽高深；line("短名",[[0,0],[4,2],[8,3]]) 表示 XZ 折线。自行选择少量主形体和线，不列家具清单。水平原点在场地中心，北是 -Z，Y 向上，米。留意不同高度的体块。白盒是给下一轮的设计参照。`;
+
+const build = `你负责用一段可执行场景程序回答策划问题。直接输出 function plan(api) { ... }，内部可自由定义局部函数、数组、循环、分支和数学公式。使用有界的同步 JavaScript，不访问外部环境，不引用未列出的接口。
+让同一条空间规律管住多种活动。用自定义函数把相关对象组织在一起，实际摆放后用返回值继续推导周围设施。以玩家平视、转身和短飞时的画面检验设计。视觉主次、建筑轮廓、动线和不同的藏身机会都靠具体空间表达。完整布置题目所需的各处，通道留够转身和搜查的余量，独立设施不要挤出难走的窄缝。重复有意义的组合，陈列有疏密差异。只输出一次完整脚本。
+房间或场地水平中心为原点，北 -Z，Y 向上。尺寸和位置用米，rotationY 弧度，默认朝 +Z。Math.random 已按种子固定。
+api.place({assetId,position:[x,y,z],rotationY?,dimensions?:[宽,高,深],facing?:{target:已放实例ID或路线ID}}) 用物件底面中心放置，通常沿用库存尺寸，返回实例ID字符串，未放下可能为空。assetId 按下方目录原样复制，款式可以多次使用。
+api.inspect(实例ID) 返回当前已摆物件在世界中的可见包围盒 {center,min,max,size}，每项为 XYZ 三个数的数组，找不到返回 null。用大件的实际范围推导伴随设施。仅为脚本执行此刻的几何，不含之后自动陈列。
+api.route({id,points:[[x,z],...],width,curve?:"catmull-rom",surface:"none"}) 记录动线，返回路线ID。按场所选择数量。
+普通设施也可以直接 place。若想省去一排设施的局部排布，先 api.area("短ID",[中心X,中心Z,宽,深],"活动名") 声明作业范围，返回短ID，再 api.compose([{zone:短ID,pattern,items:[款式ID],count:主体数,companions?:[配套款式ID],face?:实例ID,series?:true}])，返回落下的主体和配套实例ID数组。pattern 选 aisle 成排、island 成组、stall 工位、wall 靠墙、yard 散布、street 临街(加 along:路线ID)、grove 树丛。弧形座椅用 aisle 加 arc:true 和 face。自己定义排列时可完全省略 area 与 compose。
+api.nest([{host:款式ID或实例ID,at:"top",items:[小物款式ID,...]}]) 后置陈列，可选 top/seat/inside/under 真实接触面，尽量多种备选，留给玩家混入的位置。api.assetSpace(款式ID) 返回局部支撑面 supportSurfaces 和部件 parts。api.stock("组名") 返回款式ID数组。
+游戏默认 8 人，站姿高 1.8m、半径 0.45m。只用下方目录，不申请新模型。`;
+const indoor = `室内地面 Y=0。api.roomPoint(x,z,高度=0) 返回室内 XYZ。api.ceilingPoint(x,z,物高,顶下距离) 返回吊挂物底面 XYZ。先选 api.roomFinishes({look:"套装ID"})。门窗用 api.opening({id,kind:"window"或"door",wall:"north"或"south"或"west"或"east",offset,bottom,width,height}) 返回洞口ID，offset 是沿墙坐标。门扇用 api.place({assetId,roomOpeningId:洞口ID})，窗引入天光。api.hang({wall,assetId,count}) 布置墙挂。若需切角，在开门窗和放物前一次 api.roomShape([{corner:"nw",kind:"chamfer",x:3,z:3}])，角可用 nw/ne/sw/se，kind 也可 notch。主题单层。`;
+const outdoor = `室外围墙自动生成，留出边距。api.spawn([x,z],yaw度数) 设置出生点。api.place 的 position:[x,z] 自动贴地。先处理场地与水，再在实际地面上组织活动。api.water("id",{type:"lake"或"river"或"ocean",points:[[x,z],...],level:0,depth:2,width:6})，海与湖用多边形，河用中心线。api.environmentSample([x,z],{footprint:[宽,深]}) 返回 height,slope,waterDistance,insideBounds,heightRange，结合采样选择位置。重要道路用 api.route 的 surface:"soil"。api.surface({id,surface:"paving"或"grass"或"sand",region:{kind:"polygon",points:[[x,z],...]}}) 绘地块，也可 region:{kind:"circle",center:[x,z],radius}。路、地面和设施共用几何依据，交接自然。`;
+
+export function sceneStudy(arm:'A'|'B'|'C', map: EditableMap, prompt:string, capture:(v:Sketch)=>void): Study {
+  if (arm==='A') return {};
+  const size=map.room?.size ?? map.box.size;
+  return {
+    plan:questions+(arm==='C'?sketch:''),
+    layout(brief,catalog) {
+      const info=[prompt,'场地宽高深 '+size.join(' × ')+' 米', '策划交接',brief];
+      if (arm==='C') {
+        const drawing=drawSketch(brief,size);
+        capture(drawing);
+        info.push('本地计算的白盒，按实物调整。体块与折线仍需你用场景程序落实。',JSON.stringify(drawing));
+      }
+      return [[build,map.sceneMode==='indoor'?indoor+'\n'+roomLookBrief(map.seed):outdoor,
+        '库存行依次为款式ID、名称、宽、高、深、分类与标签。',catalog].join('\n'),info.join('\n')];
+    }
+  };
+}

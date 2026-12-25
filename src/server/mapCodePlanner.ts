@@ -285,6 +285,7 @@ type CodeAssetRole = 'structure' | 'environment' | 'functional' | 'decor';
 type CodeSceneIntent = 'natural' | 'authored';
 
 interface LayoutPreferences {
+  freeComposition?: boolean;
   detailStock?: readonly MapAsset[];
   currentToolkit?: boolean;
   dressingSeed?: number;
@@ -301,6 +302,11 @@ interface LayoutPreferences {
 }
 
 export interface MapCodePlannerOptions extends MapRefineScope {
+  /** Offline comparison runner only. Never forwarded from editor HTTP requests. */
+  sceneStudy?: {
+    plan?: string;
+    layout?: (brief: string, catalog: string) => [string, string];
+  };
   uniqueObjects?: string[];
   playerCount?:number;
   roomFinishes?: RoomFinishChoice;
@@ -1007,7 +1013,7 @@ async function generateMapCodeInner(
     options.onProgress?.({ phase: 'planning', label: '正在设计地标、追逃路线和空间组合' });
     const size = map.room?.size && map.sceneMode === 'indoor' ? map.room.size : map.box.size;
     const design = await llmChat([
-      { role: 'system', content: [
+      { role: 'system', content: options.sceneStudy?.plan ?? [
         '你是曼德鸭躲猫猫游戏关卡策划。只写一份 JSON 关卡方案，数值写计算结果，不写算式和 Markdown。最多 1500 字符。',
         planShape,
         programmeScale(size,intentText),
@@ -1041,10 +1047,10 @@ async function generateMapCodeInner(
     ], { apiBase: options.apiBase, provider: options.provider ?? 'gpt', temperature: 0.45,
       maxTokens: 1200, retryConnectionOnly:true, retryInterruptedStream:true, maxAttempts: 2, traceStage: 'map.level-design', fetchImpl: options.fetchImpl,
       signal: options.signal, onProgress: options.onProgress });
-    levelDesign = design.trim().slice(0, 2000);
+    levelDesign = design.trim().slice(0, options.sceneStudy?.layout ? 8000 : 2000);
     if (!levelDesign) throw new Error('曼德鸭关卡策划为空，请重新生成或切换到通用模式');
   }
-  const reusableAssets=shelf.length ? selectSceneAssets(availableAssets,!!indoorRoom,intentText,levelDesign) : availableAssets;
+  const reusableAssets=shelf.length && !options.sceneStudy ? selectSceneAssets(availableAssets,!!indoorRoom,intentText,levelDesign) : availableAssets;
   if (shelf.length && options.approvedCode) {
     // An approved script may predate a catalogue ranking change. Resolve
     // only explicit references against the caller's still-permitted assets.
@@ -1056,6 +1062,7 @@ async function generateMapCodeInner(
   }
   if(shelf.length) recordGenerationTrace('map.library',{available:availableAssets.length,shortlist:reusableAssets.map(a=>a.id)});
   const layoutPreferences: LayoutPreferences | undefined = manduck ? {
+    ...(options.sceneStudy?.layout ? {freeComposition:true} : {}),
     ...(shelf.length && options.revisionMode==='first-pass' && !map.objects.length ?
       {detailStock:availableAssets.filter(a=>sceneEntry(a) && a.tags?.includes('place-surface') &&
         !(indoorRoom ? a.tags.includes('exterior') : a.tags.includes('interior')))} : {}),
@@ -1188,11 +1195,12 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       : '',
     focalPreference ? `User focal preference (optional, interpret rather than blindly obey): ${focalPreference}` : ''
   ].filter(Boolean).join('\n\n');
+  const studyLayout = options.sceneStudy?.layout?.(levelDesign ?? '', planningCatalog(reusableAssets,true,true,map.name+' '+prompt));
   let code = options.approvedCode
     ? normalizeMapCodePlan(options.approvedCode)
     : normalizeMapCodePlan(await llmChat([
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt }
+        { role: 'system', content: studyLayout?.[0] ?? systemPrompt },
+        { role: 'user', content: studyLayout?.[1] ?? userPrompt }
       ], {
         apiBase: options.apiBase,
         provider: options.provider ?? 'gpt',
@@ -2026,9 +2034,9 @@ function executeMapCodePlanInternal(
   let sceneIntent: CodeSceneIntent | undefined;
   let sceneIntentReason = '';
   let sceneIntentCallCount = 0;
-  const spatialPlan = mainMode || (indoorRoom && options.promptMode === 'main' && options.scope === 'scene'
+  let spatialPlan = mainMode || (indoorRoom && options.promptMode === 'main' && options.scope === 'scene'
     && (options.requestMode ?? 'generate') === 'generate') ? parseManduckPlan(options.levelDesign) : undefined;
-  const space = spatialPlan && compileManduckSpace(spatialPlan, map.sceneMode);
+  let space = spatialPlan && compileManduckSpace(spatialPlan, map.sceneMode);
   for (const message of space?.notes ?? []) reportIssue({
     key: 'space:' + message, code: 'scene.object-budget', message, repaired: false
   });
@@ -2620,7 +2628,7 @@ function executeMapCodePlanInternal(
       const prior=galleries.get(input?.zone);
       if (prior) return prior;
       if (++spatialQueryCount>MAX_SPATIAL_QUERIES) throw new Error('map_code_spatial_query_limit');
-      const plate=galleryPlate(indoorRoom,spatialPlan,input);
+      const plate=galleryPlate(indoorRoom,spatialPlan!,input);
       if ('issue' in plate) {
         reportIssue({key:'gallery:'+String(input?.zone).slice(0,32),code:'code.geometry-unresolved',
           message:plate.issue,repaired:false});
@@ -3055,7 +3063,7 @@ function executeMapCodePlanInternal(
         return '';
       }
       const points: Point2[] = [run.from,...(run.via ?? []),run.to].map(key=>{
-        const z=spatialPlan.zones.find(a=>a.id===key)!;
+        const z=spatialPlan!.zones.find(a=>a.id===key)!;
         return [z.x,z.z];
       });
       if (run.kind==='cut') points[0]=[spatialPlan.watch[0],spatialPlan.watch[2]];
@@ -3068,7 +3076,7 @@ function executeMapCodePlanInternal(
         const keys = [run.kind==='cut'?'':run.from,...(run.via ?? []),run.to];
         namedGuides.set(last.guide, keys);
         if (isManduckDraft && options.automaticEndpoints!==false && !map.guides.some(g=>g.id===last.guide.id)
-          && keys.every(key=>spatialPlan.zones.some(z=>z.id===key && Math.abs(z.y-indoorRoom.position[1])<=.1))) {
+          && keys.every(key=>spatialPlan!.zones.some(z=>z.id===key && Math.abs(z.y-indoorRoom.position[1])<=.1))) {
           groundConnections.add(last.guide.id);
         }
       }
@@ -5400,6 +5408,44 @@ function executeMapCodePlanInternal(
       }});
     }
   }
+  if (options.freeComposition && isManduckDraft) {
+    let inspections=0;
+    // Optional work areas are declared by the scene program, independently of any brief schema.
+    Object.assign(exposed, {
+      area(id:string, rect:number[], name=id) {
+        record('area');
+        if (!/^[a-z][\w-]{0,39}$/i.test(id) || !Array.isArray(rect) || rect.length !== 4 ||
+          !rect.every(Number.isFinite) || rect[2] <= 0 || rect[3] <= 0) throw Error('invalid_study_area');
+        spatialPlan ??= {idea:draftIntent.slice(0,180), zones:[], routes:[], ignoredRoutes:[],
+          watch:[0,indoorRoom?.position[1] ?? .5,0]};
+        const [x,z,width,depth] = rect;
+        if (spatialPlan.zones.some(zone=>zone.id===id) || spatialPlan.zones.length>=24) throw Error('invalid_study_area_id');
+        // A zero medium budget suppresses even the first explicitly requested row.
+        const cover = .2;
+        const medium = Math.max(1, Math.round(width*depth*cover/7));
+        spatialPlan.zones.push({id,name:cleanText(name,80),x,z,width,depth,y:indoorRoom?.position[1] ??
+          sampleTerrainHeight(currentEnvironmentMap(),x,z),target:[0,medium,0],cover});
+        space=compileManduckSpace(spatialPlan,map.sceneMode);
+        designSemantics=manduckGroups(spatialPlan,map.box.size);
+        return id;
+      },
+      inspect(ref:string) {
+        record('inspect');
+        // Inspect only this instance. Full-scene spatial queries keep their separate budget.
+        const placed=placements.find(p=>p.referenceId===ref);
+        if (!placed) return null;
+        if (++inspections > MAX_MAP_CODE_PLACEMENTS*4) throw Error('map_code_inspect_limit');
+        const terrain=currentEnvironmentMap();
+        const object=placementObject(placed,ref,terrain,map.sceneMode);
+        const asset=placed.assetId && assetById.get(placed.assetId);
+        const local={...terrain,objects:[],assets:asset?[asset]:[]};
+        const [box]=getMapObjectVisualAabbs(applyMapOperations(local,[{type:'object.add',object}]));
+        if (!box) return null;
+        const {min,max}=box;
+        return {min,max,center:min.map((v,i)=>(v+max[i])/2),size:min.map((v,i)=>max[i]-v)};
+      }
+    });
+  }
   const sandboxApi = Object.freeze(exposed);
   const script = new vm.Script(`${cleanCode}\n;if (typeof plan !== 'function') throw new Error('missing_plan_function');\nplan(api);`, {
     filename: 'worldforge-map-plan.js'
@@ -5447,7 +5493,7 @@ function executeMapCodePlanInternal(
   if (hanging.length && indoorRoom && spatialPlan) {
     const occupied=spatialAabbs(true,getMapObjectVisualAabbs);
     for(const req of hanging){
-      const zone=spatialPlan.zones.find(z=>z.id===req.zone&&!spatialPlan.clear?.includes(z.id));
+      const zone=spatialPlan.zones.find(z=>z.id===req.zone&&!spatialPlan!.clear?.includes(z.id));
       const source=sourceByAssetId.get(req.assetId),asset=assetById.get(req.assetId);
       const wall=[...source?.tags??[],...asset?.tags??[],...asset?.libraryMetadata?.tags??[]].includes('wall-mounted');
       const dimensions=dimensionsOf(req.assetId)?.map(v=>v*(asset?.libraryMetadata?.recommendedScale??1)) as Point3|undefined;
