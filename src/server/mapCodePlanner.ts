@@ -5543,6 +5543,8 @@ function executeMapCodePlanInternal(
       record('tiers');
       if(fittedDecks.size || noStairs(draftIntent))return [];
       const floors=atriumFloors({...indoorRoom,openings:roomOpenings},input);
+      if(!floors.length)reportIssue({key:'tiers-fit',code:'code.geometry-unresolved',
+        message:'楼板未连通或缺少楼梯净空，未建造。可调整楼面后在脚本中再次调用。',repaired:false});
       for(const [i,f] of floors.entries()){
         for(const p of f.parts??[{...f,name:'回廊'}]){
           const deck=api.foundation({name:(i+2)+'层回廊 '+p.name,support:'deck',position:[p.x,f.y,p.z],

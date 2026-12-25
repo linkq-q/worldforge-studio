@@ -39,8 +39,10 @@ export function playingCourtPaint({x,y,z,yaw,sport,width,length,half}:PlayingCou
       const u=w*.325,v=half?l-5.2:l*.58;
       ctx.fillStyle=hoop?'#b7553f':'#286842';
       ctx.fillRect(-u,v,2*u,l-v);ctx.strokeRect(-u,v,2*u,l-v);
-      if(hoop){circle(0,v,.24*w);circle(0,l*.89,w*.88,Math.PI,Math.PI*2);
-        for(const sign of [-1,1])line(sign*w*.88,l*.89,sign*w*.88,l);
+      if(hoop){
+        const arc=w*(half?.965:.88);
+        circle(0,v,.24*w);circle(0,l*.89,arc,Math.PI,Math.PI*2);
+        for(const sign of [-1,1])line(sign*arc,l*.89,sign*arc,l);
       } else ctx.strokeRect(-w*.58,l*.72,w*1.16,l*.28);
       ctx.rotate(Math.PI);
     }

@@ -207,3 +207,38 @@ it('does not join two separate half courts across the street',async()=>{
   expect(courts[1]).toMatchObject({z:12.5,half:true});
   expect(courts[1].x+courts[1].length/2).toBeLessThan(28);
 },20000);
+
+it('keeps the studio brief open to user-defined upper outlines',()=>{
+  const guide=sceneStudy('D',room(),'楼上只占一角',vi.fn()).layout!('brief','stock')[0];
+  expect(guide).not.toMatch(/horseshoe|shape:\x22ring|上下层交替/);
+  expect(guide).toContain('x0,z0,x1,z1');
+});
+
+it('executes a compact upper room on a named side without wrapping the hall',async()=>{
+  const built=await build('两层修理间',`function plan(api){
+    const f=api.tiers({plan:[[['repair',-26,-9,-12,8]]]});
+    api.up(2,'@8417cc98',.5,.55,0,'repair');
+  }`);
+  const decks=built.objects.filter(o=>o.foundation?.support==='deck' && o.foundation.top==='level');
+  expect(decks.map(o=>o.transform.position)).toEqual([[-19,6,-.5]]);
+  expect(built.objects.filter(o=>o.foundation?.top==='steps')).toHaveLength(1);
+  expect(built.objects.find(o=>o.assetId?.startsWith('asset-8417cc98'))?.transform.position[1]).toBe(6);
+},20000);
+
+it('uses the script footprints, respecting overlaps, landings and separate voids',()=>{
+  const envelope={...room().room!,size:[60,18,28.32] as [number,number,number]};
+  const levels=atriumFloors(envelope,{levels:3,plan:[
+    [['back',-28,-13,27,-6],['low',-20,-9,-5,9]],
+    [['studio',-25,-9,-6,12],['span',-6,4,20,8],['quiet',20,0,27,11]]
+  ]});
+  expect(levels.map(f=>f.y)).toEqual([6,12]);
+  for(const f of levels){
+    for(const [i,b] of f.parts!.entries())for(const c of f.parts!.slice(i+1))
+      expect(Math.abs(b.x-c.x)>=(b.width+c.width)/2-.001 || Math.abs(b.z-c.z)>=(b.depth+c.depth)/2-.001).toBe(true);
+    expect(f.from[1]).toBe(f.y-6);
+    expect(tierConflict(levels,f.from,[.4,.8,.4],0)).toContain('梯');
+  }
+  expect(levels[0].parts!.reduce((a,p)=>a+p.width*p.depth,0)).toBeCloseTo(610);
+  expect(levels[1].parts!.map(p=>p.name)).toContain('span');
+  expect(atriumFloors(envelope,{levels:2,plan:[[['a',5,5,10,11],['b',12,3,18,7]]]})).toEqual([]);
+});

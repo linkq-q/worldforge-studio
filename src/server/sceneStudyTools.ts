@@ -1,3 +1,4 @@
+import { floorPlan, type FloorPatch } from './sceneFloorPlan';
 import type { MapRoom } from '../shared/map';
 import type { ProceduralRug } from '../shared/interiorArtDirection';
 import { rugPresets } from '../shared/rugDesign';
@@ -45,7 +46,16 @@ export function terraceFloors(room: MapRoom, {levels,wall,span,offset=0,rise=4}:
 // Two joined wings, transverse galleries and optional catwalk. The inner corners
 // flare out into the void. The rectangular live area stays clear of the splays.
 // Every landing is part of a gallery, including the foot of the second flight.
-export function atriumFloors(room:MapRoom, input:Section):Deck[] {
+type FloorRequest = {plan:FloorPatch[][]; levels?:number; rise?:number};
+export function atriumFloors(room:MapRoom, input:Section|FloorRequest):Deck[] {
+  if(Array.isArray(input?.plan) && input.plan.some(Array.isArray)) {
+    if(input.levels!==undefined && input.levels!==input.plan.length+1)return [];
+    return floorPlan(room,input.plan as FloorPatch[][],input.rise);
+  }
+  return galleryFloors(room,input as Section);
+}
+
+function galleryFloors(room:MapRoom, input:Section):Deck[] {
   const {levels,plan}=input;
   if(!plan && input.wall)return terraceFloors(room,{...input,wall:input.wall});
   const [cx,y,cz]=room.position,[w,h,d]=room.size;
