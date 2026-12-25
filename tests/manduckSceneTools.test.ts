@@ -240,5 +240,32 @@ it('uses the script footprints, respecting overlaps, landings and separate voids
   }
   expect(levels[0].parts!.reduce((a,p)=>a+p.width*p.depth,0)).toBeCloseTo(610);
   expect(levels[1].parts!.map(p=>p.name)).toContain('span');
-  expect(atriumFloors(envelope,{levels:2,plan:[[['a',5,5,10,11],['b',12,3,18,7]]]})).toEqual([]);
+  expect(atriumFloors(envelope,{levels:2,plan:[[['a',5,5,10,11],['b',12,3,13,7]]]})).toEqual([]);
+});
+
+it('gives detached galleries separate stair access without paving over the space between',async()=>{
+  const map=await build('两层观演厅',`function plan(api) {
+    const floors=api.tiers({plan:[["left",-27,-5,-5,7],["right",5,-5,27,7]]});
+    api.up(1,"@8417cc98",.5,.5,0,"left");
+    api.up(floors[0].parts.find(p=>p.name==="right").name,"@8417cc98",.5,.5);
+  }`);
+  expect(map.objects.filter(o=>o.foundation?.top==='steps')).toHaveLength(2);
+  expect(map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98')).map(o=>o.transform.position))
+    .toEqual([[-16,6,expect.any(Number)],[16,6,expect.any(Number)]]);
+  // Local v=.5 follows the usable part after the stair notch is cut.
+  const bays=map.objects.filter(o=>o.foundation?.top==='level');
+  for(const obj of map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98')))
+    expect(bays.some(b=>b.transform.position.every((v,i)=>Math.abs(v-obj.transform.position[i])<.001))).toBe(true);
+},20000);
+
+it('resolves only unambiguous names and keeps a deck with a cut-out usable',()=>{
+  const shell={...room().room!,size:[60,18,28.32] as [number,number,number]};
+  const floors=atriumFloors(shell,{plan:[[['a',-30,-14,-1,14]],[['b',-30,-14,-1,14]]]});
+  expect(floors).toHaveLength(2);
+  expect(upperPoint(floors,1,.5,.5,'a')?.[1]).toBe(6);
+  expect(upperPoint(floors,2,.5,.5,'b')?.[1]).toBe(12);
+  expect(upperPoint(floors,1,.5,.5,'wrong')).toBeUndefined();
+  expect(upperPoint(floors,1,.5,.5)).toBeUndefined();
+  expect(upperPoint(floors,'b',.5,.5)?.[1]).toBe(12);
+  expect(upperPoint(floors.map(f=>({...f,parts:[{...f,name:'repeat'}]})),'repeat',.5,.5)).toBeUndefined();
 });

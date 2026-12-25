@@ -6,7 +6,7 @@ import { roomContainsPoint } from '../shared/roomOutline';
 import type { Vec3 } from '../shared/protocol';
 
 type Bay = {name:string; x:number; z:number; width:number; depth:number; points?:[number,number][]};
-type Deck = Omit<Bay,'name'> & {y:number; from:Vec3; to:Vec3; parts?:Bay[]};
+type Deck = Omit<Bay,'name'> & {y:number; from:Vec3; to:Vec3; stairs?:{from:Vec3;to:Vec3}[]; parts?:Bay[]};
 type Gallery = {shape?:'ring'|'eight'|'horseshoe'; north?:number; south?:number; west?:number; east?:number; bridge?:number};
 type Section = {levels:number; entry?:'nw'|'ne'|'sw'|'se'; plan?:Gallery[]; rise?:number; wall?:Wing['wall']; span?:number; offset?:number};
 type Wing = {levels:number; wall:'west'|'east'|'south'|'north'; span?:number; offset?:number; rise?:number};
@@ -46,11 +46,13 @@ export function terraceFloors(room: MapRoom, {levels,wall,span,offset=0,rise=4}:
 // Two joined wings, transverse galleries and optional catwalk. The inner corners
 // flare out into the void. The rectangular live area stays clear of the splays.
 // Every landing is part of a gallery, including the foot of the second flight.
-type FloorRequest = {plan:FloorPatch[][]; levels?:number; rise?:number};
+type FloorRequest = {plan:FloorPatch[][]|FloorPatch[]; levels?:number; rise?:number};
 export function atriumFloors(room:MapRoom, input:Section|FloorRequest):Deck[] {
   if(Array.isArray(input?.plan) && input.plan.some(Array.isArray)) {
-    if(input.levels!==undefined && input.levels!==input.plan.length+1)return [];
-    return floorPlan(room,input.plan as FloorPatch[][],input.rise);
+    const first=input.plan[0];
+    const rows=Array.isArray(first) && typeof first[0]==='string' ? [input.plan] : input.plan;
+    if(input.levels!==undefined && input.levels!==rows.length+1)return [];
+    return floorPlan(room,rows as FloorPatch[][],input.rise);
   }
   return galleryFloors(room,input as Section);
 }
@@ -141,8 +143,14 @@ export function floorRug(room:MapRoom, box:number[], style:string, seed:number, 
 }
 
 // Coordinates on a floor are fractions of that floor, not of the whole room.
-export function upperPoint(floors:Deck[], level:number, u:number, v:number, part?:string):Vec3|undefined {
-  const floor=floors[level-2];
+export function upperPoint(floors:Deck[], level:number|string, u:number, v:number, part?:string):Vec3|undefined {
+  if(typeof level==='string')part=level;
+  let floor=typeof level==='number' ? floors[level-2] : undefined;
+  if(part && !floor?.parts?.some(p=>p.name===part)){
+    const matching=floors.filter(f=>f.parts?.some(p=>p.name===part));
+    if(matching.length!==1)return;
+    floor=matching[0];
+  }
   const f=part ? floor?.parts?.find(p=>p.name===part) : floor;
   if(!f || ![u,v].every(n=>Number.isFinite(n) && n>=0 && n<=1))return;
   // Named parts expose their exact bounds to plan(). Do not pad twice: a
@@ -162,7 +170,7 @@ export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation
   if(tier && !(tier.parts??[tier]).some(p=>
     Math.abs(x-p.x)+dx<=p.width/2-.12 && Math.abs(z-p.z)+dz<=p.depth/2-.12))
     return '超出楼板';
-  for(const f of floors){
+  for(const storey of floors)for(const f of storey.stairs??[storey]){
     // Per-slice headroom leaves space below the high end of a flight.
     const [a,b]=[f.from,f.to], run=Math.hypot(b[0]-a[0],b[2]-a[2]);
     const alongX=Math.abs(b[0]-a[0])>.01;

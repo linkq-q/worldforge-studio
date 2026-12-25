@@ -1036,12 +1036,12 @@ async function generateMapCodeInner(
         ...(options.uniqueObjects?.length ? {constraints:uniqueObjectsPrompt(options.uniqueObjects)} : {}),
         theme: prompt.trim().slice(0, DEFAULT_USER_PROMPT_MAX_CHARS), focus: options.focusPrompt?.slice(0,300),
         mode: map.sceneMode, width: size[0], height: size[1], depth: size[2], seed: map.seed,
-        newAssetRange: assetRange, variety, reuse: !!options.reuseExistingAssets,
+        newAssetRange: assetRange, variety: options.sceneStudy?.studioTools ? undefined : variety, reuse: !!options.reuseExistingAssets,
         ...(shelf.length?{stockIndex:shelf}:{}),
         minimumInstances: requested?.min,
-        referenceInstancesPer100m2: indoorRoom ? density : undefined,
+        referenceInstancesPer100m2: indoorRoom && !options.sceneStudy?.studioTools ? density : undefined,
         maximumInstances: requested?.max,
-        outdoorDensityPer100UsableM2: !indoorRoom ? density : undefined,
+        outdoorDensityPer100UsableM2: !indoorRoom && !options.sceneStudy?.studioTools ? density : undefined,
         player: MANDUCK_STANDING, players,
         ...(indoorRoom ? { floorCenter:indoorRoom.position, openings:indoorRoom.openings, ...designInventory(designAssets,groundArea) } : {
           terrain: canShapeManduckGround(map,prompt)
@@ -5552,7 +5552,8 @@ function executeMapCodePlanInternal(
             width:p.width,depth:p.depth,cornerRadius:0,thickness:.3,posts:'none'});
           fittedDecks.add(deck);
         }
-        api.ramp({name:(i+2)+'层楼梯',from:f.from,to:f.to,width:3,stairs:true});
+        for(const stair of f.stairs??[f])
+          api.ramp({name:(i+2)+'层楼梯',from:stair.from,to:stair.to,width:3,stairs:true});
       }
       upperFloors=floors;
       return structuredClone(floors);
@@ -5579,9 +5580,13 @@ function executeMapCodePlanInternal(
       if(!ok)reportIssue({key:'roof-fit',code:'code.geometry-unresolved',message:'天窗轮廓越界、非凸或与其他开口冲突。',repaired:false});
       return ok;
     },
-    up(level:number,assetId:string,u:number,v:number,rotationY=0,part?:string){
+    up(level:number|string,assetId:string,u:number,v:number,rotationY=0,part?:string){
       record('up');
       const position=upperPoint(upperFloors,level,u,v,part);
+      if(!position)reportIssue({key:'up:'+level+':'+part,code:'code.geometry-unresolved',
+        message:'楼上陈列找不到唯一楼板或坐标不在范围内。',repaired:false});
+      else if(typeof level==='number' && position[1]!==upperFloors[level-2]?.y)
+        reportIssue({key:'up-name:'+part,code:'code.geometry-unresolved',message:'楼层编号不匹配，按唯一楼板名定位。',repaired:true});
       return position ? placeLoose({assetId,position,rotationY}) : '';
     },
     rug(rect:number[],style='amber'){
