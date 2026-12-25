@@ -343,3 +343,13 @@ it('can try a different arrival when two onward staircases would seal the transf
   expect(floors.map(f=>f.stairs?.length)).toEqual([2,2]);
   expect(floors[0].access?.length).toBeGreaterThan(0);
 });
+
+it('applies a clear indoor view chosen with two points even without a zone plan',async()=>{
+  const map=await build('朝向活动站',`function plan(api){
+    api.spawn([8,6],[2,6]);
+    api.place({assetId:'@8417cc98',position:[2,6]});
+  }`);
+  expect(map.spawnPoints[0]).toEqual([8,0,6]);
+  expect(map.spawnYaw).toBeCloseTo(Math.PI/2);
+  expect(sceneStudy('D',room(),'室内活动',vi.fn()).layout!('brief','stock')[0]).toContain('api.spawn');
+},20000);

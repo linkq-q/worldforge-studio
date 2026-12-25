@@ -282,7 +282,7 @@ function indoorPromptForCheck(prompt: string): string {
 }
 
 type Point2 = [number, number];
-type SpawnRequest = { point: Point2; yaw: number };
+type SpawnRequest = { point: Point2; yaw: number; target?: Point2 };
 type Point3 = [number, number, number];
 type MapCodeScope = 'general' | 'scene';
 type MapCodeRequestMode = 'generate' | 'refine';
@@ -3667,7 +3667,7 @@ function executeMapCodePlanInternal(
       if(Array.isArray(facing)){
         const [x,z]=point2(facing);
         const dx=point[0]-x,dz=point[1]-z;
-        spawnRequest={point,yaw:dx || dz ? Math.atan2(dx,dz) : 0};
+        spawnRequest={point,yaw:dx || dz ? Math.atan2(dx,dz) : 0,target:[x,z]};
       }else spawnRequest={point,yaw:finite(facing)*Math.PI/180};
     },
     renderSuggestion(text: string): void {
@@ -6236,7 +6236,8 @@ function executeMapCodePlanInternal(
     operations.push({
       type: 'reference.set',
       point: deckSpawn ?? fallback ?? [spawnX, sampleTerrainHeight(candidate, spawnX, spawnZ), spawnZ],
-      yaw: spawnRequest?.yaw ?? map.spawnYaw
+      yaw: spawnRequest?.target && (spawnX!==requestedSpawn[0] || spawnZ!==requestedSpawn[1])
+        ? Math.atan2(spawnX-spawnRequest.target[0],spawnZ-spawnRequest.target[1]) : spawnRequest?.yaw ?? map.spawnYaw
     });
   }
   if (indoorRoom && spatialPlan) {
@@ -6471,23 +6472,32 @@ function executeMapCodePlanInternal(
   if (isManduckDraft && finalLayout && spatialPlan?.tones && !map.objects.length && !options.preserveFinishes) {
     choosePropLooks(operations.flatMap(op=>op.type==='object.add'?[op.object]:[]),assetById,spatialPlan.tones,seed);
   }
-  if (studio && indoorRoom && options.automaticEndpoints && !spawnRequest && !map.objects.length &&
+  if (studio && indoorRoom && options.automaticEndpoints && !map.objects.length &&
       !operations.some(op=>op.type==='reference.set') && map.spawnPoints.length===1 && map.spawnPoints[0].every(v=>v===0)) {
     const built=applyMapOperations(planningMap,operations);
-    const obstacles=getMapObjectAabbs(built).filter(b=>b.max[1]>.05 && b.min[1]<1.85);
-    const free=(x:number,z:number,r:number)=>!obstacles.some(b=>x>b.min[0]-r && x<b.max[0]+r &&
-      z>b.min[2]-r && z<b.max[2]+r);
-    if(!free(0,0,.45)) {
+    const y=indoorRoom.position[1];
+    const obstacles=getMapObjectAabbs(built).filter(b=>b.max[1]>y+.05 && b.min[1]<y+1.85);
+    const free=(x:number,z:number,r:number)=>roomContainsPoint(indoorRoom,x,z,r) &&
+      !obstacles.some(b=>x>b.min[0]-r && x<b.max[0]+r && z>b.min[2]-r && z<b.max[2]+r);
+    const [sx,sz]=spawnRequest?.point??[0,0];
+    const setEntry=(x:number,z:number)=>{
+      const target=spawnRequest?.target;
+      const yaw=target && (x!==target[0] || z!==target[1]) ? Math.atan2(x-target[0],z-target[1]) : spawnRequest?.yaw??map.spawnYaw;
+      operations.push({type:'reference.set',point:[x,y,z],yaw});
+    };
+    if(free(sx,sz,.45)){
+      if(spawnRequest)setEntry(sx,sz);
+    }else{
       let moved=false;
       for(let i=1;i<=8 && !moved;i++)for(let j=0;j<16;j++){
-        const x=.25*i*Math.sin(j*Math.PI/8),z=.25*i*Math.cos(j*Math.PI/8);
-        if(!free(x,z,.64) || !roomContainsPoint(indoorRoom,x,z))continue;
-        operations.push({type:'reference.set',point:[x,0,z],yaw:map.spawnYaw});
+        const x=sx+.25*i*Math.sin(j*Math.PI/8),z=sz+.25*i*Math.cos(j*Math.PI/8);
+        if(!free(x,z,.64))continue;
+        setEntry(x,z);
         moved=true;
         break;
       }
       reportIssue({key:'auto-centre',code:'code.route-unresolved',repaired:moved,
-        message:moved?'默认出生点 [0,0,0] 被占，已在2米内找到同层空位。':'默认出生点 [0,0,0] 被占，2米内未找到同层空位。'});
+        message:moved?'自动出生点被占，已在2米内找到同层空位。':'自动出生点被占，2米内未找到同层空位。'});
     }
   }
   const visualReviewMap = map.sceneMode === 'outdoor' && scope === 'scene' && requestMode === 'generate'
