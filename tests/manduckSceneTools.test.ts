@@ -315,3 +315,31 @@ it('leaves a walkable approach into the main room beyond the last landing',()=>{
   expect(top.access?.length).toBeGreaterThan(0);
   expect(top.access!.some(strip=>Math.hypot(strip.x-top.to[0],strip.z-top.to[2])>2.1)).toBe(true);
 });
+
+it('reserves full headroom up the slope and reports the actual climb length',()=>{
+  const shell={...room().room!,size:[60,18,28.32] as [number,number,number]};
+  const blueprint={plan:[[['east',20.5,-7.5,28.5,1.5]]]} as Parameters<typeof atriumFloors>[1];
+  const a=atriumFloors(shell,blueprint)[0];
+  const [x,,z]=a.from;
+  const next=atriumFloors(shell,blueprint,[{x:x+2,z,dx:.35,dz:.35,ceiling:2.3}])[0];
+  expect(next.from).not.toEqual(a.from);
+  expect(Math.hypot(a.to[0]-x,a.to[2]-z)).toBeGreaterThanOrEqual(6/Math.tan(28*Math.PI/180)-.001);
+});
+
+it('lets the author aim from the selected entry towards a world point in XZ',async()=>{
+  const map=await build('活动广场',`function plan(api){
+    api.spawn([-10,10],[0,0]);
+    api.place({assetId:'@8417cc98',position:[0,0]});
+  }`,createEmptyMap('广场','entry',[60,16,60]));
+  expect(map.spawnYaw).toBeCloseTo(-Math.PI/4);
+},20000);
+
+it('can try a different arrival when two onward staircases would seal the transfer',()=>{
+  const shell={...room().room!,size:[60,18,28.32] as [number,number,number]};
+  const plan=[
+[["read-platform",-18,-7,2,3],["bridge-stage",2,-6,18,1],["family-corner",10,4,27,12]],
+[["art-room",-20,-7,5,8],["lookout-bay",-2,6,7,12],["paint-corner",10,-3,26,8]]];
+  const floors=atriumFloors(shell,{plan} as Parameters<typeof atriumFloors>[1]);
+  expect(floors.map(f=>f.stairs?.length)).toEqual([2,2]);
+  expect(floors[0].access?.length).toBeGreaterThan(0);
+});

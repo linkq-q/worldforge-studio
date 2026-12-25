@@ -2,6 +2,7 @@ import type { MapRoom } from '../shared/map';
 import type { Vec3 } from '../shared/protocol';
 import { roomContainsPoint } from '../shared/roomOutline';
 
+export const MAX_RAMP_DEGREES=28;
 export type FloorPatch = [name:string,x0:number,z0:number,x1:number,z1:number];
 type Rect = {name:string; left:number; right:number; back:number; front:number};
 type Flight = {from:Vec3; to:Vec3};
@@ -78,7 +79,7 @@ function linkStairs(parts:Rect[],arrivals:Flight[],outgoing:Flight[]) {
   const pt=(idx:number)=>[x0+((idx%nx)+.5)*cell,z0+(Math.floor(idx/nx)+.5)*cell];
   const gates=outgoing.map(({from:[x,,z],to:[u,,v]})=>{
     const dx=Math.sign(u-x),dz=Math.sign(v-z);
-    return {x:x-1.3*dx,z:z-1.3*dz,dx,dz,rx:.68,rz:.68};
+    return {x,z,dx,dz,run:Math.hypot(u-x,v-z)};
   });
   function visit(i:number,parent:number){
     if(i<0 || i>=prev.length || prev[i]!==-1)return;
@@ -86,8 +87,8 @@ function linkStairs(parts:Rect[],arrivals:Flight[],outgoing:Flight[]) {
     const [x,z]=pt(i);
     for(const s of [-.79,.79])for(const t of [-.79,.79])if(!inside(x+s,z+t))return;
     for(const g of gates){
-      const along=(x-g.x)*g.dx+(z-g.z)*g.dz-1.3;
-      if(along>-.64 && along<5.7 && Math.abs((x-g.x)*g.dz-(z-g.z)*g.dx)<2.18)return;
+      const along=(x-g.x)*g.dx+(z-g.z)*g.dz;
+      if(along>-.64 && along<g.run+.35 && Math.abs((x-g.x)*g.dz-(z-g.z)*g.dx)<2.18)return;
     }
     prev[i]=parent;
     queue.push(i);
@@ -97,7 +98,7 @@ function linkStairs(parts:Rect[],arrivals:Flight[],outgoing:Flight[]) {
     const start=Math.floor((x-x0)/cell)+nx*Math.floor((z-z0)/cell);
     visit(start,start);
   }
-  const pending=new Set(gates);
+  const pending=new Set(gates.map(g=>({x:g.x-1.3*g.dx,z:g.z-1.3*g.dz,rx:.68,rz:.68})));
   // A valid stair is of little use if furniture can wall off its landing.
   // Reach into the largest usable bay of each separate upper footprint.
   let rest=parts;
@@ -105,7 +106,7 @@ function linkStairs(parts:Rect[],arrivals:Flight[],outgoing:Flight[]) {
     const group=component(rest);
     rest=rest.filter(p=>!group.includes(p));
     const main=group.reduce((a,b)=>area(a)>=area(b)?a:b);
-    pending.add({x:(main.left+main.right)/2,z:(main.back+main.front)/2,dx:0,dz:0,
+    pending.add({x:(main.left+main.right)/2,z:(main.back+main.front)/2,
       rx:Math.max(.6,width(main)*.26),rz:Math.max(.6,depth(main)*.26)});
   }
   const route:Corridor[]=[];
@@ -135,7 +136,7 @@ const axes=(r:Rect,swap:boolean):Rect=>swap?
 // Search both axes from an exposed edge into the floor, with room to
 // step on and off. A stairwell is cut only if no external flight fits.
 function connect(lower:Rect[],upper:Rect[],shell:Rect,y:number,rise:number,blocked:Rect[],ground:GroundObstacle[],validate:(flight:Flight)=>boolean) {
-  const run=rise*1.85;
+  const run=rise/Math.tan(MAX_RAMP_DEGREES*Math.PI/180);
   type Choice=Flight & {cost:number; parts:Rect[]};
   const choices:Choice[]=[];
   for(const swap of [false,true]){
@@ -166,8 +167,12 @@ function connect(lower:Rect[],upper:Rect[],shell:Rect,y:number,rise:number,block
               (Math.abs(x)+Math.abs(foot)+Math.abs(t))*.004;
             const apron=axes({name:'',left:Math.min(foot-sign*2,foot+sign*5.6),
               right:Math.max(foot-sign*2,foot+sign*5.6),back:t-1.9,front:t+1.9},swap);
-            const obstructed=ground.some(o=>Math.abs(o.x-(apron.left+apron.right)/2)<o.dx+width(apron)/2 &&
-              Math.abs(o.z-(apron.front+apron.back)/2)<o.dz+depth(apron)/2);
+            const obstructed=ground.some(o=>{
+              if(Math.abs(o.x-(apron.left+apron.right)/2)>=o.dx+width(apron)/2 ||
+                Math.abs(o.z-(apron.front+apron.back)/2)>=o.dz+depth(apron)/2)return false;
+              const far=((swap?o.z:o.x)-foot)*sign+(swap?o.dz:o.dx);
+              return o.ceiling===undefined || o.ceiling < y+2.1+rise*Math.max(0,far)/run;
+            });
             let parts=upper;
             if(trim){
               parts=upper.flatMap(b=>subtract(b,gap));
@@ -183,7 +188,7 @@ function connect(lower:Rect[],upper:Rect[],shell:Rect,y:number,rise:number,block
   }
   choices.sort((a,b)=>a.cost-b.cost);
   // Bound path searches for large, highly segmented plans.
-  return choices.slice(0,16).find(validate) ?? choices[0];
+  return choices.slice(0,32).find(validate);
 }
 
 export function floorPlan(room:MapRoom,plan:FloorPatch[][],rise=6,ground:GroundObstacle[]=[]){
@@ -191,6 +196,16 @@ export function floorPlan(room:MapRoom,plan:FloorPatch[][],rise=6,ground:GroundO
   const shell={name:'',left:x-w/2+inset,right:x+w/2-inset,back:z-d/2+inset,front:z+d/2-inset};
   const step=Math.min(Number.isFinite(rise)?Math.max(5,Math.min(6.5,rise)):6,(h-4.5)/plan.length);
   if(![1,2].includes(plan.length)||step<4)return [];
+  // The first cheap approach can occupy the only usable transfer to a
+  // higher storey. Try alternate arrivals before rejecting the footprint.
+  for(let attempt=0;attempt<(plan.length===2?6:1);attempt++){
+    const result=fitFloors(room,plan,shell,ground,y,step,attempt);
+    if(result.length)return result;
+  }
+  return [];
+}
+
+function fitFloors(room:MapRoom,plan:FloorPatch[][],shell:Rect,ground:GroundObstacle[],y:number,step:number,attempt:number){
   let lower=[shell],arrivals:Rect[]=[],priorStairs:Flight[]=[],access:Corridor[]=[];
   const floors=[];
   for(const [i,level] of plan.entries()){
@@ -198,17 +213,19 @@ export function floorPlan(room:MapRoom,plan:FloorPatch[][],rise=6,ground:GroundO
     if(!upper.length)return [];
     // A separate balcony needs its own approach. Keep the void the author
     // left between islands, including the full stair headroom.
-    let remaining=upper;
+    let remaining=i && attempt%2 ? [...upper].reverse() : upper;
     const landings:Rect[]=[], surfaces:Rect[]=[], stairs:Flight[]=[], reserved=[...arrivals];
     while(remaining.length){
       const group=component(remaining);
       remaining=remaining.filter(p=>!group.includes(p));
       const others=upper.filter(p=>!group.includes(p));
+      let skip=i?0:Math.floor(attempt/2);
       const flight=connect(lower,group,shell,y+i*step,step,[...reserved,...others],i?[]:ground,candidate=>{
         if(!i){
-          if(!room.cuts?.length)return true;
+
           const [x,,z]=candidate.from;
-          return [-1.8,1.8].every(u=>[-1.8,1.8].every(v=>roomContainsPoint(room,x+u,z+v)));
+          if(room.cuts?.length && ![-1.8,1.8].every(u=>[-1.8,1.8].every(v=>roomContainsPoint(room,x+u,z+v))))return false;
+          return skip--<=0;
         }
         const route=linkStairs(lower,priorStairs,[...stairs,candidate]);
         if(!route)return false;
@@ -217,10 +234,6 @@ export function floorPlan(room:MapRoom,plan:FloorPatch[][],rise=6,ground:GroundO
       });
       if(!flight)return [];
       const [x0,,z0]=flight.from,[x1,,z1]=flight.to;
-      if(!i && room.cuts?.length){
-        for(const x of [x0-1.8,x0+1.8])for(const z of [z0-1.8,z0+1.8])
-          if(!roomContainsPoint(room,x,z))return [];
-      }
       reserved.push({name:'',left:Math.min(x0,x1)-1.8,right:Math.max(x0,x1)+1.8,
         back:Math.min(z0,z1)-1.8,front:Math.max(z0,z1)+1.8});
       landings.push({name:'',left:x1-2,right:x1+2,back:z1-2,front:z1+2});

@@ -100,7 +100,7 @@ export function studyStock(assets:MapAsset[],indoor:boolean,brief:string):MapAss
 const guided = `
 收到的是部分库存样本，完整目录在搭建阶段提供。以人的活动推导重要设施和空间尺度，不用样本的数量推测场地能容下多少东西。让参观者或使用者从一个活动自然进入下一个，在途中留几处能转身搜查的开口。主体旁边需要承上启下的中等轮廓，远近、大小、高低要能从地面分辨。让玩家在其中自然冒充不同事物。想象场所刚营业时谁能挪动什么、收纳和归还从哪边操作、使用中留下哪些偏移。为固定设施找到建筑轴线和面向，区分永久、临时和自然生长。有楼层时先在脑中走一遍，站在楼下、楼梯转身处和楼上能看见谁，哪里需要实体地面，哪里值得留空？让上下层的关系由委托和实际用途决定。有水域的题材再考虑水陆两侧能模仿的活动。`;
 const arrange = `
-先兑现委托中具体的空间关系。以人的使用方式确定设备、参与者与收纳的数量和尺度。哪些活动彼此需要看见、来往或共享东西，哪些需要隔开？用可辨认的大小轮廓和视线纵深表现它们。站在实际使用者的位置看，给8人留出看清场面、穿行和折返的空间。玩家从原点向北入场。自写布置函数优先，compose 适合规则中型设施，返回为空就用实测尺寸直接摆必要主体。小座位、参与者、悬挂展品优先用 place。物件尺寸是米，dimensions 三轴同比变化。成群展示需要不同体量和轮廓时，主动在库里找到多种独立中件，错开剪影，别用一堆微小复制品代替。固定物服从所在空间的方位和操作面。可移动物按刚才发生的事留下痕迹，自然物随生长条件形成疏密。只放能说出用途的组合，建筑构件应有实体归属。成组设施之间留出至少1.5米的横穿口，给变身留自然空位。小物在目录写 carry-top/seat/inside/under/head 的承载位用 nest，批量用同一款式ID作host，提供几个尺寸合适的备选，本地按组留空。脚本辅助函数建议解构命名参数，避免资产ID与坐标错位。款式ID从目录完整照抄。球类场地会按球网或正对的一对球门/篮架自动画线，球网横跨短边，以其中心和朝向留出整场，球门或篮架本地 +Z 对着场中央。`;
+先兑现委托中具体的空间关系。以人的使用方式确定设备、参与者与收纳的数量和尺度。哪些活动彼此需要看见、来往或共享东西，哪些需要隔开？用可辨认的大小轮廓和视线纵深表现它们。局部秩序服从各自用途，交接处用共享活动衔接。站在实际使用者的位置看，给8人留出看清场面、穿行和折返的空间。自写布置函数优先，compose 适合规则中型设施，返回为空就用实测尺寸直接摆必要主体。小座位、参与者、悬挂展品优先用 place。物件尺寸是米，dimensions 三轴同比变化。成群展示需要不同体量和轮廓时，主动在库里找到多种独立中件，错开剪影，别用一堆微小复制品代替。固定物服从所在空间的方位和操作面。可移动物按刚才发生的事留下痕迹，自然物随生长条件形成疏密。只放能说出用途的组合，建筑构件应有实体归属。成组设施之间留出至少1.5米的横穿口，给变身留自然空位。小物在目录写 carry-top/seat/inside/under/head 的承载位用 nest，批量用同一款式ID作host，提供几个尺寸合适的备选，本地按组留空。脚本辅助函数建议解构命名参数，避免资产ID与坐标错位。款式ID从目录完整照抄。球类场地会按球网或正对的一对球门/篮架自动画线，球网横跨短边，以其中心和朝向留出整场，球门或篮架本地 +Z 对着场中央。`;
 const interiors = `
 从下面选一套墙面地板呼应主要家具的材质和光色，控制大面积底色。真实采光窗会自动装框，门窗合计不超过32个，开口不可交叠。墙挂要用 wall-mounted。用 api.rug([中心X,中心Z,宽,深],"amber"或"pine"或"red"或"compass") 在一楼铺地毯，返回成功与否。用一两块建立主次。根据用途选择，围坐、听讲、休息和阅读区可以铺足以托住一组座席的大毯，主通道可用长毯，比赛场与湿区保留原地面。
 需要多层时，自行用局部函数设计楼板的实际轮廓。先调用 const floors=api.tiers({plan:[二楼板组,三楼板组]})，两层则只传二楼板组。每层板组是矩形数组，每片为 [全楼唯一名称,x0,z0,x1,z1]，用平面两对角世界坐标，名字可按用途取。楼板轮廓和各层之间的关系自行决定，按实际用途给足面积。相接的片共享至少2米的边。分离的板组分别需要落梯空间。楼梯需约11米长、3米宽，由程序在相邻楼层间选位，按约6米层高装楼梯和栏杆。给楼梯起步、转身、观察都留空间。
@@ -109,7 +109,7 @@ const interiors = `
 从上层和入口抬头看，屋顶和楼板一起构图。每面长墙先考虑活动需要的采光和陈列。选择一套整体采光方式，侧窗足够时可保留原顶。开口要服从下面的活动和空间轴线。考虑光会被哪层楼板挡住，留出干净顶面，按采光需要决定开口。
 api.roof({shape:"classic"平框或"vault"连续筒拱或"dome"椭圆穹顶或"octagon"八角,center:[x,z],size:[宽,深],angle:平面旋转度数,rise:起拱米数0至6})，可用 {shape:"polygon",points:[[x,z],...],rise:2} 画凸多边形。开口完全在室内且互不重叠，返回成功与否。通透建筑优先用库存里的可拼曲顶 api.roof({shape:"assembly",assetId:拱顶建筑件ID})，程序按真实尺寸拼完整屋面，自动取消盒盖，勿重复摆架。已有自搭屋面用 {shape:"open"}，没有合适构件才用 {shape:"glass",rise:4} 做整片弧形玻璃顶。立面用连续长窗，门窗不可重叠。`;
 const grounds = `
-室外普通落地一律 position:[x,z]，默认半米台地上 [x,0,z] 也会贴地。地块与路在入口接合，支路与主路宽度有别。由活动确定树荫与开阔地的位置，兼顾场心和周边。围墙已自动生成，勿再用外围组件作内场隔墙。从人要去哪里推导路线，面向街道的设施和道路用同一组坐标与方向计算。铺地只托起对应活动，路段止于入口。留出横穿口和自然地表。球场连同缓冲必须在同一块平地。成对器材互相正对，旋转用 Math.atan2(对面x-自己x,对面z-自己z)。比赛参与者和器材在场内，配套在场外。`;
+室外普通落地一律 position:[x,z]，默认半米台地上 [x,0,z] 也会贴地。地块与路在入口接合，支路与主路宽度有别。由活动确定树荫与开阔地的位置，兼顾场心和周边。围墙已自动生成，勿再用外围组件作内场隔墙。先定各处活动的实际前沿与所需纵深，选择能看懂主要活动的入场视角。从人要去哪里推导路线，面向街道的设施和道路用同一组坐标与方向计算。铺地只托起对应活动，路段止于入口。留出横穿口和自然地表。球场连同缓冲必须在同一块平地。成对器材互相正对，旋转用 Math.atan2(对面x-自己x,对面z-自己z)。比赛参与者和器材在场内，配套在场外。`;
 const waterside = `需要水域时用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于海湾、河口以外的片状水域以及延伸到边界的海面，边线贴场地边即可，河用 type:"river" 加 width 和一条不闭合的中心线。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。临水区域也要有不同尺度的水上生命或浮具，在水域内部用 api.place({assetId,position:[x,z],contact:"float",waterId:"已建水域id"})。`;
 const reliefGuide = `凹地仅用于适合滑行或起伏的区域，独立避开球场。先于水和放物调用 api.relief({baseY:0.5,forms:[{kind:"bowl",center:[x,z],size:[宽,深],y:-2.6}]}) 直接塑造连续碗池，留出整个滑行面。`;
 
@@ -123,12 +123,14 @@ export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string,
   const sculpt=/滑板|碗池|越野|坡地|山地|地形|滑雪|高差|洼地|起伏|skate|bowl/i.test(topic);
   let landGuide=outdoor;
   if(enhanced) {
-    const site=grounds+(sculpt?reliefGuide:'')+(water?waterside:'');
-    landGuide=outdoor.replace(/api.water.*?中心线。/,'')+site;
+    const site='可以用 api.spawn([脚下x,z],[想看到的x,z]) 从选定站位看向活动，也可以传朝向度数（零度向北，负90度向东）。'+grounds+(sculpt?reliefGuide:'')+(water?waterside:'');
+    landGuide=outdoor.replace(/api.water.*?中心线。/,'').replace('api.spawn([x,z],yaw度数) 设置出生点。','')+site;
   }
   return {
     studioTools:enhanced,
-    plan:questions+(arm==='C'?sketch:enhanced?guided:''),
+    plan:questions+(arm==='C'?sketch:enhanced?guided+(map.sceneMode==='indoor'?
+      '白天和晚上谁需要看清什么，光从哪里进来？由此判断是否需要顶光、顶面的形态和尺度。':
+      '走向最远的一处活动时，途中还会经过谁的地盘，那里的使用者为什么在这里？以场地的真实纵深和活动间的联系组织设施与自然物。') :''),
     layout(brief,catalog) {
       const info=[prompt,'场地宽高深 '+size.join(' × ')+' 米', '策划交接',brief];
       if (arm==='C') {
@@ -136,7 +138,8 @@ export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string,
         capture(drawing);
         info.push('本地计算的白盒，按实物调整。体块与折线仍需你用场景程序落实。',JSON.stringify(drawing));
       }
-      return [[build+(enhanced?arrange:''),map.sceneMode==='indoor'?roomGuide+(enhanced?interiors:'')+'\n'+roomLookBrief(map.seed):landGuide,
+      const program=enhanced?build.replace('让同一条空间规律管住多种活动。',''):build;
+      return [[program+(enhanced?arrange:''),map.sceneMode==='indoor'?roomGuide+(enhanced?interiors:'')+'\n'+roomLookBrief(map.seed):landGuide,
         '库存行依次为款式ID、名称、宽、高、深、分类与标签。',catalog].join('\n'),info.join('\n')];
     }
   };

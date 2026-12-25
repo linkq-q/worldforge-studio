@@ -77,6 +77,7 @@ import { alignDraftShelves, normalizeDraftReference, normalizeDraftRoleCalls } f
 import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { addRoofLight, type RoofDesign } from '../shared/roomRoof';
+import { MAX_RAMP_DEGREES } from './sceneFloorPlan';
 import { roofBays, floorRug, atriumFloors, tierConflict, upperOverlap, upperPoint } from './sceneStudyTools';
 import { manduckAccess, flightBrief, noStairs } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
@@ -429,7 +430,6 @@ interface RampInput {
 }
 
 /** Walk surface angle the solver keeps ramps under; play collision walks up to 30 degrees. */
-const MAX_RAMP_DEGREES = 28;
 
 interface PlaceBetweenInput {
   assetId?: string | null;
@@ -3661,9 +3661,14 @@ function executeMapCodePlanInternal(
       });
       return id;
     },
-    spawn(pointValue: Point2, yawDegrees = 0): void {
+    spawn(pointValue: Point2, facing: number|Point2 = 0): void {
       record('spawn');
-      spawnRequest = { point: point2(pointValue), yaw: finite(yawDegrees) * Math.PI / 180 };
+      const point=point2(pointValue);
+      if(Array.isArray(facing)){
+        const [x,z]=point2(facing);
+        const dx=point[0]-x,dz=point[1]-z;
+        spawnRequest={point,yaw:dx || dz ? Math.atan2(dx,dz) : 0};
+      }else spawnRequest={point,yaw:finite(facing)*Math.PI/180};
     },
     renderSuggestion(text: string): void {
       record('renderSuggestion');
@@ -5542,8 +5547,7 @@ function executeMapCodePlanInternal(
     tiers(input:Parameters<typeof atriumFloors>[1]) {
       record('tiers');
       if(fittedDecks.size || noStairs(draftIntent))return [];
-      const ground=floorReservations(undefined,undefined,true).occupied
-        .filter(p=>p.ceiling===undefined || p.ceiling<indoorRoom.position[1]+2.1);
+      const ground=floorReservations(undefined,undefined,true).occupied;
       const floors=atriumFloors({...indoorRoom,openings:roomOpenings},input,ground);
       if(!floors.length)reportIssue({key:'tiers-fit',code:'code.geometry-unresolved',
         message:'楼板未连通或缺少楼梯净空，未建造。可调整楼面后在脚本中再次调用。',repaired:false});
