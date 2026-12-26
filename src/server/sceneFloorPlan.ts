@@ -177,7 +177,12 @@ function connect(lower:Rect[],upper:Rect[],shell:Rect,y:number,rise:number,block
               return b.left<=Math.min(end,across)+.2 && b.right>=Math.max(end,across)-.2 &&
                 b.back<=t-1.5 && b.front>=t+1.5;
             });
-            const cost=(overEdge?150:0)+(trim?100:0)+inset+Math.min(t-low,high-t)*.12+
+            // Where two flights fit equally well, keep the room's central
+            // sightline clear. Never trade a legal landing for this preference.
+            const clearance=Math.min(t-room.back,room.front-t);
+            const crossesCentre=Math.min(x,foot)<(room.left+room.right)/2 && Math.max(x,foot)>(room.left+room.right)/2;
+            const view=crossesCentre && depth(room)<=24 ? Math.max(0,clearance-2)*.35 : 0;
+            const cost=view+(overEdge?150:0)+(trim?100:0)+inset+Math.min(t-low,high-t)*.12+
               (Math.abs(x)+Math.abs(foot)+Math.abs(t))*.004;
             const apron=axes({name:'',left:Math.min(foot-sign*2,foot+sign*5.6),
               right:Math.max(foot-sign*2,foot+sign*5.6),back:t-1.9,front:t+1.9},swap);

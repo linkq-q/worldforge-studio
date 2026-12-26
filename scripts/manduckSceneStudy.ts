@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { needsBays } from '../src/server/manduckSelection';
 import { ribbonWindows } from '../src/server/manduckRibbonWindows';
 import type { EditableMap, MapAsset } from '../src/shared/map';
 import type { MapCodePlannerOptions } from '../src/server/mapCodePlanner';
@@ -68,27 +71,57 @@ const outdoor = `室外围墙自动生成，留出边距。api.spawn([x,z],yaw�
 
 // Choose the empty shell before either call. Existing constructions and
 // explicit dimensions are preserved, and both designers see the same height.
-export function prepareStudyRoom(map:EditableMap, prompt:string):EditableMap {
+export function prepareStudyRoom(map:EditableMap, prompt:string, footprint?:[number,number]):EditableMap {
   if(!map.room || map.objects.length || map.room.openings.length || /(?:层高|高[度约]?\s*\d+\s*[米m])/.test(prompt))return map;
+  if(!footprint && /小型|迷你|街角小|袖珍|小店|小馆|小厅/.test(prompt) && !/大型|巨型|宏大|开阔/.test(prompt))
+    footprint=[Math.min(28,map.room.size[0]),Math.min(18,map.room.size[2])];
   const height=/(三|3)\s*(层|楼)/.test(prompt)?21.6:/(两|二|2)\s*(层|楼)/.test(prompt)?14.4:0;
-  if(height<=map.room.size[1])return map;
+  // A creator can choose a smaller empty site. A sized or occupied
+  // building already has a brief; never resize it to match its category.
+  const fit=footprint && !/(宽|进深|长|深度)\s*\d+|\d+\s*(?:米|m)?\s*[x×*]\s*\d+/i.test(prompt) &&
+    !map.room.cuts?.length && !map.guides.length && !map.paintStrokes.length &&
+    map.room.position.every(n=>n===0) && footprint.every((n,i)=>Number.isFinite(n) && n>=12 && n<=map.room!.size[2*i]);
+  if(!fit && height<=map.room.size[1])return map;
   const next=structuredClone(map);
   next.box.size[1]=Math.max(height,next.box.size[1]);
-  next.room!.size[1]=height;
+  next.room!.size[1]=Math.max(height,next.room!.size[1]);
+  if(fit && footprint) {
+    if(!height && !/挑高|复式|夹层|回廊|楼上|多层|楼梯|楼台|中庭|空中/.test(prompt))
+      next.box.size[1]=next.room!.size[1]=Math.min(next.room!.size[1],Math.max(7.2,Math.min(9,footprint[1]*.42)));
+    next.box.size[0]=next.room!.size[0]=footprint[0];
+    next.box.size[2]=next.room!.size[2]=footprint[1];
+  }
   return next;
 }
 
 // Keep mechanisms and inventory distinct. Raw inventory is also needed for
 // replays. Expose only relevant, standalone candidates to the layout author.
+// Shortlist components, never the archived buildings, placements or scripts.
+let parts:MapAsset[]|undefined;
+export function studyParts(brief:string) {
+  parts??=JSON.parse(gunzipSync(readFileSync(new URL('../assets/manduck/study-parts.json.gz',import.meta.url))).toString('utf8')) as MapAsset[];
+  const stone=/石|古典|宫殿|古堡|竞技场|斗兽场|城堡|欧式|西式|神庙|遗址|拱廊|罗马/.test(brief);
+  const east=/中式|宫城|古风|园林|皇家|国风|城门|宫墙|城楼|古城|楼阁|寺庙|古镇|水乡|楼台|飞檐/.test(brief);
+  return parts.filter(a=>{
+    if(a.tags?.includes('heritage-east'))return east;
+    if(a.tags?.includes('heritage-stone'))return stone && (!east || /西式|罗马/.test(brief));
+    if(/跑|队|举牌/.test(a.name))return /赛|队|运动|体育|训练|跑|球场|看台/.test(brief);
+    if(/餐/.test(a.name))return /食|餐|吃|咖啡/.test(brief);
+    if(/园丁/.test(a.name))return /公园|园林|花|植物|农/.test(brief);
+    return true;
+  }).map(a=>({...a,createdAt:0,updatedAt:0,prompt:a.name}));
+}
 export function studyStock(assets:MapAsset[],indoor:boolean,brief:string):MapAsset[]{
   const result=new Map<string,MapAsset>();
-  for(const asset of [...(indoor?ribbonWindows():[]),...assets]){
+  for(const asset of [...(indoor?ribbonWindows():studyParts(brief)),...assets]){
     const tags=asset.tags??[];
     const name=asset.name;
+    if(!indoor && !brief.includes(name) && /毛巾车|贯通冲洗|泳圈|救生岗|遮阳伞组|浴巾篮|沙滩伞|浅海浮标/.test(name) &&
+      !/海|水上|水边|泳|沙滩|救生|浴|浮|漂|戏水|码头|河|岸|湖|溪|池塘|港湾|漂流|beach|water/i.test(brief))continue;
     if(tags.includes('exterior') && tags.includes('door') && !indoor)continue;
     if(/外围栏|外围护墙|环场围栏/.test(name) && !brief.includes(name))continue;
     const purpose=name.match(/篮球|羽毛球|排球|足球|滑板|冰球|网球|棒球|保龄球|晾衣|晾晒|鞋柜|衣帽|洗衣|种植|畜牧/);
-    if(purpose && !brief.includes(purpose[0]) && !/综合运动|多种球类|各类球场/.test(brief))continue;
+    if(purpose && !(/百货|试穿|衣服/.test(brief) && purpose[0]==="衣帽") && !brief.includes(purpose[0]) && !/综合运动|多种球类|各类球场/.test(brief))continue;
     const heads=(asset.modelJson as {nodes?:{id?:string}[]})?.nodes;
     const wearable=Array.isArray(heads) && heads.some(n=>/^head(_[0-9]+)?$/i.test(n.id??'')) &&
       /鸭|队员|团员|学生|游客|客人/.test(name) && !tags.some(t=>t==='no-carry'||t==='carry-head');
@@ -98,9 +131,9 @@ export function studyStock(assets:MapAsset[],indoor:boolean,brief:string):MapAss
 }
 
 const guided = `
-库存只是节选。设计一个正在使用的地方，写清谁正在做什么，哪些实物的相对位置能让人一眼认出这件事。明确区分“有活动需要腾出空间”和“只供通行”。前者要让动作或参与者可见，后者留得出横穿和搜查的路。走过每处重要空间，想象靠近时能混入什么，另一个人能从哪侧看见并找到他。固定设备按操作和归还方式组织，移动物与自然生长可以有变化。建筑轮廓与每层的高度、面积和朝向由视线、用途和委托推导。`;
+库存只是节选。设计一个正在使用的地方，写清谁正在做什么，哪些实物的相对位置能让人一眼认出这件事。明确区分“有活动需要腾出空间”和“只供通行”。前者要让动作或参与者可见，后者留得出横穿和搜查的路。走过每处重要空间，想象靠近时能混入什么，另一个人能从哪侧看见并找到他。固定设备按操作和归还方式组织，移动物与自然生长可以有变化。先判断同时发生多少不同的事，多少人围绕它们。上楼之后体验发生什么变化，值得专程跑上去吗？按实际所需的开间设计楼面，活动只用一角就做一角。让一次事件中不同角色的处境留下可以辨认的痕迹。`;
 const arrange = `
-先落实委托的主体和每项核心活动，沿用策划里人和实物的位置关系。优先为活动本身写可调用的函数，落地后再让通行和陪衬适应它。路线和空地本身不能表现正在发生的活动。用已成功放下的实例作依据，必要物件放不下就在同一活动空间换一个可用位置。主件没放成时，同伴仍可独立开展什么活动？避免一个落位失败导致整层退出。每层也要看得出用途。用实际服务人数与操作方式估算设施数量。高辨识度的独立物，重复时要能说出每一件为何在这里。成排设施按同时发生的活动定组数，先给最有意义的几组配上不同使用痕迹和可混入的空档。剩余空间如何服务另一种动作，和前一组有什么联系？哪些活动彼此需要看见、来往或共享东西，哪些需要隔开？用可辨认的大小轮廓和视线纵深表现它们。以 api.spawn([脚下x,z],[想看到的x,z]) 选地面首视点，确认视线能穿过已有设施。局部秩序服从各自用途，交接处用共享活动衔接。站在实际使用者的位置看，给8人留出看清场面、穿行和折返的空间。自写布置函数优先，compose 适合规则中型设施，返回为空就用实测尺寸直接摆必要主体。小座位、参与者、悬挂展品优先用 place。物件尺寸是米，dimensions 三轴同比变化。成群展示需要不同体量和轮廓时，主动在库里找到多种独立中件，错开剪影，别用一堆微小复制品代替。固定物服从所在空间的方位和操作面。可移动物按刚才发生的事留下痕迹，自然物随生长条件形成疏密。只放能说出用途的组合，建筑构件应有实体归属。成组设施之间留出至少1.5米的横穿口，给变身留自然空位。小物在目录写 carry-top/seat/inside/under/head 的承载位用 nest，批量用同一款式ID作host，提供几个尺寸合适的备选，本地按组留空。脚本辅助函数建议解构命名参数，避免资产ID与坐标错位。款式ID从目录完整照抄。球类场地会按球网或正对的一对球门/篮架自动画线，球网横跨短边，以其中心和朝向留出整场，球门或篮架本地 +Z 对着场中央。`;
+先落实委托的主体和每项核心活动，沿用策划里人和实物的位置关系。优先为活动本身写可调用的函数，落地后再让通行和陪衬适应它。路线和空地本身不能表现正在发生的活动。用已成功放下的实例作依据，必要物件放不下就在同一活动空间换一个可用位置。主件没放成时，同伴仍可独立开展什么活动？避免一个落位失败导致整层退出。每层也要看得出用途。用实际服务人数与操作方式估算设施数量。高辨识度的独立物，重复时要能说出每一件为何在这里。先布每处活动的关键道具、使用者和配套组，再按实际同时使用人数定组数。按可容纳人数计算坐席，一件多人连座已经能坐几个人。让不同组处在不同使用阶段，给玩家留空位。用楼面尺寸检验是否放得下，别用长度反推要摆多少组。哪些活动彼此需要看见、来往或共享东西，哪些需要隔开？用可辨认的大小轮廓和视线纵深表现它们。以 api.spawn([脚下x,z],[想看到的x,z]) 选地面首视点，确认视线能穿过已有设施。局部秩序服从各自用途，交接处用共享活动衔接。站在实际使用者的位置看，给8人留出看清场面、穿行和折返的空间。自写布置函数优先，compose 适合规则中型设施，返回为空就用实测尺寸直接摆必要主体。小座位、参与者、悬挂展品优先用 place。普通家具尺寸用米，调整外形注意保持比例。成群展示需要不同体量和轮廓时，主动在库里找到多种独立中件，错开剪影，别用一堆微小复制品代替。固定物服从所在空间的方位和操作面。可移动物按刚才发生的事留下痕迹，自然物随生长条件形成疏密。只放能说出用途的组合，建筑构件应有实体归属。以转过之后的世界占地决定排距，旋转90度时宽深交换。成组设施之间留出至少1.5米的横穿口，给变身留自然空位。小物在目录写 carry-top/seat/inside/under/head 的承载位用 nest，批量用同一款式ID作host，提供几个尺寸合适的备选，本地按组留空。脚本辅助函数建议解构命名参数，避免资产ID与坐标错位。款式ID从目录完整照抄。球类场地会按球网或正对的一对球门/篮架自动画线，球网横跨短边，以其中心和朝向留出整场，球门或篮架本地 +Z 对着场中央。`;
 const interiors = `
 从下面选一套墙面地板呼应主要家具的材质和光色，控制大面积底色。真实采光窗会自动装框，门窗合计不超过32个，开口不可交叠。墙挂要用 wall-mounted。用 api.rug([中心X,中心Z,宽,深],"amber"或"pine"或"red"或"compass") 在一楼铺地毯，返回成功与否。用一两块建立主次。根据用途选择，围坐、听讲、休息和阅读区可以铺足以托住一组座席的大毯，主通道可用长毯，比赛场与湿区保留原地面。
 需要多层时，自行用局部函数设计楼板的实际轮廓。先调用 const floors=api.tiers({plan:[二楼板组,三楼板组]})，两层则只传二楼板组。每层板组是矩形数组，每片为 [全楼唯一名称,x0,z0,x1,z1]，用平面两对角世界坐标，名字可按用途取。楼板轮廓和各层之间的关系自行决定，按实际用途给足面积。需要斜向视线或转身处切角时可在 tiers 传 bevels:{板名:切角米数}，只削临空角，不动接缝和梯口。相接的片共享至少2米的边。分离的板组分别需要落梯空间。默认每段上升约7米，供人长时间活动的空间优先留足约6至7米。楼板下和挑空一侧都要容得下灯具和仰视，不必把高度都留给屋顶。空间不受限时优先用默认值。需要不同净高时各段层高可以不同，在 tiers 参数内传 rises:[逐段上升米数]，每段4至8米，最上层到顶至少留4.5米。程序自找梯位并装护栏，梯长约为上升高度的两倍，宽3米。给楼梯起步、转身、观察都留空间。
@@ -110,26 +143,31 @@ const interiors = `
 api.roof({shape:"classic"平窗 | "dome"穹顶 | "octagon"八角 | "vault"筒拱,center:[x,z],size:[宽,深],angle:平面旋转度数,rise:起拱米数0至6})，可用 {shape:"polygon",points:[[x,z],...],rise:2} 画凸多边形。开口完全在室内且互不重叠，返回成功与否。通透建筑优先用库存里的可拼曲顶 api.roof({shape:"assembly",assetId:拱顶建筑件ID})，程序按真实尺寸拼完整屋面，自动取消盒盖，勿重复摆架。已有自搭屋面用 {shape:"open"}，没有合适构件才用 {shape:"glass",rise:4} 做整片弧形玻璃顶。立面用连续长窗，门窗不可重叠。`;
 const grounds = `
 室外普通落地一律 position:[x,z]，默认半米台地上 [x,0,z] 也会贴地。地块与路在入口接合，支路与主路宽度有别。把自然物当成有用途的空间元素，和使用它们的活动一起布置。围墙已自动生成，勿再用外围组件作内场隔墙。先定各处活动的实际前沿与所需纵深，选择能看懂主要活动的入场视角。从人要去哪里推导路线，面向街道的设施和道路用同一组坐标与方向计算。铺地只托起对应活动，路段止于入口。留出横穿口和自然地表。球场连同缓冲必须在同一块平地。成对器材互相正对，旋转用 Math.atan2(对面x-自己x,对面z-自己z)。比赛参与者和器材在场内，配套在场外。`;
-const waterside = `需要水域时用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于海湾、河口以外的片状水域以及延伸到边界的海面，边线贴场地边即可，河用 type:"river" 加 width 和一条不闭合的中心线。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。在可接近的水面组织有遮挡、有缝隙的活动，让变身后的人能混入相似物。玩家在水底走，从岸上往下看，水下哪里真能遮住身形，怎样从岸边进去再出来？沿着能进出的水下空间安排大小参照物和留给玩家的空档。结合不同尺度的水上生命或浮具，在水域内部不同岸段留出能变成同伴的空隙。鱼类 position:[x,z] 在可见底面上方，选 float 时分布在不同水深。浮具停在水面，用 api.place({assetId,position:[x,z],contact:"float",waterId:"已建水域id"})。`;
-const reliefGuide = `凹地仅用于适合滑行或起伏的区域，独立避开球场。先于水和放物调用 api.relief({baseY:0.5,forms:[{kind:"bowl",center:[x,z],size:[宽,深],profile:"bank"}]}) 塑造连续碗池。让程序按尺度计算落差，仅在用户指定标高时传 y。让人能从池外看清内壁，保持完整滑行面。`;
+const waterside = `需要水域时用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于海湾、河口以外的片状水域以及延伸到边界的海面，边线贴场地边即可，河用 type:"river" 加 width 和一条不闭合的中心线。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。在可接近的水面组织有遮挡、有缝隙的活动，让变身后的人能混入相似物。玩家在水底走，从岸上往下看，水下哪里真能遮住身形，怎样从岸边进去再出来？沿着能进出的水下空间安排大小参照物和留给玩家的空档。开挖后用 api.shore(水域ID) 实测片状水岸，返回沿岸站点数组。每站 land、edge、wade、deep 均为[x,z]，依次是陆侧、岸线、约1米水深、较深水域，depth 是深处水深。access 为真表示该段保留上下岸通道。其余站点的 wade 适合能让玩家站在水底变身混入的浮物，深处配鱼和远景。用错层的水底和水面物体区分浅滩与深水。结合不同尺度的水上生命或浮具，在水域内部不同岸段留出能变成同伴的空隙。鱼类 position:[x,z] 在可见底面上方，选 float 时分布在不同水深。浮具停在水面，用 api.place({assetId,position:[x,z],contact:"float",waterId:"已建水域id"})。`;
+const reliefGuide = `凹地仅用于适合滑行或起伏的区域，独立避开球场。先于水和放物调用 api.relief({baseY:0.5,forms:[{kind:"bowl",center:[x,z],size:[宽,深],profile:"bank"}]}) 塑造连续碗池。让程序按尺度计算落差，仅在用户指定标高时传 y。用充足的长轴长度换取落差，两端保留走出池子的宽口。让人能从池外看清内壁，保持完整滑行面。`;
 
 export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string, capture:(v:Sketch)=>void): Study {
   if (arm==='A') return {};
   const size=map.room?.size ?? map.box.size;
   const enhanced=arm==='D';
   const roomGuide=enhanced || /(?:[23二三两]层|[23二三]楼)/.test(prompt) ? indoor.replace('主题单层。','') : indoor;
+  const oneStorey=enhanced && size[1]<10;
+  const roomTools=oneStorey ? interiors.replace(/需要多层时[^\n]*/,'本场地按单层安排，保留窗前视线。') : interiors;
   const topic=prompt.split('本次库存')[0];
   const water=/水上|泳|海|岸|河|溪|湖|池塘|水域|水边|桥|沙滩|码头|湿地|滨水|水鸟|江畔|水乡|池边|港湾|water|river|lake|beach/i.test(topic);
   const sculpt=/滑板|碗池|越野|坡地|山地|地形|滑雪|高差|洼地|起伏|skate|bowl/i.test(topic);
   let landGuide=outdoor;
   if(enhanced) {
-    const site=grounds+(sculpt?reliefGuide:'')+(water?waterside:'');
+    const athletic=/田径|运动场|接力|跑步|跑道|运动会|校运会|慢跑|夜跑|running track/i.test(topic);
+    const assemble=needsBays(topic);
+    const drawing='同一条折线或曲线能同时控制铺色、建筑和活动。path={points:[[x,z],...],closed:true或false,curve:"polyline"或"catmull-rom"}，已有道路或跑道直接用 path={routeId:路线ID}。api.stripe({...path,id:"唯一名",width:米,color:"#ad5334",edge:"#fff2c2",dash:米}) 只画地面色带，边线和虚线可省，后画的覆盖前面的。适合场地界线、步道镶边、导视、装饰图案。api.spans({...path,step:建议每跨米数}) 返回连续段数组，每段 {a,b,x,z,width,rotationY,normal:[nx,nz]}，a、b 为端点，x,z 为跨中，width 是精确弦长，rotationY 让构件的宽沿路径，normal 是正面方向。需要拼实墙时可加 depth:构件进深，width 会包含外转角补量。直线逐边均分保留拐角，曲线按弧长，也可传 count 指定总跨数。可用来布置连续墙、成排行进的人、沿途设施或分段留口。';
+    const site=grounds+drawing+(assemble?'大建筑可以自己写函数按跨度拼接库存中 role-structure 的开间。先推导共同的基线、层高、转角和通行空洞。对每段以端点中点放一跨，本地宽沿 X，旋转 -Math.atan2(dz,dx)，弯曲立面用弦长。测量一个标准开间，再用 api.spans 沿真实轮廓放样。先确定内外层之间哪里供人绕行，按实际厚度留出可连续通行的空间，柱子所在的墙线不能兼作纵向通廊。先把建筑做完整，再做附属活动。重复构件可以大量复用。可拼装的结构件 dimensions:[段.width+拼缝余量,本层高,进深] 按三轴精确设置。承重墙、带平顶的拱廊可分层叠搭，花园独立拱门的肩部是空的，只能单放。同一立面的正面朝向一致，转弯处让外缘也相接。以上一层实心承托面接下一层，考虑檐口、转角、内外侧的纵深关系。看台若高出地面必须有实体承托。入口和廊下可通行。登台石阶和看台阶梯用于连接不同高度，+Z 为低端、-Z 是高端，dimensions:[净宽,高差,水平进深]，水平进深至少是高差的 1.9 倍，真实落脚平台应贴齐梯顶。再布置建筑内外的人与事件。':'')+(athletic?'田径跑道用 const loop=api.track({id:"loop",center:[x,z],size:[外宽,外深],lanes:4,laneWidth:1.2,color:"red"或"blue"}) 自动绘制闭合弯道、白色分道线与终点。返回 {id,inner:[净宽,净深],points,width,center}，越出场地返回 null。以 points 取样安排跑者，以 inner 定内场。非标准路线可用 api.route({id,points,width,curve:"catmull-rom",closed:true,surface:"track",lanes:2})。':'')+(sculpt?reliefGuide:'')+(water?waterside:'');
     landGuide=outdoor.replace(/api.water.*?中心线。/,'').replace('api.spawn([x,z],yaw度数) 设置出生点。','')+site;
   }
   return {
     studioTools:enhanced,
-    plan:questions+(arm==='C'?sketch:enhanced?guided+(map.sceneMode==='indoor'?
-      '写出入场那一眼最想让玩家看清的东西。按平面和剖面一起想象：每层哪里值得停留，能与哪里互相看见？外轮廓和净高如何配合这些视线和活动？光源的方向、形状和影子怎样引导这一眼？':
+    plan:questions+(enhanced && !map.room && needsBays(topic)?'大型建筑作为完整空间来设计。想象从远处走到内部，建筑截面如何由基座、承重、层间、开口和顶部组成，沿哪条轮廓延续，哪里中断？人进入建筑后又能穿行到哪里？目录里的小构件可多次拼装。':'')+(arm==='C'?sketch:enhanced?guided+(map.sceneMode==='indoor'?
+      (oneStorey?'单层小场地。':'')+'写出入场那一眼最想让玩家看清的东西。按平面和剖面一起想象：每层哪里值得停留，能与哪里互相看见？外轮廓和净高如何配合这些视线和活动？光源的方向、形状和影子怎样引导这一眼？':
       '从入口到最远的一项活动，怎样让人在途中停留，产生下一处想去的地方？从场地中心回望，哪里有遮挡、哪里能看得远？') :''),
     layout(brief,catalog) {
       const info=[prompt,'场地宽高深 '+size.join(' × ')+' 米', '策划交接',brief];
@@ -139,7 +177,7 @@ export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string,
         info.push('本地计算的白盒，按实物调整。体块与折线仍需你用场景程序落实。',JSON.stringify(drawing));
       }
       const program=enhanced?build.replace('让同一条空间规律管住多种活动。',''):build;
-      return [[program+(enhanced?arrange:''),map.sceneMode==='indoor'?roomGuide+(enhanced?interiors:'')+'\n'+roomLookBrief(map.seed):landGuide,
+      return [[program+(enhanced?arrange:''),map.sceneMode==='indoor'?roomGuide+(enhanced?roomTools:'')+'\n'+roomLookBrief(map.seed):landGuide,
         '库存行依次为款式ID、名称、宽、高、深、分类与标签。',catalog].join('\n'),info.join('\n')];
     }
   };

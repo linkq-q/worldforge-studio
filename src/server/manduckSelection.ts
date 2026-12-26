@@ -270,3 +270,22 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
   }
   return [...incoming, ...selected];
 }
+
+// Reserve complete building bays separately from freestanding furniture.
+// Short panels are easy to lose when a description only names the whole building.
+export const needsBays=(text:string)=>/建筑|竞技场|斗兽场|宫城|殿堂|门楼|墙|柱|廊|拱|庭院|园林|楼阁|城堡|宫殿|街道|巷|寺庙|亭|楼宇|立面|城门|围合|古城|遗址|colonnade|arcade|courtyard|castle/i.test(text);
+export function studyInventory(assets:readonly MapAsset[],indoor:boolean,intent:string) {
+  const choices=selectSceneAssets(assets,indoor,intent);
+  const assembly=!indoor && needsBays(intent);
+  const extra=assets.filter(a=>{
+    if(!sceneEntry(a) || a.libraryMetadata?.enabled===false || a.libraryMetadata?.analysisStatus==='pending')return false;
+    const tags=a.tags??[];
+    if(!indoor && /运输|搬运|推车|运货|车队|战车|车轮|拉车/.test(intent) && tags.includes('cart') && !tags.includes('cleaning'))return true;
+    if(assembly && exterior(a) && tags.includes('role-structure') && !tags.includes('door'))
+      return tags.some(t=>['wall','garden','arch','bridge','column','passage','corridor','covered-walk','roof','entrance'].includes(t));
+    // Multi-use buildings must still have props for their secondary activities.
+    if(!indoor || !/百货|服装|换装|穿搭|试衣|试穿|衣服/.test(intent))return false;
+    return /挂衣|试衣|折衣|模特|衣帽|鞋架|衣架|衣柜|换衣/.test(a.name) && !/晾衣|救生|洗衣/.test(a.name);
+  });
+  return [...new Map([...extra,...choices].map(a=>[a.id,a])).values()];
+}

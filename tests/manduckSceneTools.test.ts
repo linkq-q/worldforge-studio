@@ -1,7 +1,7 @@
 import { roomContainsPoint } from '../src/shared/roomOutline';
 import { playingCourts } from '../src/shared/playingCourts';
 import { expect, it, vi } from 'vitest';
-import { sceneStudy } from '../scripts/manduckSceneStudy';
+import { prepareStudyRoom, sceneStudy, studyParts } from '../scripts/manduckSceneStudy';
 import { applyMapOperations } from '../src/shared/mapOperations';
 import { createEmptyMap } from '../src/shared/map';
 import { manduckSceneLibrary } from '../src/server/manduckLibrary';
@@ -14,6 +14,7 @@ const room = () => createEmptyMap('活动厅','study',[60,13.5,28.32],'voxel','i
 async function build(prompt:string, source:string, map=room()){
   const stock=manduckSceneLibrary().filter(a=>/^asset-(?:1e3e0671|a08bdadc|8417cc98|a6355cc0|226a9cbd|77003d7e)-/.test(a.id) ||
     a.tags?.some(t=>t.startsWith('slot:')));
+  if(!map.room)stock.push(...studyParts(prompt));
   const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('门厅和活动区透过书架相连').mockResolvedValueOnce(source);
   try{
     const s=await generateMapCodeSuggestion(prompt,map,stock,{gameplayProfile:'manduck',scope:'scene',
@@ -533,3 +534,74 @@ it('keeps terrain-bound swimmers in water above both game and terrace beds, resp
   expect(byX(10)).toBeCloseTo(-2.5);
   expect(byX(25)).toBeCloseTo(.5);
 },20000);
+
+it('passes a compact fresh footprint to both authors without rewriting fixed rooms or terrain',()=>{
+  const initial=room();
+  const small=prepareStudyRoom(initial,'两层阅览室',[30,20]);
+  expect(small.room!.size).toEqual([30,14.4,20]);
+  expect(small.box.size).toEqual(small.room!.size);
+  expect(sceneStudy('D',small,'两层阅览室',vi.fn()).layout!('','')[1]).toContain('30 × 14.4 × 20');
+  expect(initial.room!.size[0]).toBe(60);
+  expect(prepareStudyRoom({...initial,objects:[{} as never]},'三层楼',[30,20]).box.size).toEqual(initial.box.size);
+  expect(prepareStudyRoom(initial,'两层，宽60米，进深28米',[30,20]).room!.size[0]).toBe(60);
+});
+it('persists a closed running track and keeps a custom practice strip independently editable',async()=>{
+  const out=await build('校运会跑道',`function plan(api){
+    const lane=api.track({id:"dash",center:[2,-1],size:[48,32],lanes:4});
+    api.route({id:"test",points:[[-10,-25],[10,-25]],width:3,surface:"track",lanes:3});
+    api.place({assetId:"@8417cc98",position:lane.center});
+  }`,createEmptyMap('赛场','run',[60,16,60]));
+  const guide=out.guides.find(g=>g.id==='dash')!;
+  expect(guide.closed).toBe(true);
+  expect(guide.tags).toContain('running-4');
+  expect(guide.width).toBeCloseTo(4.8);
+  expect(Math.max(...guide.points.map(p=>p[0]))+guide.width/2).toBeCloseTo(26);
+  expect(out.guides.find(g=>g.id==='test')?.tags).toContain('running-3');
+  expect(out.objects.some(o=>o.transform.position[0]===2 && o.transform.position[2]===-1)).toBe(true);
+},20000);
+
+it('keeps a compact single activity low and respects a requested upper floor',()=>{
+  const site=prepareStudyRoom(room(),'小店',[22,16]);
+  expect(site.room!.size[1]).toBeGreaterThanOrEqual(7);
+  expect(site.room!.size[1]).toBeLessThan(10);
+  expect(sceneStudy('D',site,'小店',vi.fn()).layout!('','')[0]).not.toContain('api.tiers(');
+  expect(prepareStudyRoom(room(),'挑高展厅',[22,16]).room!.size[1]).toBe(13.5);
+  expect(prepareStudyRoom(room(),'两层小店',[22,16]).room!.size[1]).toBe(14.4);
+});
+it('scales riding banks to their clear run and keeps the escape on both ends',async()=>{
+  const source=`function plan(api){
+    api.relief({baseY:2.5,forms:[{kind:"bowl",center:[0,0],size:[28,20],profile:"bank",y:.5}]});
+    for(const x of [-14,14])api.place({assetId:"@8417cc98",position:[x,0]});
+    api.place({assetId:"@8417cc98",position:[21,15]});
+  }`;
+  const fresh=()=>createEmptyMap('滑板运动','wheels',[60,16,60]);
+  const out=await build('滑板公园',source,fresh());
+  expect(Math.min(...out.terrain.heights)).toBeCloseTo(-1.5,1);
+  expect(out.objects.filter(o=>Math.abs(o.transform.position[2])<1)).toHaveLength(0);
+  const custom=await build('滑板公园，碗池深2米',source,fresh());
+  expect(Math.min(...custom.terrain.heights)).toBeCloseTo(.5,1);
+},30000);
+
+it('shares a bent line between structural bays and surface art without marking the bays as roads',async()=>{
+  const m=await build('弯折长廊',`function plan(api){
+    const id=api.stripe({id:'border',points:[[-9,-6],[3,-6],[3,2]],color:'#294069',edge:'#fed123',width:2,dash:1.2});
+    for(const f of api.spans({routeId:id,step:4}))api.place({assetId:'@8417cc98',position:[f.x,f.z],rotationY:f.rotationY});
+  }`,createEmptyMap('长廊','walk',[60,16,60]));
+  expect(m.guides.find(x=>x.id==='border')?.tags).toEqual(['ink-294069','edge-fed123','dash-120']);
+  const points=m.objects.filter(o=>o.assetId?.includes('8417cc98')).map(o=>o.transform.position);
+  expect(points).toHaveLength(5);
+  [[-7,-6],[-3,-6],[1,-6],[3,-4],[3,0]].forEach(([x,z],i)=>{
+    expect(points[i][0]).toBeCloseTo(x);
+    expect(points[i][2]).toBeCloseTo(z);
+  });
+},30000);
+
+it('uses the walking surface between outdoor landings instead of scaling a blocked stair model',async()=>{
+  const out=await build('古城门楼',`function plan(api){
+    api.place({assetId:'@d7f892c6',position:[0,0],dimensions:[3,2.4,5.8]});
+  }`,createEmptyMap('旧城','stairs',[60,16,60]));
+  const stair=out.objects.find(o=>o.foundation?.top==='steps')!;
+  expect(stair.foundation!.walkSurface).toBe('continuous');
+  expect(stair.foundation!.slope*stair.foundation!.depth).toBeCloseTo(2.4);
+  expect(Math.cos(stair.transform.rotation[1])).toBeCloseTo(-1);
+},30000);
