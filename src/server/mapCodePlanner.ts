@@ -1,3 +1,5 @@
+import { shoreStations, crossesAccess } from './shoreStations';
+import { pathSpans, paintTags, type PaintSpec, type PathSpec, type SpanSpec } from './scenePath';
 import { WORKSHOP_TIMBER } from '../shared/manduckPropLook';
 import { clashOpening } from '../shared/map';
 import { proposeLevelFlight, validateLevelFlight } from './manduckLevelFlight';
@@ -59,7 +61,7 @@ import { serviceStreets } from './manduckStreets';
 import { courtSport, netEnvelope, playingCourts } from '../shared/playingCourts';
 import { groveLine, grovePlant, groveTrunk } from './manduckGrove';
 import { fieldRow, rowCrop, sectionDemand, stationBudget, vehicle } from './manduckActivity';
-import { activityGround, furnishOutdoorZone } from './manduckOutdoor';
+import { activityGround, fitRidingBanks, furnishOutdoorZone } from './manduckOutdoor';
 import { shelterFloor } from '../shared/manduckShelter';
 import { approachLanes } from '../shared/manduckEntrances';
 import { furnishZone, type FloorBox, type FurnishInput } from './manduckFurnish';
@@ -474,6 +476,7 @@ interface BridgeInput {
 }
 
 interface RouteInput {
+  lanes?: number;
   materialId?: string;
   id: string;
   name?: string;
@@ -483,7 +486,7 @@ interface RouteInput {
   curve?: 'polyline' | 'catmull-rom';
   closed?: boolean;
   width?: number;
-  surface?: TerrainSurfaceKind | 'none';
+  surface?: TerrainSurfaceKind | 'none' | 'track';
   material?: string;
   intensity?: number;
   tags?: string[];
@@ -2084,12 +2087,23 @@ function executeMapCodePlanInternal(
   // Only a named, single-storey connection proves its floor. Keep mixed,
   // explicit and existing routes reserved across levels.
   const groundConnections = new Set<string>();
+  const pathSource=(input:PathSpec):MapGuide|undefined=>{
+    if(input?.routeId)return currentEnvironmentMap().guides.find(g=>g.id===input.routeId);
+    if(!Array.isArray(input?.points) || input.points.length<2)return;
+    const points=codePointArray(input.points,'invalid_path_points').slice(0,MAX_MAP_GUIDE_POINTS);
+    return {id:'path',name:'',width:1,tags:[],points,closed:!!input.closed && points.length>=3,
+      curve:input.curve==='catmull-rom'?'catmull-rom':'polyline'};
+  };
   const emitRoute = (input: RouteInput): string => {
     if (!input || typeof input !== 'object') throw new Error('invalid_map_code_route');
     const id = cleanId(input.id, 'route');
     const points = codePointArray(input.points, 'invalid_map_code_route_points').slice(0, MAX_MAP_GUIDE_POINTS);
     if (points.length < 2) throw new Error('invalid_map_code_route_points');
     const width = clampFinite(input.width ?? 1.5, 0.2, Math.min(map.box.size[0], map.box.size[2]));
+    if(studio && !indoorRoom && input.surface==='track'){
+      const n=Math.max(1,Math.min(8,Math.round(optionalFinite(input.lanes)??width/1.2)));
+      input={...input,surface:'none',tags:['running-'+n,...(input.tags??[])]};
+    }
     const guide: MapGuide = {
       id,
       name: cleanText(input.name ?? id, 80),
@@ -2252,6 +2266,7 @@ function executeMapCodePlanInternal(
     absent.set(id, p ? [p[0],p[2]] : undefined);
     return id;
   };
+  const shoreProbes=new Map<string,ReturnType<typeof shoreStations>>();
   const emitPlacement = (input: PlacementInput, checkTier=false, fitSpan=false): string => {
     if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
     if (!input || typeof input !== 'object') throw new Error('invalid_map_code_placement');
@@ -2301,6 +2316,46 @@ function executeMapCodePlanInternal(
     const recommended = (mainMode || spatialPlan) && !dimensions && !input.size && !input.foundation ? asset?.libraryMetadata?.recommendedScale : undefined;
     const fitted = fittedPlacementTransform(asset, input.scale ?? recommended ?? 1, dimensions, asset ? assetBoundsById.get(asset.id) : undefined);
     const rotationY=linkedHeading(input,position,referenceId);
+    // An access flight is measured between landings. Treating it as a prop
+    // scales the top lintel along with the treads and can seal the exit.
+    if(checkTier && studio && !indoorRoom && !input.foundation && asset?.tags?.includes('access-flight')){
+      const size=dimensions ?? dimensionsOf(asset.id);
+      if(size && size[0]>=1.2 && size[1]>.2 && size[2]>=1){
+        const [width,rise,run]=size;
+        const stepCount=Math.min(24,Math.max(2,Math.ceil(rise/.22)+1));
+        const foundation=normalizeMapFoundation({
+          shape:'rounded-rectangle',top:'steps',walkSurface:'continuous',support:'solid',
+          width,depth:run,cornerRadius:0,thickness:.3,maxThickness:rise+.6,
+          slope:rise/run,slopeDirection:0,stepCount,stepHeight:rise/(stepCount-1),material:'concrete',linkedObjectIds:[]
+        });
+        if(foundation){
+          const [x,y,z]=position;
+          const base=terrain?sampleTerrainHeight(currentEnvironmentMap(),x,z)+(terrainOffset??0):y;
+          return emitPlacement({name:asset.name,role:'structure',terrain:false,position:[x,base,z],
+            rotationY:rotationY+Math.PI,foundation,assetId:fitStructure({},foundation,'slot:stairs')});
+        }
+      }
+    }
+    if(checkTier && studio && shoreProbes.size && assetId && !input.contact && terrain && !input.foundation){
+      const size=dimensions ?? dimensionsOf(assetId);
+      if(size && Math.max(...size)<3.1 && Array.from(shoreProbes.values()).some(samples=>
+        crossesAccess(samples,position[0],position[2],Math.max(size[0],size[2])*.38))){
+        reportIssue({key:'shore-access:'+assetId,code:'code.geometry-unresolved',repaired:false,
+          message:'岸边通道留给玩家出入，跳过挡路的地面小件。'});
+        return '';
+      }
+    }
+    if (checkTier && studio && activity && assetId && !input.contact) {
+      const dims=dimensions ?? dimensionsOf(assetId)?.map((n,i)=>n*Math.abs(fitted.scale[i]));
+      if(dims && dims[1]>.32 && !asset?.tags?.includes('place-ceiling')){
+        const c=Math.abs(Math.cos(rotationY)),s=Math.abs(Math.sin(rotationY));
+        if(activity.blocksExit(position[0],position[2],(c*dims[0]+s*dims[2])/2,(s*dims[0]+c*dims[2])/2)){
+          reportIssue({key:'bank-exit:'+assetId,code:'code.geometry-unresolved',repaired:false,
+            message:'该设施占用碗池缓坡出口，保留通道。'});
+          return '';
+        }
+      }
+    }
     if (checkTier && studio && indoorRoom && assetId && !roomOpeningId) {
       const dims=dimensions ?? dimensionsOf(assetId)?.map((n,i)=>n*Math.abs(fitted.scale[i])*
         (input.size ? point3(input.size)[i] : 1)) as Point3 | undefined;
@@ -3042,6 +3097,12 @@ function executeMapCodePlanInternal(
         ? options.manduckIntent : undefined;
       try {
         const [width,height,depth]=map.box.size;
+        if(studio && intent!==undefined){
+          const fitted=fitRidingBanks(input,intent);
+          if(fitted!==input)reportIssue({key:'bank-depth',code:'code.declaration-normalized',repaired:true,
+            message:'按开口尺寸和可步行的长轴坡度加深碗池。'});
+          input=fitted;
+        }
         const rim=spatialPlan && {width,depth,highest:Math.max(spatialPlan.watch[1],...spatialPlan.zones.map(z=>z.y))};
         const aligned=intent!==undefined ? alignDraftShelves(input,intent,height,rim) : undefined;
         // Only operations from this empty draft are reorderable. Carving
@@ -3220,6 +3281,57 @@ function executeMapCodePlanInternal(
         }
       }
       return id;
+    },
+    shore(id:string) {
+      record('shore');
+      const key=waterIds.get(id)??id;
+      if(!studio || indoorRoom || !key)return [];
+      const samples=shoreStations(currentEnvironmentMap(),key);
+      if(samples.length)shoreProbes.set(key,samples);
+      return structuredClone(samples);
+    },
+    spans(spec:SpanSpec) {
+      if(!studio)return [];
+      record('spans');
+      const guide=pathSource(spec);
+      return guide ? pathSpans(guide,spec) : [];
+    },
+    stripe(spec:PaintSpec) {
+      if(!studio || indoorRoom)return '';
+      record('stripe');
+      const guide=pathSource(spec);
+      const tags=paintTags(spec);
+      if(!guide || !tags.length)return '';
+      // A painted line isn't a circulation constraint. Don't evict props
+      // alongside a border or align the surrounding buildings to it.
+      const id=cleanId(spec.id,'stripe');
+      if(currentEnvironmentMap().guides.some(g=>g.id===id))return '';
+      emitSceneOperation({type:'guide.upsert',guide:{id,name:id,points:guide.points,
+        curve:guide.curve,closed:guide.closed,tags,width:clampFinite(optionalFinite(spec.width)??.2,.2,20)}});
+      return id;
+    },
+    track(input:{id?:string;center:Point2;size:Point2;lanes?:number;laneWidth?:number;color?:string}) {
+      if(!studio || indoorRoom || !input)return null;
+      record('track');
+      const [cx,cz]=point2(input.center),[w,d]=point2(input.size);
+      const lanes=Math.round(clampFinite(optionalFinite(input.lanes)??4,1,8));
+      const pitch=clampFinite(optionalFinite(input.laneWidth)??1.2,.9,1.6);
+      const width=lanes*pitch;
+      // Size describes the outside kerb, not the path down the centre.
+      // Return the infield so the author can position teams and equipment.
+      if(Math.abs(cx)+w/2>map.box.size[0]/2 || Math.abs(cz)+d/2>map.box.size[2]/2 ||
+         Math.min(w,d)<2*width+3)return null;
+      const r=(Math.min(w,d)-width)/2, run=Math.abs(w-d)/2;
+      const points:Point2[]=[];
+      for(const sign of [1,-1])for(let i=0;i<=48;i++){
+        if(!run && i===48)continue;
+        const t=(i/48-.5)*Math.PI;
+        const x=sign*(run+r*Math.cos(t)), z=sign*r*Math.sin(t);
+        points.push(w>=d?[cx+x,cz+z]:[cx-z,cz+x]);
+      }
+      const id=emitRoute({id:input.id??'track',points,width,closed:true,surface:'track',lanes,
+        tags:input.color==='blue'?['track-oval','track-blue']:['track-oval']});
+      return {id,center:[cx,cz],size:[w,d],inner:[w-2*width,d-2*width],width,lanes,points};
     },
     route(input: RouteInput | string, optionsValue?: Omit<RouteInput, 'id'> & { id?: string }): string {
       record('route');
@@ -5547,6 +5659,8 @@ function executeMapCodePlanInternal(
       ? {
         ...Object.fromEntries(MAIN_MAP_CODE_API_KEYS.map(key => [key, api[key]])),
         ...(options.manduckIntent!==undefined ? {cableway:api.cableway,gates:api.gates} : {}),
+        ...(studio ? {spans:api.spans} : {}),
+        ...(studio && !indoorRoom ? {track:api.track,stripe:api.stripe,shore:api.shore} : {}),
         ...(isManduckDraft ? {stock:api.stock,nest:api.nest,assetSpace:api.assetSpace} : {})
       }
     : map.sceneMode === 'outdoor' && !options.legacyApis

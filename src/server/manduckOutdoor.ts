@@ -7,6 +7,23 @@ type PlayShape =
   | {kind:'bowl'; center:[number,number]; size:[number,number]; y?:number; profile?:string}
   | {kind:'ridge'|'run'; id?:string; ski?:string; points:[number,number,number][]; width:number};
 
+// Accept deeper authored banks. A default two-metre cut on a wide opening
+// loses its silhouette. A numeric or deliberately shallow brief wins.
+export function fitRidingBanks(input:unknown,intent:string) {
+  const spec=input as {baseY?:number;forms?:PlayShape[]};
+  if(!Array.isArray(spec?.forms) || /浅|标高|池底|深度|落差|深\s*[-\d]|[\d.]+\s*米深|shallow|depth|deep/i.test(intent))return input;
+  const base=spec.baseY??.5;
+  let changed=false;
+  const forms=spec.forms.map(f=>{
+    if(f?.kind!=='bowl'||f.profile!=='bank'||typeof f.y!=='number'||!Array.isArray(f.size)||f.y>=base)return f;
+    const y=bankBottom(base,f.size[0],f.size[1]);
+    if(!(y<f.y-.05))return f;
+    changed=true;
+    return {...f,y};
+  });
+  return changed ? {...spec,forms} : input;
+}
+
 /** Called after manduckRelief has validated the forms. Reserve the entire bowl
  * and the moving centre of each run, including bends. No changes to placed
  * markers, authored guide endpoints, adjacent zones or the terrain itself. */
@@ -30,6 +47,12 @@ export function activityGround(input:unknown, theme:string) {
     (Math.max(0,Math.abs(b.center[1]-z)-dz)*2/b.size[1])**2;
   return {
     bowls:/滑板|轮滑|小轮车|skate|bmx/i.test(theme) && !/不要标线|不画线|无标线|不要涂装|保留原色|no (?:lines|markings|paint)/i.test(theme) ? bowls : [],
+    blocksExit:(x:number,z:number,dx:number,dz:number)=>bowls.some(b=>{
+      if(b.profile!=='bank')return false;
+      const [w,d]=b.size, u=Math.abs(x-b.center[0]), v=Math.abs(z-b.center[1]);
+      return w>=d ? Math.abs(u-w/2)<dx+1.55 && v<dz+1.32 :
+        Math.abs(v-d/2)<dz+1.55 && u<dx+1.32;
+    }),
     reserveSurface: (x:number,z:number,dx:number,dz:number) =>
       bowls.some(b=>ellipse(b,x,z,dx,dz)<.94**2) ||
       lanes.some(l=>crossesFloorBox(x,z,dx+l.radius,dz+l.radius,l.a,l.b)),

@@ -1,3 +1,4 @@
+import { paintGuideBands } from './guideBands';
 import * as THREE from 'three';
 import { structureMesh, structureTile } from './structureSurface';
 import { loadAuthoredImage, authoredPattern, applyAuthoredMaterial } from './authoredMaterials';
@@ -3251,6 +3252,7 @@ function createSurfaceTexture(
       drawProceduralTerrainDetail(ctx, map, terrainStyle, canvas.width, canvas.height, surfaceWeight);
       drawTerrainRecipeDetails(ctx, map, canvas.width, canvas.height, 'color', terrainStyle);
       drawAuthoredTerrainFinishes(ctx, map, textureSize);
+      paintGuideBands(ctx,map,textureSize);
     }
     if (swatch && finish) {
       drawRoomPattern(ctx,swatch,finish,[u,v]);
@@ -3626,17 +3628,39 @@ function drawBowlMarkings(ctx: CanvasRenderingContext2D, map: EditableMap, size:
   ctx.fill();
   ctx.clip();
   const dx = right - left, dy = bottom - top;
+  if(bowls.length===1 && dx>0 && dy>0){
+    // The floor stays darker than the upper lip. Following the long axis
+    // leaves a visual cue even when looking parallel to the sun.
+    ctx.save();
+    ctx.translate(left+dx/2,top+dy/2);
+    ctx.scale(dx/2,dy/2);
+    const wash=ctx.createRadialGradient(0,0,.2,0,0,1);
+    wash.addColorStop(0,'#25536b');
+    wash.addColorStop(.46,'#30677f');
+    wash.addColorStop(.88,'#73a1af');
+    wash.addColorStop(.94,'#88acb2');
+    wash.addColorStop(.95,'#274f65');
+    wash.addColorStop(1,'#274f65');
+    ctx.fillStyle=wash;
+    ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
+  }
+  // Confine the emblem to the bottom. A marking across both banks
+  // flattens the silhouette from the rim.
+  ctx.translate(left+dx/2,top+dy/2);
+  if(dy>dx)ctx.rotate(Math.PI/2);
+  const unit=Math.min(dx,dy);
   ctx.beginPath();
-  ctx.moveTo(left - dx * .12, top + dy * .89);
-  ctx.lineTo(left + dx * .61, top + dy * .34);
-  ctx.lineTo(left + dx * .4, top + dy * .66);
-  ctx.lineTo(right + dx * .12, top + dy * .11);
-  ctx.lineJoin = 'miter';
-  ctx.lineWidth = .122 * Math.min(dx, dy);
-  ctx.strokeStyle = '#ffe6b1';
+  ctx.moveTo(-unit*.155,unit*.075);
+  ctx.lineTo(unit*.028,-unit*.047);
+  ctx.lineTo(-unit*.028,unit*.047);
+  ctx.lineTo(unit*.155,-unit*.075);
+  ctx.lineJoin='bevel';
+  ctx.lineWidth=.042*unit;
+  ctx.strokeStyle='#ffe6b1';
   ctx.stroke();
-  ctx.lineWidth = .079 * Math.min(dx, dy);
-  ctx.strokeStyle = '#ef5a36';
+  ctx.lineWidth=.027*unit;
+  ctx.strokeStyle='#ef5a36';
   ctx.stroke();
   ctx.restore();
 }
