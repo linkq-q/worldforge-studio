@@ -161,3 +161,18 @@ it('preserves stripes inherited through a model group on the planned first model
   }
   expect(nodes).toEqual(before);
 });
+
+it('retries a temporary gateway failure only once for the interrupted scene step with the same inputs',async()=>{
+  for(const status of [502,503,504]){
+    const fetchImpl=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('Bad gateway',{status}))
+      .mockResolvedValueOnce(Response.json({ok:true,content:'done'}));
+    await expect(llmChat([],{fetchImpl,retryConnectionOnly:true,retryInterruptedStream:true,reasoningLogPath:false})).resolves.toBe('done');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[1][1]?.body).toBe(fetchImpl.mock.calls[0][1]?.body);
+  }
+  for(const status of [401,429,500,502]){
+    const fetchImpl=vi.fn(async()=>new Response('unavailable',{status}));
+    await expect(llmChat([],{fetchImpl,retryConnectionOnly:true,retryInterruptedStream:true,reasoningLogPath:false})).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledTimes(status===502?2:1);
+  }
+});

@@ -63,7 +63,7 @@ export interface ChatApiOptions {
   traceStage?: string;
   maxAttempts?: 1 | 2 | 3;
   retryConnectionOnly?: boolean;
-  /** Map design/layout only. Replay the same request once if its transport broke mid-response. */
+  /** Map design/layout only. Replay the same request once on a broken stream or temporary gateway failure. */
   retryInterruptedStream?: boolean;
 }
 
@@ -380,6 +380,12 @@ export async function llmChat(messages: readonly ChatMessage[], options: ChatApi
         detail: streaming ? '等待推理摘要' : '本次使用兼容 JSON 响应'
       });
       else options.onProgress?.({ phase: 'consulting', label: `模型服务返回 HTTP ${response.status}` });
+      if (options.retryInterruptedStream && attempt < maxAttempts && [502, 503, 504].includes(response.status)) {
+        trace('chat.gateway.retry', { attempt, status: response.status });
+        await response.body?.cancel().catch(() => {});
+        await abortableDelay(500, options.signal);
+        continue;
+      }
       data = await readChatApiResponse(response, options.onProgress, (type, value) => trace(`chat.${type}`, { attempt, value }), options.retryInterruptedStream);
       trace('chat.response', { attempt, status: response.status, elapsedMs: Date.now() - attemptStartedAt, response: data });
       if (reasoningLogPath) {
