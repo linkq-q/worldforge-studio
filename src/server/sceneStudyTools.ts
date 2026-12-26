@@ -46,13 +46,13 @@ export function terraceFloors(room: MapRoom, {levels,wall,span,offset=0,rise=4}:
 // Two joined wings, transverse galleries and optional catwalk. The inner corners
 // flare out into the void. The rectangular live area stays clear of the splays.
 // Every landing is part of a gallery, including the foot of the second flight.
-type FloorRequest = {plan:FloorPatch[][]|FloorPatch[]; levels?:number; rise?:number};
+type FloorRequest = {plan:FloorPatch[][]|FloorPatch[]; levels?:number; rise?:number; rises?:number[]};
 export function atriumFloors(room:MapRoom, input:Section|FloorRequest,ground?:GroundObstacle[]):Deck[] {
   if(Array.isArray(input?.plan) && input.plan.some(Array.isArray)) {
     const first=input.plan[0];
     const rows=Array.isArray(first) && typeof first[0]==='string' ? [input.plan] : input.plan;
     if(input.levels!==undefined && input.levels!==rows.length+1)return [];
-    return floorPlan(room,rows as FloorPatch[][],input.rise,ground);
+    return floorPlan(room,rows as FloorPatch[][],'rises' in input ? input.rises : input.rise,ground);
   }
   return galleryFloors(room,input as Section);
 }

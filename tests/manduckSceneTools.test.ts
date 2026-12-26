@@ -399,3 +399,25 @@ it('uses discovered interference to avoid cutting the base out of a stack',async
   expect(map.spawnPoints[0]).toEqual([sx,0,sz]);
   expect(map.objects.some(o=>o.name.includes('楼梯'))).toBe(true);
 },20000);
+
+it('lets activities use unequal floor heights while keeping the top room and aligned stairs',()=>{
+  const tall={...room().room!,size:[60,21.6,28.32] as [number,number,number]};
+  const plan=[[['hall',-29,-13,1,13]],[['stage',-29,-13,-10,13]]] as [string,number,number,number,number][][];
+  const levels=atriumFloors(tall,{plan,rises:[7.5,5.5]});
+  expect(levels.map(x=>x.y)).toEqual([7.5,13]);
+  expect(levels[1].from[1]).toBe(7.5);
+  expect(atriumFloors(tall,{plan}).map(x=>x.y)).toEqual([7,14]);
+  expect(atriumFloors(tall,{plan,rises:[8,NaN]})).toEqual([]);
+  expect(atriumFloors(tall,{plan,rises:[8,9]})).toEqual([]);
+  expect(atriumFloors(tall,{plan,rises:[6]})).toEqual([]);
+});
+
+it('hands activity evidence to the programmer without prescribing a floor pattern',()=>{
+  const s=sceneStudy('D',room(),'展馆',vi.fn());
+  expect(s.plan).toContain('谁正在做什么');
+  const [manual,context]=s.layout!('甲向乙归还展品','库');
+  expect(context).toContain('甲向乙归还展品');
+  expect(manual).toContain('落地');
+  expect(manual).toContain('rises');
+  expect(manual).not.toMatch(/ring|horseshoe|字形楼/);
+});

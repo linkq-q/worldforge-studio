@@ -200,25 +200,29 @@ function connect(lower:Rect[],upper:Rect[],shell:Rect,y:number,rise:number,block
   return choices.slice(0,32).find(validate);
 }
 
-export function floorPlan(room:MapRoom,plan:FloorPatch[][],rise=6,ground:GroundObstacle[]=[]){
+export function floorPlan(room:MapRoom,plan:FloorPatch[][],rise:number|number[]|undefined=undefined,ground:GroundObstacle[]=[]){
   const [x,y,z]=room.position,[w,h,d]=room.size, inset=room.wallThickness+.16;
   const shell={name:'',left:x-w/2+inset,right:x+w/2-inset,back:z-d/2+inset,front:z+d/2-inset};
-  const step=Math.min(Number.isFinite(rise)?Math.max(5,Math.min(6.5,rise)):6,(h-4.5)/plan.length);
-  if(![1,2].includes(plan.length)||step<4)return [];
+  if(![1,2].includes(plan.length))return [];
+  const normal=h >= (plan.length+1)*7 ? 7 : 6;
+  const step=typeof rise==='number' && Number.isFinite(rise)?Math.max(5,Math.min(8,rise)):normal;
+  const steps=Array.isArray(rise)?rise:plan.map(()=>Math.min(step,(h-4.5)/plan.length));
+  if(steps.length!==plan.length || steps.some(n=>!Number.isFinite(n)||n<4||n>8) ||
+     steps.reduce((a,b)=>a+b,0)>h-4.5)return [];
   // The first cheap approach can occupy the only usable transfer to a
   // higher storey. Try alternate arrivals before rejecting the footprint.
   for(let attempt=0;attempt<(plan.length===2?6:1);attempt++){
-    const result=fitFloors(room,plan,shell,ground,y,step,attempt);
+    const result=fitFloors(room,plan,shell,ground,y,steps,attempt);
     if(result.length)return result;
   }
   return [];
 }
 
-function fitFloors(room:MapRoom,plan:FloorPatch[][],shell:Rect,ground:GroundObstacle[],y:number,step:number,attempt:number){
+function fitFloors(room:MapRoom,plan:FloorPatch[][],shell:Rect,ground:GroundObstacle[],y:number,steps:number[],attempt:number){
   let lower=[shell],arrivals:Rect[]=[],priorStairs:Flight[]=[],access:Corridor[]=[];
   const floors=[];
   for(const [i,level] of plan.entries()){
-    const upper=patches(level,room,shell);
+    const upper=patches(level,room,shell),step=steps[i];
     if(!upper.length)return [];
     // A separate balcony needs its own approach. Keep the void the author
     // left between islands, including the full stair headroom.
@@ -229,7 +233,7 @@ function fitFloors(room:MapRoom,plan:FloorPatch[][],shell:Rect,ground:GroundObst
       remaining=remaining.filter(p=>!group.includes(p));
       const others=upper.filter(p=>!group.includes(p));
       let skip=i?0:Math.floor(attempt/2);
-      const flight=connect(lower,group,shell,y+i*step,step,[...reserved,...others],i?[]:ground,candidate=>{
+      const flight=connect(lower,group,shell,y,step,[...reserved,...others],i?[]:ground,candidate=>{
         if(!i){
 
           const [x,,z]=candidate.from;
@@ -258,6 +262,7 @@ function fitFloors(room:MapRoom,plan:FloorPatch[][],shell:Rect,ground:GroundObst
     });
     access=linkStairs(surfaces,stairs,[])??[];
     floors.push({...parts[0],parts,y:stairs[0].to[1],...stairs[0],stairs,access});
+    y+=step;
     priorStairs=stairs;
     lower=surfaces;
     arrivals=landings;

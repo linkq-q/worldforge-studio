@@ -15,8 +15,9 @@ afterEach(()=>vi.unstubAllGlobals());
 it('sizes the empty shell only, before both planner calls',()=>{
   const base=room(), high=prepareStudyRoom(base,'三层美术馆');
   expect(base.room!.size[1]).toBe(13.5);
-  expect(high.box.size[1]).toBe(18);
-  expect(high.room!.size[1]).toBe(18);
+  expect(high.box.size[1]).toBe(21.6);
+  expect(high.room!.size[1]).toBe(21.6);
+  expect(prepareStudyRoom(base,'两层茶楼').room!.size[1]).toBe(14.4);
   expect(prepareStudyRoom(base,'三层美术馆，层高4米')).toBe(base);
   base.objects.push(createMapObject('桌'));
   expect(prepareStudyRoom(base,'三层美术馆')).toBe(base);
