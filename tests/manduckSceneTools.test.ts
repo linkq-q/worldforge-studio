@@ -447,3 +447,89 @@ it('protects side rooms behind big props but allows alternate access',async()=>{
   expect(tryPlace({...bookcase,z:-2,d:3.55,x:6})).toBe(true);
   expect(galleryAccess({...part,...flight,stairs:[flight,{from:[14,0,0],to:[8,6,0]}],y:6,parts:[part]})(bookcase)).toBe(true);
 });
+
+it('accepts shallow extensions on a wide shared edge without permitting an isolated narrow deck',()=>{
+  const plan=[[['a',-25,-13,20,-6],['apron',-12,-6,8,-4.25]]] as [string,number,number,number,number][][];
+  expect(atriumFloors(room().room!,{plan})[0]?.parts?.some(p=>p.name==='apron')).toBe(true);
+  expect(atriumFloors(room().room!,{plan:[[plan[0][1]]] })).toEqual([]);
+});
+
+it('keeps useful upper rooms when the initial shortest path can bend around the subject',async()=>{
+  const map=await build('两层展馆',`function plan(api){
+    const f=api.tiers({plan:[[["hall",-24,-13,23,4]]]})[0];
+    const hall=f.parts[0];
+    api.up("hall","@8417cc98",(10.25-hall.x)/hall.width+.5,(-2.75-hall.z)/hall.depth+.5);
+    api.up("hall","@8417cc98",(f.to[0]-hall.x)/hall.width+.5,.98);
+  }`);
+  expect(map.objects.filter(o=>o.assetId?.startsWith('asset-8417cc98')).map(o=>o.transform.position[0]))
+    .toEqual([expect.closeTo(10.25)]);
+},20000);
+
+it('leaves references near the bed as well as the surface without moving explicit heights',async()=>{
+  const map=await build('水域中的群鱼',`function plan(api){
+    api.water("bay",{type:"lake",points:[[-18,-17],[-18,17],[18,17],[18,-17]],level:.45,depth:2,carveTerrain:true});
+    for(let i=0;i<9;i++)api.place({assetId:"@a6355cc0",position:[-12+i*3,0],contact:"float",waterId:"bay"});
+    api.place({assetId:"@a6355cc0",position:[3,-.82,8],contact:"float",waterId:"bay"});
+  }`,createEmptyMap('湾','fish',[60,16,60]));
+  const fish=map.objects.filter(o=>o.assetId?.startsWith('asset-a6355cc0')).map(o=>o.transform.position);
+  expect(fish.find(p=>p[2]===8)?.[1]).toBeCloseTo(-.82);
+  expect(fish.filter(p=>p[1]<-1.1).length).toBeGreaterThanOrEqual(3);
+  expect(fish.some(p=>p[1]>-.4)).toBe(true);
+},20000);
+
+it('keeps the skate rim on dry ground beside water, away from the lake itself',async()=>{
+  const map=await build('河岸滑板场',`function plan(api){
+    api.relief({baseY:.5,forms:[{kind:'bowl',center:[-13,1],size:[19,13],profile:'bank'}]});
+    api.water("water",{type:"lake",points:[[11,-13],[11,13],[24,13],[24,-13]],level:.45,depth:2,carveTerrain:true});
+    api.place({assetId:"@8417cc98",position:[0,21]});
+  }`,createEmptyMap('公园','park',[60,16,60]));
+  expect(map.waterBodies).toHaveLength(1);
+  expect(map.visualSemantics.zones.some(z=>z.marking==='skate-bowl')).toBe(true);
+},20000);
+
+it('cuts an exposed upper corner to a diagonal with matching support checks and guard',async()=>{
+  const plan=[[['hall',-20,-8,18,4]]] as [string,number,number,number,number][][];
+  const levels=atriumFloors(room().room!,{plan,bevels:{hall:3}});
+  const f=levels[0],p=f.parts![0];
+  expect(p.points!.length).toBeGreaterThan(4);
+  expect(tierConflict(levels,[p.x-p.width/2+1,f.y,p.z-p.depth/2+1],[1,.6,1],0)).toBeTruthy();
+  const map=await build('展厅',`function plan(api){
+    api.tiers({plan:${JSON.stringify(plan)},bevels:{hall:3}});
+    api.place({assetId:"@8417cc98",position:[0,0,11]});
+  }`);
+  const plate=map.objects.find(o=>o.foundation?.shape==='polygon')!;
+  expect(map.objects.some(o=>o.parentId===plate.id && o.name.includes('护栏') &&
+    Math.abs(Math.sin(2*o.transform.rotation[1]))>.95)).toBe(true);
+},20000);
+
+it('keeps the largest remaining bay addressable by the planned name after stair cuts',()=>{
+  const shell={...room().room!,size:[60,21.6,28.32] as [number,number,number]};
+  const floors=atriumFloors(shell,{rises:[6.8,6.8],plan:[
+    [['left',-30,-5.8,-17,8.4],['span',-17,.1,17,4.9],['right',17,-5.8,30,8.4]],
+    [['studio',-30,-14.16,30,-5.8]]
+  ]});
+  const bays=floors[1].parts!;
+  expect(bays.length).toBeGreaterThan(1);
+  const main=bays.find(p=>p.name==='studio')!;
+  expect(main.width*main.depth).toBeCloseTo(Math.max(...bays.map(p=>p.width*p.depth)));
+  expect(bays.map(p=>p.source)).toEqual(bays.map(()=>'studio'));
+});
+
+it('keeps terrain-bound swimmers in water above both game and terrace beds, respecting dry displays',async()=>{
+  const terrace=createEmptyMap('湾','bottom',[60,16,60]);
+  terrace.terrain.style='terrace';
+  const map=await build('湖边活动室外展',`function plan(api){
+    api.water("bay",{type:"lake",points:[[-18,-17],[-18,17],[18,17],[18,-17]],level:.45,depth:2.65,carveTerrain:true});
+    api.place({assetId:"@a6355cc0",position:[-5,3],waterId:"bay"});
+    api.place({assetId:"@a6355cc0",position:[5,3]});
+    api.place({assetId:"@a6355cc0",position:[10,3],contact:"bank"});
+    api.place({assetId:"@a6355cc0",position:[25,4]});
+  }`,terrace);
+  const byX=(x:number)=>map.objects.find(o=>o.transform.position[0]===x)!.transform.position[1];
+  for(const x of [-5,5]){
+    expect(byX(x)).toBeGreaterThan(-2.15);
+    expect(byX(x)).toBeLessThan(-1.9);
+  }
+  expect(byX(10)).toBeCloseTo(-2.5);
+  expect(byX(25)).toBeCloseTo(.5);
+},20000);

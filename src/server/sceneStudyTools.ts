@@ -1,3 +1,4 @@
+import { pointInPolygon } from '../shared/mapLayout';
 import { floorPlan, type FloorPatch, type GroundObstacle } from './sceneFloorPlan';
 import type { MapRoom } from '../shared/map';
 import type { ProceduralRug } from '../shared/interiorArtDirection';
@@ -5,7 +6,7 @@ import { rugPresets } from '../shared/rugDesign';
 import { roomContainsPoint } from '../shared/roomOutline';
 import type { Vec3 } from '../shared/protocol';
 
-type Bay = {name:string; x:number; z:number; width:number; depth:number; points?:[number,number][]};
+type Bay = {name:string; source?:string; x:number; z:number; width:number; depth:number; points?:[number,number][]};
 type Deck = Omit<Bay,'name'> & {y:number; from:Vec3; to:Vec3; access?:{x:number;z:number;width:number;depth:number}[]; stairs?:{from:Vec3;to:Vec3}[]; parts?:Bay[]};
 type Gallery = {shape?:'ring'|'eight'|'horseshoe'; north?:number; south?:number; west?:number; east?:number; bridge?:number};
 type Section = {levels:number; entry?:'nw'|'ne'|'sw'|'se'; plan?:Gallery[]; rise?:number; wall?:Wing['wall']; span?:number; offset?:number};
@@ -46,15 +47,45 @@ export function terraceFloors(room: MapRoom, {levels,wall,span,offset=0,rise=4}:
 // Two joined wings, transverse galleries and optional catwalk. The inner corners
 // flare out into the void. The rectangular live area stays clear of the splays.
 // Every landing is part of a gallery, including the foot of the second flight.
-type FloorRequest = {plan:FloorPatch[][]|FloorPatch[]; levels?:number; rise?:number; rises?:number[]};
+type FloorRequest = {plan:FloorPatch[][]|FloorPatch[]; levels?:number; rise?:number; rises?:number[]; bevels?:Record<string,number>};
 export function atriumFloors(room:MapRoom, input:Section|FloorRequest,ground?:GroundObstacle[]):Deck[] {
   if(Array.isArray(input?.plan) && input.plan.some(Array.isArray)) {
     const first=input.plan[0];
     const rows=Array.isArray(first) && typeof first[0]==='string' ? [input.plan] : input.plan;
     if(input.levels!==undefined && input.levels!==rows.length+1)return [];
-    return floorPlan(room,rows as FloorPatch[][],'rises' in input ? input.rises : input.rise,ground);
+    const floors:Deck[]=floorPlan(room,rows as FloorPatch[][],'rises' in input ? input.rises : input.rise,ground);
+    if('bevels' in input && input.bevels){
+      for(const [i,floor] of floors.entries())for(const part of floor.parts??[]){
+        const cut=input.bevels[part.name];
+        if(Number.isFinite(cut) && cut>=.45)bevelCorners(part,cut,floor,floors[i+1]);
+      }
+    }
+    return floors;
   }
   return galleryFloors(room,input as Section);
+}
+
+// Clip exposed corners only. Never shorten a shared edge, a stair opening
+// or a required turn. The same local polygon feeds the mesh and its rails.
+function bevelCorners(p:Bay,amount:number,floor:Deck,next?:Deck){
+  const w=p.width/2,d=p.depth/2,cut=Math.min(amount,w*.7,d*.7);
+  const points:[number,number][]=[];
+  for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+    const x=a*w,z=b*d,u=x+p.x,v=z+p.z;
+    const near=(px:number,pz:number,dx:number,dz:number)=>
+      Math.abs(px-u)<cut+dx+.2 && Math.abs(pz-v)<cut+dz+.2;
+    if(floor.parts?.some(q=>q!==p && near(q.x,q.z,q.width/2,q.depth/2)) ||
+       floor.access?.some(q=>near(q.x,q.z,q.width/2,q.depth/2)) ||
+       floor.stairs?.some(({to})=>near(to[0],to[2],2,2)) ||
+       next?.stairs?.some(({from})=>near(from[0],from[2],2,2))){
+      points.push([x,z]);
+      continue;
+    }
+    const side:[number,number]=[x-a*cut,z],end:[number,number]=[x,z-b*cut];
+    if(a===b)points.push(end,side);
+    else points.push(side,end);
+  }
+  if(points.length>4)p.points=points;
 }
 
 function galleryFloors(room:MapRoom, input:Section):Deck[] {
@@ -160,17 +191,18 @@ export function upperPoint(floors:Deck[], level:number|string, u:number, v:numbe
   return [f.x+(u-.5)*(f.width-inset),floor.y,f.z+(v-.5)*(f.depth-inset)];
 }
 
-export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation:number) {
+export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation:number, reroute=false) {
   const c=Math.abs(Math.cos(rotation)),s=Math.abs(Math.sin(rotation));
   const dx=(w*c+d*s)/2,dz=(w*s+d*c)/2;
   const tier=floors.find(f=>Math.abs(f.y-y)<.12);
-  if(tier?.access?.some(p=>Math.abs(x-p.x)<dx+p.width/2 && Math.abs(z-p.z)<dz+p.depth/2))return '占用楼梯换层通道';
+  if(!reroute && tier?.access?.some(p=>Math.abs(x-p.x)<dx+p.width/2 && Math.abs(z-p.z)<dz+p.depth/2))return '占用楼梯换层通道';
   // The return flight can start on a short spur several metres beyond the
   // gallery. Reserve the entire spur plus the turn back onto the gallery.
   if(tier?.parts?.some(p=>p.name==='landing' &&
     Math.abs(x-p.x)<1.6+dx && Math.abs(z-p.z)<p.depth/2+1.65+dz))return '占用梯厅通道';
   if(tier && !(tier.parts??[tier]).some(p=>
-    Math.abs(x-p.x)+dx<=p.width/2-.12 && Math.abs(z-p.z)+dz<=p.depth/2-.12))
+    Math.abs(x-p.x)+dx<=p.width/2-.12 && Math.abs(z-p.z)+dz<=p.depth/2-.12 &&
+    (!p.points || [-dx,dx].every(u=>[-dz,dz].every(v=>pointInPolygon(x-p.x+u,z-p.z+v,p.points!))))))
     return '超出楼板';
   for(const storey of floors)for(const f of storey.stairs??[storey]){
     // Per-slice headroom leaves space below the high end of a flight.
@@ -196,7 +228,8 @@ export function galleryAccess(floor:Deck,above?:Deck){
   const w=Math.max(...parts.map(p=>p.x+p.width/2))-x0,d=Math.max(...parts.map(p=>p.z+p.depth/2))-z0;
   const step=Math.max(.4,w/180,d/180),nx=Math.ceil(w/step)+2,nz=Math.ceil(d/step)+2;
   const cells=new Uint8Array(nx*nz),queue=new Int32Array(cells.length);
-  const inside=(x:number,z:number)=>parts.some(p=>Math.abs(p.x-x)<=p.width/2 && Math.abs(p.z-z)<=p.depth/2);
+  const inside=(x:number,z:number)=>parts.some(p=>Math.abs(p.x-x)<=p.width/2 && Math.abs(p.z-z)<=p.depth/2 &&
+    (!p.points||pointInPolygon(x-p.x,z-p.z,p.points)));
   const exits:number[]=[];
   for(let j=1;j<nz-1;j++)for(let i=1;i<nx-1;i++){
     const x=x0+(i-.5)*step,z=z0+(j-.5)*step;
@@ -225,7 +258,20 @@ export function galleryAccess(floor:Deck,above?:Deck){
     return size;
   }
   let count=reach();
+  // A reroute must still reach every departure. Preserve the first path as
+  // a fallback if the coarser collision proxy cannot see a particular gate.
+  const gates=(above?.stairs??[]).map(({from:a,to:b})=>{
+    const x=a[0]-1.25*Math.sign(b[0]-a[0]),z=a[2]-1.25*Math.sign(b[2]-a[2]);
+    const targets:number[]=[];
+    for(let n=0;n<count;n++){
+      const i=queue[n];
+      if(Math.hypot(x0+(i%nx-.5)*step-x,z0+(Math.floor(i/nx)-.5)*step-z)<.86)targets.push(i);
+    }
+    return targets;
+  });
+  const fixed=!count||gates.some(group=>!group.length);
   return (p:Footprint)=>{
+    if(fixed && floor.access?.some(a=>Math.abs(a.x-p.x)<(a.width+p.w)/2 && Math.abs(a.z-p.z)<(a.depth+p.d)/2))return false;
     const trial:number[]=[],c=Math.cos(p.yaw),s=Math.sin(p.yaw);
     const radius=Math.hypot(p.w/2+.56,p.d/2+.56);
     let used=0;
@@ -238,7 +284,7 @@ export function galleryAccess(floor:Deck,above?:Deck){
         cells[index]=0;
       }
     const left=reach();
-    if((count-used-left)*step*step>6){
+    if((count-used-left)*step*step>6 || gates.some(g=>g.length && !g.some(i=>visited[i]))){
       for(const index of trial)cells[index]=1;
       reach();
       return false;

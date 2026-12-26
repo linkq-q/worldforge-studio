@@ -20,6 +20,10 @@ function smooth(t: number) {
   return t * t * (3 - 2 * t);
 }
 
+export function bankBottom(baseY:number,width:number,depth:number){
+  return baseY-Math.min(Math.min(width,depth)*.2,Math.max(width,depth)*.15,4.5);
+}
+
 export function manduckTerrainForms(map: EditableMap, input: { baseY?: unknown; forms?: unknown }): MapTerrain {
   const [width, height, depth] = map.box.size;
   function level(y: unknown) {
@@ -39,8 +43,8 @@ export function manduckTerrainForms(map: EditableMap, input: { baseY?: unknown; 
       const { center, size } = form;
       if (!Array.isArray(center) || !Array.isArray(size) || !valid(center[0], width) || !valid(center[1], depth) ||
           !span(size[0]) || !span(size[1])) throw new Error('relief_invalid_bowl');
-      const bank=form.profile==='bank', short=Math.min(size[0],size[1]),long=Math.max(size[0],size[1]);
-      const bottom=level(bank && form.y===undefined ? baseY-Math.min(short*.2,long*.15,4.5) : form.y);
+      const bank=form.profile==='bank', short=Math.min(size[0],size[1]);
+      const bottom=level(bank && form.y===undefined ? bankBottom(baseY,size[0],size[1]) : form.y);
       return (x, z, ground) => {
         const radius = Math.hypot((x - center[0]) * 2 / size[0], (z - center[1]) * 2 / size[1]);
         if(bank){

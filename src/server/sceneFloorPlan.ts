@@ -38,7 +38,7 @@ function patches(input:FloorPatch[], room:MapRoom, shell:Rect){
     const [name,x,z,u,v]=patch;
     const p={name:name.trim().slice(0,40),left:Math.max(shell.left,Math.min(x,u)),right:Math.min(shell.right,Math.max(x,u)),
       back:Math.max(shell.back,Math.min(z,v)),front:Math.min(shell.front,Math.max(z,v))};
-    if(!p.name||width(p)<1.8||depth(p)<1.8)return [];
+    if(!p.name||width(p)<.8||depth(p)<.8)return [];
     // A slab running to an outside wall can cross a chamfer or a notch.
     // Trim the affected end, keeping the wider connection to its neighbours.
     for(const cut of room.cuts??[]){
@@ -59,11 +59,16 @@ function patches(input:FloorPatch[], room:MapRoom, shell:Rect){
     result.push(...add);
     if(result.length>24)return [];
   }
+  // A shallow apron with a broad shared side belongs to the room behind it.
+  // A separate shelf is not a usable floor, and cannot support its own stair.
+  for(const p of result)if(Math.min(width(p),depth(p))<1.8 &&
+    !result.some(q=>q!==p && Math.min(width(q),depth(q))>=1.8 &&
+      Math.min(...overlap(p,q))>=-.001 && Math.max(...overlap(p,q))>=1.8))return [];
   return result;
 }
 
 type Corridor={x:number;z:number;width:number;depth:number};
-export type GroundObstacle={x:number;z:number;dx:number;dz:number;ceiling?:number};
+export type GroundObstacle={x:number;z:number;dx:number;dz:number;ceiling?:number;fullSpan?:boolean};
 
 // Route a standing player from a real arrival to each onward flight. Never
 // assume two neighbouring board centres are connected. Reserve only the
@@ -177,6 +182,10 @@ function connect(lower:Rect[],upper:Rect[],shell:Rect,y:number,rise:number,block
             const apron=axes({name:'',left:Math.min(foot-sign*2,foot+sign*5.6),
               right:Math.max(foot-sign*2,foot+sign*5.6),back:t-1.9,front:t+1.9},swap);
             const obstructed=ground.some(o=>{
+              // Conflicts reported by a vertical assembly apply to the whole
+              // flight, including the high end above an otherwise clear floor.
+              if(o.fullSpan)return Math.abs((swap?o.x:o.z)-t)<(swap?o.dx:o.dz)+1.9 &&
+                Math.abs((swap?o.z:o.x)-(foot+x)/2)<(swap?o.dz:o.dx)+run/2+1.8;
               if(Math.abs(o.x-(apron.left+apron.right)/2)>=o.dx+width(apron)/2 ||
                 Math.abs(o.z-(apron.front+apron.back)/2)>=o.dz+depth(apron)/2)return false;
               const far=((swap?o.z:o.x)-foot)*sign+(swap?o.dz:o.dx);
@@ -253,13 +262,17 @@ function fitFloors(room:MapRoom,plan:FloorPatch[][],shell:Rect,ground:GroundObst
       stairs.push({from:flight.from,to:flight.to});
       surfaces.push(...flight.parts);
     }
-    const names=new Set<string>();
-    const parts=surfaces.map(p=>{
+    // A stair cut emits the back sliver first. Keep the planned name on
+    // the largest usable piece and expose the other pieces to the script.
+    const sources=[...new Set(surfaces.map(p=>p.name))];
+    const names=new Set(sources);
+    const parts=sources.flatMap(source=>surfaces.filter(p=>p.name===source)
+      .sort((a,b)=>area(b)-area(a)).map((p,index)=>{
       let name=p.name;
-      for(let n=2;names.has(name);n++)name=p.name+'-'+n;
+      for(let n=2;index && names.has(name);n++)name=source+'-'+n;
       names.add(name);
-      return {name,x:(p.left+p.right)/2,z:(p.back+p.front)/2,width:width(p),depth:depth(p)};
-    });
+      return {name,source,x:(p.left+p.right)/2,z:(p.back+p.front)/2,width:width(p),depth:depth(p)};
+    }));
     access=linkStairs(surfaces,stairs,[])??[];
     floors.push({...parts[0],parts,y:stairs[0].to[1],...stairs[0],stairs,access});
     y+=step;

@@ -1,9 +1,10 @@
+import { bankBottom } from './manduckTerrainForms';
 import { crossesFloorBox, furnishZone, type FloorBox } from './manduckFurnish';
 import { skiWidth } from './manduckTerrainSki';
 import { hasSportSurface } from './manduckTerrain';
 
 type PlayShape =
-  | {kind:'bowl'; center:[number,number]; size:[number,number]; y:number}
+  | {kind:'bowl'; center:[number,number]; size:[number,number]; y?:number; profile?:string}
   | {kind:'ridge'|'run'; id?:string; ski?:string; points:[number,number,number][]; width:number};
 
 /** Called after manduckRelief has validated the forms. Reserve the entire bowl
@@ -14,7 +15,11 @@ export function activityGround(input:unknown, theme:string) {
   const marked=forms?.some(f=>f.kind==='run'&&f.id&&(f.ski==='cruise'||f.ski==='sport'));
   if(!forms || (!marked&&!hasSportSurface(theme)))
     return;
-  const bowls=forms.filter((f):f is Extract<PlayShape,{kind:'bowl'}>=>f.kind==='bowl' && f.y < baseY);
+  const bowls=forms.flatMap(f=>{
+    if(f.kind!=='bowl')return [];
+    const y=f.y??(f.profile==='bank'?bankBottom(baseY,...f.size):undefined);
+    return y!==undefined && y<baseY ? [{...f,y}] : [];
+  });
   const lanes=forms.flatMap(s=>s.kind!=='run'||(marked&&(!s.id||(s.ski!=='cruise'&&s.ski!=='sport'))) ? [] : s.points.slice(1).map(([x,,z],i)=>({
     a:[s.points[i][0],s.points[i][2]] as [number,number],b:[x,z] as [number,number],
     radius: marked ? skiWidth(s.width,s.ski)/2 : Math.min(2.4, s.width*.27)

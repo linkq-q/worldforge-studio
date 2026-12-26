@@ -1,3 +1,4 @@
+import { isPointInsideWaterBody } from '../shared/mapWater';
 import { waterPlanningBrief } from './manduckTerrainCheck';
 import { finishStreets } from './manduckStreet';
 import { groundPalette, isSiteMaterial } from '../shared/manduckGround';
@@ -496,13 +497,14 @@ export function manduckGroundBase(map: EditableMap, theme: string,
     id:underlayId,center:[0,0],radius:Math.max(w,d),intensity:courts ? 1 : .82,...zone
   };
   const layers=[ground,...(courts??zones)];
-  if (!map.paintStrokes.length && !map.waterBodies.length && !map.renderSchemeId) {
+  if (!map.paintStrokes.length && !map.renderSchemeId) {
     for (const [i,{center,size}] of bowls.entries()) {
       if (layers.length>=MAX_VISUAL_ZONES) break;
       if (Math.min(...size)<5 || Math.abs(center[0])+size[0]/2>w/2 || Math.abs(center[1])+size[1]/2>d/2) continue;
       const points=Array.from({length:48},(_,j):[number,number]=>[
         center[0]+size[0]*.5*Math.cos(j*Math.PI/24),center[1]+size[1]*.5*Math.sin(j*Math.PI/24)
       ]);
+      if(map.waterBodies.some(water=>[center,...points].some(([x,z])=>isPointInsideWaterBody(water,x,z,map))))continue;
       layers.push({id:'manduck:bowl-'+i,marking:'skate-bowl',center,radius:Math.max(...size)/2,
         region:{kind:'polygon',points},intensity:1,tags:['paving']});
     }

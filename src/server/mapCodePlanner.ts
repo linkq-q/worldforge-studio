@@ -2309,7 +2309,7 @@ function executeMapCodePlanInternal(
         const [x,,z]=position;
         const ceiling=indoorRoom.position[1]+indoorRoom.size[1]-indoorRoom.wallThickness;
         const overhead=roofReferences.has(input.position as Point3) || asset?.tags?.includes('place-ceiling');
-        const onDeck=upperFloors.some(f=>Math.abs(f.y-position[1])<.12);
+        const onDeck=upperFloors.find(f=>Math.abs(f.y-position[1])<.12);
         if(overhead && !onDeck) {
           // Measure the support below a hanging item, including the full span
           // across a gallery. Keep the mounting point when the height fits.
@@ -2320,22 +2320,22 @@ function executeMapCodePlanInternal(
           if(bottom+2.15+dims[1]>ceiling)issue='吊挂净高不足';
           else position[1]=Math.max(bottom+2.15,Math.min(position[1],ceiling-dims[1]-.08));
         }
-        issue??=tierConflict(upperFloors,position,dims,rotationY);
+        issue??=tierConflict(upperFloors,position,dims,rotationY,!!onDeck?.parts);
         if(mode==='discovery' && issue==='侵入梯口或梯段' && position[1]<upperFloors[0].y){
           const c=Math.abs(Math.cos(rotationY)),s=Math.abs(Math.sin(rotationY));
           stairClashes.push({x,z,bottom:position[1],dx:(c*dims[0]+s*dims[2])/2,dz:(s*dims[0]+c*dims[2])/2});
         }
-        if(!issue && onDeck && upperFloors.some(f=>f.parts)){
+        if(!issue && onDeck?.parts){
           const box={x,z,y:position[1],w:dims[0],d:dims[2],yaw:rotationY};
           if(occupiedBays.some(p=>upperOverlap(p,box)))issue='与楼上既有设施重叠';
           else {
-            const fits=accessByLevel.get(upperFloors.find(f=>Math.abs(f.y-position[1])<.12)!.y);
+            const fits=accessByLevel.get(onDeck.y);
             if(fits && !fits(box)){
               issue='阻断前往楼层另一侧的通行';
               // Only auto-sized upper placements can give up a little span.
               // Preserve orientation, proportions and explicit sizes.
               if(fitSpan && !dimensions && !input.scale && !input.size){
-                const bay=upperFloors.find(f=>Math.abs(f.y-box.y)<.12)?.parts?.find(p=>
+                const bay=onDeck.parts.find(p=>
                   Math.abs(p.x-x)<=p.width/2 && Math.abs(p.z-z)<=p.depth/2);
                 // Borrow a small margin on one side of a narrow bay rather
                 // than leaving two unusable slits. Never change named bays.
@@ -2346,7 +2346,7 @@ function executeMapCodePlanInternal(
                     const trial:Point3=[x+dx,position[1],z+dz];
                     const smaller={...box,x:x+dx,z:z+dz,w:dims2[0],d:dims2[2]};
                     if(!bay || Math.abs(trial[0]-bay.x)>bay.width/2 || Math.abs(trial[2]-bay.z)>bay.depth/2 ||
-                      tierConflict(upperFloors,trial,dims2,rotationY) || occupiedBays.some(p=>upperOverlap(p,smaller)) ||
+                      tierConflict(upperFloors,trial,dims2,rotationY,true) || occupiedBays.some(p=>upperOverlap(p,smaller)) ||
                       !fits(smaller))continue;
                     fitted.scale=fitted.scale.map(v=>v*k) as Point3;
                     position[0]=trial[0];position[2]=trial[2];
@@ -2383,7 +2383,8 @@ function executeMapCodePlanInternal(
       ...(terrain && terrainOffset ? { terrainOffset } : {}),
       role,
       semantic: [input.name, asset?.name, asset?.prompt, ...(asset?.tags ?? [])].filter(Boolean).join(' '),
-      ...(options.manduckIntent!==undefined && (input.contact==='float'||input.contact==='bank') ? {
+      ...(options.manduckIntent!==undefined && (input.contact==='float'||input.contact==='bank' ||
+        (studio && input.waterId && asset?.tags?.includes('fish'))) ? {
         contact:input.contact,
         ...(typeof input.waterId==='string' ? {waterId:resolveWaterId(input.waterId)} : {})
       } : {}),
@@ -5621,7 +5622,12 @@ function executeMapCodePlanInternal(
       }
       upperFloors=floors;
       floors.forEach((floor,i)=>accessByLevel.set(floor.y,galleryAccess(floor,floors[i+1])));
-      return structuredClone(floors);
+      // Expose the actual arrival pads rather than freezing one provisional
+      // shortest path. The solver re-checks connectivity on each placement.
+      return structuredClone(floors.map(f=>({...f,access:(f.stairs??[f]).map(({to,from})=>({
+        x:to[0]+.85*Math.sign(to[0]-from[0]),z:to[2]+.85*Math.sign(to[2]-from[2]),
+        width:3.3,depth:3.3
+      }))})));
     },
     suspend(assetId:string,x:number,z:number,drop:number,rotationY=0) {
       record('suspend');
@@ -5773,27 +5779,63 @@ function executeMapCodePlanInternal(
   // Free programs do not have the legacy zones needed by the berth solver.
   // Resolve explicit surface contacts on the final water, without moving a
   // shoreline, inferring a different body or lifting authored underwater XYZs.
-  if (studio && !indoorRoom && !spatialPlan && placements.some(p=>p.contact==='float')) {
+  if (studio && !indoorRoom && !spatialPlan && (currentEnvironmentMap().waterBodies.length || placements.some(p=>p.contact==='float'))) {
     const scene=currentEnvironmentMap();
+    // The game interpolates the authored heights even where the editor
+    // snaps to terrace steps. A swimmer must clear both versions of the bed.
+    const game=scene.terrain.style==='terrace'?{...scene,terrain:{...scene.terrain,style:undefined}}:scene;
+    const schools=new Map<string,number>();
     for(const p of placements){
-      if(p.contact!=='float' || p.heightMode!=='terrain' || p.attachment || p.foundation)continue;
-      const [x,,z]=p.position;
+      if(p.heightMode!=='terrain' || p.attachment || p.foundation || p.contact==='bank')continue;
+      const tags=assetById.get(p.assetId??'')?.tags??[];
+      const swimmer=tags.includes('fish');
+      if(p.contact!=='float' && !swimmer)continue;
+      let [x,,z]=p.position;
       const body=scene.waterBodies.find(w=>(!p.waterId || w.id===p.waterId) && isPointInsideWaterBody(w,x,z,scene));
       if(!body){
+        if(!p.contact && !p.waterId)continue;
         reportIssue({key:'float:'+p.referenceId,code:'code.geometry-unresolved',repaired:false,
           message:p.name+' 未落在指定水面内，保留原位。'});
         continue;
       }
-      const surface=waterSurfaceLevelAt(body,x,z);
-      const tags=assetById.get(p.assetId??'')?.tags??[];
+      let surface=waterSurfaceLevelAt(body,x,z);
       const height=p.fitToDimensions?p.size[1]:(dimensionsOf(p.assetId??'')?.[1]??0)*Math.abs(p.scale[1])*p.size[1];
       // Use the actual visual height. A standing bird's feet belong below
       // the waterline, and even the tallest fish should stay just below the surface.
       const draft=tags.includes('fish')?height+.04:
         tags.includes('poultry')||tags.includes('bird')?height*.31:
         tags.includes('vehicle')?height*.16:0;
-      const depth=Math.max(0,surface-sampleTerrainHeight(scene,x,z));
-      p.position=[x,surface-Math.min(draft,depth),z];
+      const bed=(u:number,v:number)=>Math.max(sampleTerrainHeight(scene,u,v),sampleTerrainHeight(game,u,v));
+      let depth=Math.max(0,surface-bed(x,z));
+      if(swimmer && depth<draft+.08){
+        // A group offset can place one member on a shallow lip. Search
+        // locally inside this water only. Leave deliberate XYZs untouched.
+        nearby: for(const radius of [.5,1,1.5,2,2.5,3])for(let i=0;i<12;i++){
+          const u=x+radius*Math.cos(i*Math.PI/6),v=z+radius*Math.sin(i*Math.PI/6);
+          if(Math.abs(u)>=scene.box.size[0]/2-.35 || Math.abs(v)>=scene.box.size[2]/2-.35 ||
+             !isPointInsideWaterBody(body,u,v,scene))continue;
+          const water=waterSurfaceLevelAt(body,u,v),available=water-bed(u,v);
+          if(available<draft+.08 || placements.some(q=>q!==p && Math.hypot(q.position[0]-u,q.position[2]-v)<.85))continue;
+          x=u;z=v;surface=water;depth=available;
+          break nearby;
+        }
+        reportIssue({key:'depth:'+p.referenceId,code:'code.geometry-unresolved',repaired:depth>=draft+.08,
+          message:p.name+(depth>=draft+.08?' 已在同一水域内避开浅滩。':' 附近水深不足，需检查露出水面的部分。')});
+      }
+      let submersion=Math.min(draft,depth);
+      if(swimmer && depth>draft+.24){
+        // Leave references at default disguise height as well as near the
+        // surface. Never override explicit XYZ or ground a deep-water model.
+        const index=schools.get(body.id)??0;
+        schools.set(body.id,index+1);
+        const nearBed=depth-.08-.13*Math.abs(Math.sin(x+z));
+        // Treat an implicit terrain placement as a bottom reference.
+        // Only a school requested afloat spans the whole water column.
+        submersion=p.contact==='float'
+          ? submersion+([0,1,.48,1][index%4])*(nearBed-submersion)
+          : nearBed;
+      }
+      p.position=[x,surface-submersion,z];
       p.heightMode='fixed';
       delete p.terrainOffset;
     }
@@ -6818,8 +6860,9 @@ function executeMapCodePlanInternal(
   validated.operations = boundedOperations;
   // Discovery already runs the script. If a stair removes the base and
   // another layer of a stack, keep both the stack and entry clear on refit.
-  const stairObstacles:GroundObstacle[]=stairClashes.filter(a=>a.bottom<=(indoorRoom?.position[1]??0)+.05 &&
-    stairClashes.some(b=>b.bottom>a.bottom+.25 && Math.abs(a.x-b.x)<a.dx+b.dx && Math.abs(a.z-b.z)<a.dz+b.dz));
+  const stairObstacles:GroundObstacle[]=stairClashes.filter(a=>
+    stairClashes.some(b=>b.bottom>a.bottom+.25 && Math.abs(a.x-b.x)<a.dx+b.dx && Math.abs(a.z-b.z)<a.dz+b.dz))
+    .map(a=>({...a,fullSpan:true}));
   if(stairObstacles.length && spawnRequest){
     const [x,z]=spawnRequest.point;
     stairObstacles.push({x,z,dx:1.5,dz:1.5});
