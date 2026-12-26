@@ -1,6 +1,27 @@
+import { roofReveal } from './roofReveal';
 import * as THREE from 'three';
 import type { MapRoom } from '../shared/map';
 import { roomOutline } from '../shared/roomOutline';
+
+// Sample a distant sky through the real aperture. Reproject only the glass
+// vertices when the camera moves, so the sky does not move with the frame.
+export function projectRoofSky(glass:THREE.Mesh) {
+  const eye=new THREE.Vector3(),last=new THREE.Vector3(Infinity,Infinity,Infinity);
+  const p=new THREE.Vector3();
+  glass.onBeforeRender=(_renderer,_scene,camera,geometry)=>{
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    if(last.equals(eye))return;
+    last.copy(eye);
+    const position=geometry.getAttribute('position'),uv=geometry.getAttribute('uv');
+    for(let i=0;i<position.count;i++){
+      p.fromBufferAttribute(position,i).applyMatrix4(glass.matrixWorld).sub(eye);
+      // The slight height bias keeps a broad expanse of sky in low apertures.
+      const k=.52/(p.length()+Math.max(0,p.y)*.32+3);
+      uv.setXY(i,.5+p.x*k,.5-p.z*k);
+    }
+    uv.needsUpdate=true;
+  };
+}
 
 // The visible shell and its shadow proxy share one triangulation. Raised lights
 // project above the original ceiling plane, so the player sees the real ribs.
@@ -29,11 +50,13 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
   }
   // Budget bays per opening, not cells per square metre. A truss spans both
   // pitches and the crown. Faceting an oval must not multiply its mullions.
+  const edges:[THREE.Vector3,THREE.Vector3][]=[];
   let panesCount=0;
   for(const {outline,rise,profile} of roof){
     if(full==='open')break;
     if(!full)shape.holes.push(new THREE.Path(loop(outline)));
     const rim=outline.map(([x,z])=>new THREE.Vector3(x,y,z));
+    rim.forEach((v,i)=>edges.push([v,rim[(i+1)%rim.length]]));
     const centre=rim.reduce((m,p)=>m.add(p),new THREE.Vector3()).multiplyScalar(1/rim.length);
     const top=rim.map(p=>p.clone().lerp(centre,rise ? (full ? .46 : .32) : 0).setY(y+rise));
     const quad=top.length===4;
@@ -128,13 +151,15 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
     // Only the upper aperture sees sky. Looking down from outside or
     // over the wall must never reveal the edge of a room-sized sky dome.
     glass.geometry.dispose();
-    glass.geometry=new THREE.PlaneGeometry(w,d).rotateX(Math.PI/2);
+    glass.geometry=new THREE.PlaneGeometry(w,d,18,9).rotateX(Math.PI/2);
     glass.position.set(cx,y+.02,cz);
     glass.name='indoorOpenSky';
     glassMaterial.side=THREE.FrontSide;
     glassMaterial.depthWrite=false;
     glass.renderOrder=-10;
   }
+  projectRoofSky(glass);
+  roofReveal(group,edges,colour);
   group.add(glass);
   if(frames.length){
     const grid=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({
@@ -149,7 +174,7 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
   // The invisible shadow shell remains active when ceiling meshes are hidden.
   const shadow=new THREE.Group();
   for(const m of group.children){
-    if(m===glass)continue;
+    if(!m.castShadow)continue;
     const proxy=m.clone() as THREE.Mesh;
     proxy.material=slab.material;
     if(proxy instanceof THREE.InstancedMesh)proxy.geometry.addEventListener('dispose',()=>proxy.dispose());

@@ -1,4 +1,5 @@
-import { framedRoof } from './roomRoof';
+import { roofReveal } from './roofReveal';
+import { framedRoof, projectRoofSky } from './roomRoof';
 import * as THREE from 'three';
 import type { EditableMap, ManduckIndoorPreset, RoomSurface } from '../shared/map';
 import { roomContainsPoint, roomOutline } from '../shared/roomOutline';
@@ -22,16 +23,13 @@ export function indoorKey(map?: EditableMap | null) {
 }
 
 // A small sky gradient per room. Avoid a panorama load and another render pass.
-function daylightSky(warm: boolean, vertical = false) {
-  const w = vertical ? 1 : 128, h = 64;
-  const pixels = new Uint8Array(w*h*4);
-  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
-    const u = x/w, v = y/h;
-    const haze = vertical ? 1-v :
-      .06+.67*Math.exp(-((Math.sin(u*8+v*5)*.48+v-.45)**2)*32) + .2*(1-v);
-    pixels.set([118+116*haze+(warm?9:0), 179+54*haze, 233-8*haze-(warm?8:0), 255], (y*w+x)*4);
+function daylightSky(warm:boolean) {
+  const h=64, pixels=new Uint8Array(h*4);
+  for(let y=0;y<h;y++){
+    const haze=1-y/h;
+    pixels.set([118+116*haze+(warm?9:0),179+54*haze,233-8*haze-(warm?8:0),255],y*4);
   }
-  const sky = new THREE.DataTexture(pixels,w,h);
+  const sky=new THREE.DataTexture(pixels,1,h);
   sky.colorSpace = THREE.SRGBColorSpace;
   sky.magFilter = sky.minFilter = THREE.LinearFilter;
   sky.needsUpdate = true;
@@ -51,7 +49,7 @@ export function indoorWindowPanes(preset: ManduckIndoorPreset, batches: THREE.Ob
     if (!material?.userData?.manduckWindow && !material?.userData?.daylightTrim) return [];
     return [{mesh,material,cast:mesh.castShadow,colour:material.emissive.clone()}];
   });
-  const sky = daylightSky(preset === 'warm-workshop', true);
+  const sky = daylightSky(preset === 'warm-workshop');
   function update(enabled: boolean, intensity: number) {
     for (const {mesh,material,cast,colour} of entries) {
       if (material.userData.daylightTrim) {
@@ -102,7 +100,7 @@ export function indoorWindowSky(map: EditableMap, walls: Map<RoomSurface,THREE.G
     wall.parent!.add(mesh);
     return [{mesh,wall}];
   });
-  if (windows.length) material.map=daylightSky(preset==='warm-workshop',true);
+  if (windows.length) material.map=daylightSky(preset==='warm-workshop');
   return (enabled:boolean,intensity:number,mode:string) => {
     material.color.setHex(intensity<.1 ? 0x354663 : intensity<.3 ? 0xe8ba9e : 0xffffff);
     for (const {mesh,wall} of windows) mesh.visible=enabled && wall.visible && mode!=='half';
@@ -112,40 +110,26 @@ export function indoorWindowSky(map: EditableMap, walls: Map<RoomSurface,THREE.G
 // Roof daylight is visual only. The editable slab, collision and room outline
 // stay intact. The existing sun casts through real apertures in its shadow
 // proxy, so stairs, beams, objects and the mezzanine can still block the light.
-// A few broad, layered clouds on the same plane across every aperture.
-// Keep the clear upper sky between them. No extra scene pass or panorama.
-function roofSky(warm: boolean) {
-  const w=512,h=256;
-  const pixels=new Uint8Array(w*h*4);
-  const lobes=[
-    [.03,.25,.15,.11],[.16,.25,.11,.16],[.26,.22,.10,.09],[.34,.21,.10,.045],
-    [.41,.69,.08,.043],[.50,.70,.095,.094],[.61,.68,.12,.062],
-    [.82,.36,.10,.052],[.96,.38,.13,.12],[.88,.34,.18,.042],
-    [.07,.84,.16,.064],[.94,.85,.16,.08]
-  ];
-  const zenith=warm?[110,155,202]:[89,165,213];
-  const horizon=warm?[255,210,166]:[209,233,241];
-  const lit=warm?[255,244,214]:[255,251,235];
-  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
-    const u=x/w,v=y/h;
-    let light=0,shade=0;
-    for (const [cx,cy,rx,ry] of lobes) {
-      const dx=Math.abs(u-cx)/rx;
-      if (dx>1.04) continue;
-      const dy=(v-cy)/ry;
-      const alpha=(d:number)=>Math.min(1,Math.max(0,(1-dx*dx-d*d)*12));
-      light=Math.max(light,alpha(dy));
-      shade=Math.max(shade,alpha(dy+.34));
+// Air perspective across the upper hemisphere. Broad, low-contrast streaks
+// at the horizon leave clear sky at the zenith, even through a complex grid.
+function roofSky(warm:boolean){
+  const size=384,pixels=new Uint8Array(size*size*4);
+  const top=warm?[94,161,205]:[81,157,204],rim=warm?[255,226,187]:[222,239,245];
+  for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+    const x=i/size-.5,z=j/size-.5;
+    const t=Math.min(1,Math.hypot(x,z)*2);
+    const haze=t*t*(1.85-.85*t);
+    const wisps=.24*Math.exp(-Math.pow((z+.225-.08*x+.012*Math.cos(15*x))/.034,2))+
+      .17*Math.exp(-Math.pow((z-.265-.06*x)/.016,2));
+    const glint=.3*Math.exp(-18*((x+.19)**2+(z-.12)**2));
+    const index=4*(i+j*size);
+    for(let c=0;c<3;c++){
+      const base=top[c]+(rim[c]-top[c])*haze;
+      pixels[index+c]=base+(255-base)*(glint+wisps);
     }
-    const i=(y*w+x)*4;
-    for(let k=0;k<3;k++) {
-      const clear=zenith[k]+(horizon[k]-zenith[k])*(1-v)**1.7;
-      const base=clear+(horizon[k]-clear)*shade*.66;
-      pixels[i+k]=base+(lit[k]-base)*light*.93;
-    }
-    pixels[i+3]=255;
+    pixels[index+3]=255;
   }
-  const tex=new THREE.DataTexture(pixels,w,h);
+  const tex=new THREE.DataTexture(pixels,size,size);
   tex.colorSpace=THREE.SRGBColorSpace;
   tex.magFilter=tex.minFilter=THREE.LinearFilter;
   tex.needsUpdate=true;
@@ -167,6 +151,7 @@ export function buildIndoorSkylights(
   const box = (x:number,z:number,sx:number,sz:number,drop:number) =>
     frames.push(new THREE.Matrix4().makeScale(sx,drop,sz).setPosition(x,y-drop*.5,z));
 
+  const edges:[THREE.Vector3,THREE.Vector3][]=[];
   const alongX = w>=d;
   const long = Math.max(w,d), short = Math.min(w,d);
   const banks = long>=43 ? 3 : long>=26 ? 2 : 1;
@@ -213,6 +198,8 @@ export function buildIndoorSkylights(
     }
     if (!best) continue;
     const {x,z} = best, a=x-width/2, b=z-depth/2, sx=width/nx, sz=depth/nz;
+    const rimPoints=[[a,b],[a+width,b],[a+width,b+depth],[a,b+depth]].map(([u,v])=>new THREE.Vector3(u,y,v));
+    rimPoints.forEach((v,i)=>edges.push([v,rimPoints[(i+1)%4]]));
     for (let u=0;u<=nx;u++) {
       const edge = u===0 || u===nx;
       box(a+u*sx,z,edge ? rim : bar,depth+rim,edge ? .3 : .17);
@@ -247,7 +234,7 @@ export function buildIndoorSkylights(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(panes,3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
   const glass = new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({
-    map:daylightSky(warm),side:THREE.DoubleSide,toneMapped:false
+    map:roofSky(warm),side:THREE.DoubleSide,toneMapped:false
   }));
   glass.name = 'indoorSkylightGlass';
   const grid = new THREE.InstancedMesh(new THREE.BoxGeometry(),
@@ -257,6 +244,8 @@ export function buildIndoorSkylights(
   // additionally owns a GPU matrix buffer not covered by geometry.dispose().
   grid.geometry.addEventListener('dispose', () => grid.dispose());
   group.add(glass,grid);
+  projectRoofSky(glass);
+  roofReveal(group,edges,clean ? 0x627a80 : warm ? 0x895936 : 0x916938);
   ceiling.parent!.add(group);
 
   return (enabled:boolean, intensity:number) => {

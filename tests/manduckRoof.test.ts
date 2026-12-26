@@ -109,3 +109,34 @@ it('keeps a real sky behind an open roof without adding a ceiling, grid or shado
   expect(group.getObjectByName('indoorSkylightGlass')).toBeUndefined();
   expect(group.getObjectByName('room:ceiling')!.children[0].visible).toBe(false);
 });
+
+it('sets a stepped reveal around the aperture and keeps the sky distant when moving inside',async()=>{
+  const map=room();
+  expect(addRoofLight(map.room!,{shape:'vault',size:[18,8],rise:2})).toBe(true);
+  const v=await buildEditableMapGroup(map);
+  const trim=v.group.getObjectByName('indoorRoofLiner') as THREE.InstancedMesh;
+  expect(trim?.count).toBeGreaterThanOrEqual(4);
+  const glass=v.group.getObjectByName('indoorSkylightGlass') as THREE.Mesh;
+  const cam=new THREE.PerspectiveCamera();
+  const sample=(x:number)=>{
+    cam.position.set(x,2,0);cam.updateMatrixWorld();
+    glass.onBeforeRender({} as THREE.WebGLRenderer,new THREE.Scene(),cam,glass.geometry,
+      glass.material as THREE.Material,new THREE.Group());
+    return glass.geometry.getAttribute('uv').getX(0);
+  };
+  expect(Math.abs(sample(-4)-sample(4))).toBeGreaterThan(.01);
+  expect(trim.castShadow).toBe(false);
+  v.dispose();
+});
+
+it('aligns a shared reveal to inclined roof spans in three dimensions',async()=>{
+  const {roofReveal}=await import('../src/client/roofReveal');
+  const a=new THREE.Vector3(3,4,2),b=new THREE.Vector3(-2,8,7);
+  const trim=roofReveal(new THREE.Group(),[[a,b],[a,a]],0x627a80)!;
+  expect(trim.count).toBe(3);
+  const matrix=new THREE.Matrix4();
+  trim.getMatrixAt(0,matrix);
+  expect(new THREE.Vector3(1,0,0).transformDirection(matrix).distanceTo(b.sub(a).normalize())).toBeLessThan(.00001);
+  trim.geometry.dispose();
+  (trim.material as THREE.Material).dispose();
+});

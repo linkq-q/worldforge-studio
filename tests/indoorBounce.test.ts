@@ -200,3 +200,19 @@ it('puts a limited work light on the actual occupied lower floor, including a ro
   expect(low?.position.y).toBeGreaterThan(1.8);
   expect(low?.name).toBe('shelteredWorkLight');
 });
+
+it('separates every storey in stacked galleries and keeps shaded walkways readable',()=>{
+  const {map,lamp,root}=room();
+  lamp.transform.position=[0,7,0];
+  for(const y of [4,10]){
+    const deck=createMapObject('floor'+y);
+    deck.transform.position=[0,y,0];
+    deck.foundation=normalizeMapFoundation({shape:'rounded-rectangle',width:9,depth:9,top:'level',thickness:.3,support:'deck',posts:'none'})!;
+    map.objects.push(deck);
+  }
+  const rig=buildIndoorBounce(map,root)!;
+  expect(sample(rig.texture,0,2,0)[0]).toBe(0);
+  expect(sample(rig.texture,0,6,0)[0]).toBeGreaterThan(40);
+  expect(sample(rig.texture,0,2,0)[3]).toBeGreaterThan(75);
+  rig.dispose();
+});

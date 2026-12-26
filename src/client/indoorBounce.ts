@@ -81,20 +81,25 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
     });
     for (let iz=0; iz<nz; iz++) for (let ix=0; ix<nx; ix++) {
       const x=origin.x+ix*sx, z=origin.z+iz*sz;
-      let deck=-Infinity;
+      const decksHere:number[]=[];
       for (const {x:px,z:pz,c,s,bottom,ring} of slabs) {
-        if (bottom>deck && pointInPolygon(c*(x-px)-s*(z-pz),s*(x-px)+c*(z-pz),ring)) deck=bottom;
+        if (pointInPolygon(c*(x-px)-s*(z-pz),s*(x-px)+c*(z-pz),ring)) decksHere.push(bottom);
       }
+      decksHere.sort((a,b)=>a-b);
+      let level=0;
       const sky=openings.map(v=>({y:v.y,area:v.area,r2:sq(v.x-x)+sq(v.z-z)}));
       const nearby=lights.flatMap(({v,overhead,radius,power,color,aim})=>{
         const r2=sq(x-v.x)+sq(z-v.z);
         return aim || r2<radius*radius ? [{r2,x:x-v.x,z:z-v.z,y:v.y,overhead,radius,power,color,aim}]:[];
       });
       for (let iy=0; iy<ny; iy++) {
-        const y=fy+iy*sy, below=y<deck;
+        const y=fy+iy*sy;
+        while(level<decksHere.length && decksHere[level]<=y)level++;
+        const floor=decksHere[level-1]??-Infinity, ceiling=decksHere[level]??Infinity;
+        const below=ceiling!==Infinity;
         let red=0, green=0, blue=0, strongest=0;
         for (const light of nearby) {
-          if (below !== (light.y<deck)) continue;
+          if (light.y<floor || light.y>=ceiling) continue;
           const dy=light.y-y, dist2=light.r2+dy*dy;
           const strength=light.power*sq(Math.max(0,1-dist2/sq(light.radius)))/(1+dist2*.26);
           // Pendants also throw a wider, softer footprint down to table height.
@@ -121,14 +126,14 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
         rgba[i]=Math.min(255,red*255);
         rgba[i+1]=Math.min(255,green*255);
         rgba[i+2]=Math.min(255,blue*255);
-        let access=below ? .23 : .35;
+        let access=below ? .31 : .35;
         if (daylight) {
           let area=0;
           for (const p of sky) {
-            if (below && p.y>deck) continue;
+            if (p.y<floor || p.y>=ceiling) continue;
             area+=p.area/(p.area+p.r2+sq(p.y-y));
           }
-          access=(below ? .22 : .36)+.55*Math.min(1,area*.95);
+          access=(below ? .32 : .36)+.55*Math.min(1,area*.95);
         }
         rgba[i+3]=255*Math.min(1,access+strongest*(daylight ? .22 : .60));
       }
