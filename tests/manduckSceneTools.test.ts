@@ -12,7 +12,7 @@ import * as model from '../src/server/modelApi';
 const room = () => createEmptyMap('活动厅','study',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
 
 async function build(prompt:string, source:string, map=room()){
-  const stock=manduckSceneLibrary().filter(a=>/^asset-(?:1e3e0671|a08bdadc|8417cc98|a6355cc0|226a9cbd|77003d7e)-/.test(a.id) ||
+  const stock=manduckSceneLibrary().filter(a=>/^asset-(?:1e3e0671|a08bdadc|8417cc98|ed3e3ece|a6355cc0|226a9cbd|77003d7e)-/.test(a.id) ||
     a.tags?.some(t=>t.startsWith('slot:')));
   if(!map.room)stock.push(...studyParts(prompt));
   const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('门厅和活动区透过书架相连').mockResolvedValueOnce(source);
@@ -655,4 +655,74 @@ it('leaves a continuous lane on tagged walkable spans with a centered perch requ
   expect(side).toBeGreaterThan(.95);
   expect(side).toBeLessThan(1.19);
   expect(rider.transform.position[2]).toBeCloseTo(4,1);
+},30000);
+
+it('keeps a street center clear of furniture while preserving reference paths and raised props',async()=>{
+  const m=await build('石拱廊',`function plan(api){
+    const g=api.place({assetId:'@ac21f605',position:[0,0],dimensions:[6,4,4]});
+    const entrance=api.approach(g);
+    if(!entrance.through || entrance.front[1]<2)throw Error('missing_door');
+    api.route({id:'arrival',points:[[0,18],entrance.front],width:3,surface:'soil'});
+    api.route({id:'guide',points:[[6,18],[6,2]],width:3,surface:'none'});
+    for(const p of [[0,9],[6,9],[0,5,9],[2.3,9]])api.place({assetId:'@8417cc98',position:p});
+  }`,createEmptyMap('通廊','front',[60,16,60]));
+  expect(m.objects.filter(o=>o.assetId?.includes('8417cc98'))).toHaveLength(3);
+},30000);
+
+it('checks an actor against the actual arch piers without closing its passage',async()=>{
+  const m=await build('石拱廊',`function plan(api){
+    api.place({assetId:'@ac21f605',position:[0,0],rotationY:Math.PI/2,dimensions:[8,5,3],role:'structure'});
+    for(const p of [[0,0],[0,3.45],[3.45,0],[0,6,3.45]])api.place({assetId:'@8417cc98',position:p});
+  }`,createEmptyMap('通廊','front',[60,16,60]));
+  const actors=m.objects.filter(o=>o.assetId?.includes('8417cc98'));
+  expect(actors).toHaveLength(3);
+  expect(actors.some(o=>o.transform.position[1]<2 && o.transform.position[2]>3)).toBe(false);
+},30000);
+
+it('aligns the usable deck to the shore by the planks rather than posts or the model base',async()=>{
+  const m=await build('海港渔村和系船桩木码头',`function plan(api){
+    api.place({assetId:'@ed3e3ece',position:[0,0],dimensions:[4,2.29,8],walkY:.62});
+    api.place({assetId:'@ed3e3ece',position:[8,.62,0],dimensions:[4,2.29,8]});
+  }`,createEmptyMap('码头','deck',[60,16,60]));
+  const decks=m.objects.filter(o=>o.assetId?.includes('ed3e3ece'));
+  expect(decks.map(o=>o.transform.position[1])).toEqual([expect.closeTo(-1.08,2),expect.closeTo(.62,2)]);
+},30000);
+
+it('continues a declared arrival lane inside a through entrance',async()=>{
+  const m=await build('石拱廊',`function plan(api){
+    const id=api.place({assetId:'@ac21f605',position:[0,0],dimensions:[8,5,4],role:'structure'});
+    api.route({id:'arrive',points:[[0,16],api.approach(id).front],width:3,surface:'soil'});
+    for(const p of [[0,0],[0,-1],[0,-6],[5,0]])api.place({assetId:'@8417cc98',position:p});
+  }`,createEmptyMap('通廊','front',[60,16,60]));
+  expect(m.objects.filter(o=>o.assetId?.includes('8417cc98'))).toHaveLength(2);
+},30000);
+
+it.each([false,true])('uses the standing section rather than overhanging eaves on joined spans, custom overlap %s',async(overlap)=>{
+  const m=await build('宫城',`function plan(api){
+    const id=api.place({assetId:'@6a354047',position:[0,0]});
+    const b=api.inspect(id);
+    const lip=${overlap?0.06:0};
+    for(const s of api.spans({points:[[b.max[0]-lip,0],[b.max[0]+16-lip,0]],step:8,depth:2})){
+      if(lip){api.bay({...s,layers:[['@9062842c',8,2,0,s.width+.045]]});continue;}
+      api.place({assetId:'@9062842c',position:[s.x,s.z],dimensions:[s.width,8,2],rotationY:s.rotationY});
+    }
+    api.place({assetId:'@9062842c',position:[-14,0],dimensions:[8,8,2]});
+  }`,createEmptyMap('入口','join',[60,16,60]));
+  const [one,two,solo]=m.objects.filter(o=>o.assetId?.includes('9062842c')).map(o=>o.transform);
+  expect(one.position[0]-4.5*one.scale[0]*one.size[0]).toBeCloseTo(4.2,1);
+  expect(two.position[0]-4.5*two.scale[0]*two.size[0]).toBeCloseTo(one.position[0]+4.5*one.scale[0]*one.size[0],1);
+  expect(9.4*solo.scale[0]*solo.size[0]).toBeCloseTo(8,1);
+},30000);
+
+it('meets both abutments at the walking top even for a thick unskinned span',async()=>{
+  const m=await build('河畔散步',`function plan(api){
+    api.water("water",{type:"river",points:[[0,-25],[0,25]],width:6,level:.45,depth:2,carveTerrain:true});
+    const b=api.bridge({waterId:"water",crossingCenter:[0,0],direction:[1,0],dimensions:[4,1.26,9]});
+    if(!b || b.walkY<.5 || b.ends.length!==2 || Math.abs(b.ends[0][0])<4)throw Error("no_landing");
+    for(const p of b.ends)api.place({assetId:'@8417cc98',position:p});
+  }`,createEmptyMap('过河','bridge',[60,16,60]));
+  const top=m.objects.filter(o=>o.bridgePart).map(o=>o.transform.position[1]+o.transform.size[1]*o.transform.scale[1]);
+  expect(top).toHaveLength(3);
+  expect(m.objects.filter(o=>o.assetId?.includes("8417cc98"))).toHaveLength(0);
+  for(const y of top)expect(y).toBeCloseTo(.65,2);
 },30000);

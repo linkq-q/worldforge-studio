@@ -107,7 +107,7 @@ import { indoorAssetTargetCount } from '../shared/indoorScenePlanning';
 import { normalizeHabitatBand } from '../shared/mapHabitat';
 import { outdoorPlacementArea, requestedObjectCount } from './mapPlacementBudget';
 import { normalizeMapAiMaxNewAssets, normalizeMapAiNewAssetRange } from '../shared/mapPlanning';
-import { approachHint, fitFoot } from './sceneBearing';
+import { approachHint, blocksLane, bodyFraction, buildingApproach, fitFoot, joinSpan, structuralObstacle, walkPlane } from './sceneBearing';
 import { calculateModelVisualBounds, inspectModelSpace, type Aabb } from '../shared/modelBounds';
 import { normalizeMapDesignSemantics, type MapCompositionLayer, type MapDesignSemantics } from '../shared/mapDesign';
 import {
@@ -378,6 +378,7 @@ export interface MapCodePlanMetadata {
 }
 
 interface PlacementInput {
+  walkY?: number;
   contact?: 'float'|'bank';
   waterId?: string;
   assetId?: string | null;
@@ -2101,6 +2102,8 @@ function executeMapCodePlanInternal(
     return {id:'path',name:'',width:1,tags:[],points,closed:!!input.closed && points.length>=3,
       curve:input.curve==='catmull-rom'?'catmull-rom':'polyline'};
   };
+  const doorLanes=new Map<string,[Point2,Point2]>();
+  const walkingLines=new Map<string,Point2[]>();
   const emitRoute = (input: RouteInput): string => {
     if (!input || typeof input !== 'object') throw new Error('invalid_map_code_route');
     const id = cleanId(input.id, 'route');
@@ -2124,6 +2127,20 @@ function executeMapCodePlanInternal(
     emitSceneOperation(guideOperation);
     routeOperations.set(guideOperation, id);
     groundConnections.delete(id);
+    if(studio && !indoorRoom){
+      walkingLines.delete(id);
+      if(input.surface!=='none' && width>=1.6){
+        const path=mapGuidePolyline(guide,512).slice();
+        // Keep the route paint outside the building, but reserve its actual
+        // entrance all the way through if the route ends at a measured door.
+        if(!guide.closed)for(const [a,b] of doorLanes.values()){
+          const matches=(p:Point2)=>Math.hypot(p[0]-a[0],p[1]-a[1])<.25;
+          if(matches(points[0]))path.unshift(b);
+          if(matches(points.at(-1)!))path.push(b);
+        }
+        walkingLines.set(id,path);
+      }
+    }
     if (input.groupId && designSemantics.groups.some((group) => group.id === input.groupId)) {
       designSemantics = {
         ...designSemantics,
@@ -2273,6 +2290,10 @@ function executeMapCodePlanInternal(
     absent.set(id, p ? [p[0],p[2]] : undefined);
     return id;
   };
+  const facadeEnds:Parameters<typeof joinSpan>[0]=[];
+  const joinedSpans=new Map<string,number>();
+  const spanKey=(x:number,z:number,yaw:number)=>[x,z,Math.cos(yaw),Math.sin(yaw)].map(v=>Math.round(v*1000)).join('/');
+  const solidParts:ReturnType<typeof structuralObstacle>[]=[];
   const shoreProbes=new Map<string,ReturnType<typeof shoreStations>>();
   const emitPlacement = (input: PlacementInput, checkTier=false, fitSpan=false): string => {
     if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
@@ -2299,10 +2320,11 @@ function executeMapCodePlanInternal(
     const p=input.position;
     const groundZero=studio && !indoorRoom && !input.foundation && !input.contact && input.terrain===undefined &&
       Array.isArray(p) && p.length===3 && p[1]===0 && sampleTerrainHeight(currentEnvironmentMap(),p[0],p[2])===.5;
-    const terrain = map.sceneMode !== 'indoor'
+    const walkY=studio && !indoorRoom && !input.contact && !input.foundation?optionalFinite(input.walkY):undefined;
+    const terrain = walkY===undefined && map.sceneMode !== 'indoor'
       && input.position !== undefined
       && (input.terrain === true || groundZero || (input.terrain !== false && placementUsesTerrain(input.position)));
-    const terrainOffset = input.terrain === true && input.position !== undefined
+    const terrainOffset = terrain && input.terrain === true && input.position !== undefined
       ? placementExplicitHeight(input.position)
       : undefined;
     const position = input.position === undefined
@@ -2322,6 +2344,15 @@ function executeMapCodePlanInternal(
       input.dimensions === undefined ? undefined : point3(input.dimensions);
     const recommended = (mainMode || spatialPlan) && !dimensions && !input.size && !input.foundation ? asset?.libraryMetadata?.recommendedScale : undefined;
     const fitted = fittedPlacementTransform(asset, input.scale ?? recommended ?? 1, dimensions, asset ? assetBoundsById.get(asset.id) : undefined);
+    if(asset && walkY!==undefined){
+      const top=walkPlane(modelSpace(asset.id));
+      if(top===undefined){
+        reportIssue({key:'no-deck:'+asset.id,code:'code.geometry-unresolved',repaired:false,
+          message:'模型没有覆盖主体的行走平面，请换用有连续板面的构件。'});
+        return '';
+      }
+      position[1]=walkY-top*fitted.scale[1]*(dimensions?.[1]??input.size?.[1]??1);
+    }
     const rotationY=linkedHeading(input,position,referenceId);
     // An access flight is measured between landings. Treating it as a prop
     // scales the top lintel along with the treads and can seal the exit.
@@ -2340,6 +2371,45 @@ function executeMapCodePlanInternal(
           const base=terrain?sampleTerrainHeight(currentEnvironmentMap(),x,z)+(terrainOffset??0):y;
           return emitPlacement({name:asset.name,role:'structure',terrain:false,position:[x,base,z],
             rotationY:rotationY+Math.PI,foundation,assetId:fitStructure({},foundation,'slot:stairs')});
+        }
+      }
+    }
+    const architecture=input.role==='structure' || asset?.tags?.some(t=>
+      ['role-structure','building','carry-under','passage','bridge'].includes(t));
+    if(studio && !indoorRoom && architecture && asset && !input.foundation){
+      const [x,y,z]=position;
+      const base=terrain?sampleTerrainHeight(currentEnvironmentMap(),x,z)+(terrainOffset??0):y;
+      const bounds=assetBoundsById.get(asset.id);
+      if(bounds){
+        const [w,h]=bounds.max.map((v,i)=>(v-bounds.min[i])*fitted.scale[i]*(dimensions?.[i]??input.size?.[i]??1));
+        const fraction=bodyFraction(modelSpace(asset.id));
+        // A small authored lap still belongs to the span. A narrower doorway
+        // or deliberate setback remains independent of the adjoining wall.
+        const span=joinedSpans.get(spanKey(x,z,rotationY));
+        if(dimensions && span!==undefined && Math.abs(span-w)<=Math.min(.12,span*.04)){
+          dimensions[0]=joinSpan(facadeEnds,position,rotationY,w,base,fraction);
+        }else if(fraction<1 && h>=1.6){
+          for(const side of [-1,1])facadeEnds.push({x:x+side*w*Math.cos(rotationY)/2,z:z-side*w*Math.sin(rotationY)/2,
+            y:base,yaw:rotationY,inset:w*(1-fraction)/2});
+        }
+      }
+    }
+    if(checkTier && studio && !indoorRoom && asset && !input.foundation && !architecture &&
+        !input.contact && !input.assemblyId && !input.sourceGuideId){
+      const [x,y,z]=position;
+      const bounds=assetBoundsById.get(asset.id);
+      const ground=sampleTerrainHeight(currentEnvironmentMap(),x,z);
+      const base=terrain?ground+(terrainOffset??0):y;
+      if(bounds && Math.abs(base-ground)<.18){
+        const size=dimensions ?? input.size ?? [1,1,1];
+        const [w,h,d]=bounds.max.map((v,i)=>(v-bounds.min[i])*fitted.scale[i]*size[i]);
+        const inside=solidParts.some(hit=>hit([x,base,z],w,h,d));
+        if(inside || (h>.32 && Math.max(w,d)>.55 &&
+            blocksLane(walkingLines.values(),[x,z],rotationY,w,d,MANDUCK_STANDING.radius+.08))){
+          reportIssue({key:(inside?'inside-solid:':'blocked-lane:')+asset.id+':'+position.join(','),
+            code:'code.geometry-unresolved',repaired:false,message:inside?
+              '物件伸进已搭建的实体构件，请换落点或使用可承托面。':'物件占用已声明的通行中线，请沿路肩或在同一设施内重新选点。'});
+          return '';
         }
       }
     }
@@ -2455,6 +2525,16 @@ function executeMapCodePlanInternal(
       ...(input.foundation ? { foundation: input.foundation } : {}),
       ...placementDesignMetadata(input.groupId ?? (spatialPlan && !input.foundation ? zoneAt(spatialPlan.zones, position)?.id : undefined), input.layer, input.assemblyId, input.assemblyRole)
     });
+    if(studio && !indoorRoom && architecture && asset && !input.foundation){
+      const bounds=assetBoundsById.get(asset.id);
+      if(bounds){
+        const [x,y,z]=position;
+        const bottom=terrain?sampleTerrainHeight(currentEnvironmentMap(),x,z)+(terrainOffset??0):y;
+        const scale=fitted.scale.map((v,i)=>v*placements.at(-1)!.size[i]);
+        const extent=bounds.max.map((v,i)=>(v-bounds.min[i])*scale[i]);
+        solidParts.push(structuralObstacle(modelSpace(asset.id).parts,[x,bottom,z],rotationY,scale,extent));
+      }
+    }
     return referenceId;
   };
   const dimensionsOf = (id:string) => {
@@ -3301,7 +3381,29 @@ function executeMapCodePlanInternal(
       if(!studio)return [];
       record('spans');
       const guide=pathSource(spec);
-      return guide ? pathSpans(guide,spec) : [];
+      const terrain=spec.followGround && !indoorRoom ? currentEnvironmentMap() : undefined;
+      const pieces=guide ? pathSpans(guide,spec,terrain?(x,z)=>sampleTerrainHeight(terrain,x,z):undefined) : [];
+      if(!indoorRoom && (spec.depth??0)>0)for(const s of pieces){
+        joinedSpans.set(spanKey(s.x,s.z,s.rotationY),s.width);
+      }
+      return pieces;
+    },
+    approach(ref:string){
+      record('approach');
+      const host=placements.find(p=>p.referenceId===ref);
+      if(!host?.assetId || host.foundation)return null;
+      const size=dimensionsOf(host.assetId)?.map((n,i)=>n*host.size[i]*host.scale[i]);
+      if(!size)return null;
+      const entry=buildingApproach(modelSpace(host.assetId),size,[host.position[0],host.position[2]],host.rotationY);
+      const {front,back,through}=entry;
+      for(const [door,other,side] of [[front,back,1],[back,front,-1]] as const){
+        if(!door)continue;
+        const run=side*(1+size[2]/2);
+        const end:Point2=through && other?other:
+          [door[0]-Math.sin(host.rotationY)*run,door[1]-Math.cos(host.rotationY)*run];
+        doorLanes.set(ref+':'+side,[door,end]);
+      }
+      return entry;
     },
     // The author specifies a section once. All courses share the same
     // station, orientation and ground sample, even on a curved facade.
@@ -5452,7 +5554,7 @@ function executeMapCodePlanInternal(
       }
       return references;
     },
-    bridge(input: BridgeInput | string, optionsValue?: Omit<BridgeInput, 'waterId'> & { waterId?: string }): void {
+    bridge(input: BridgeInput | string, optionsValue?: Omit<BridgeInput, 'waterId'> & { waterId?: string }) {
       record('bridge');
       if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
       if (typeof input === 'string') {
@@ -5578,6 +5680,12 @@ function executeMapCodePlanInternal(
         sampleTerrainHeight(environmentMap, crossing.start[0], crossing.start[1]),
         sampleTerrainHeight(environmentMap, crossing.end[0], crossing.end[1])
       );
+      // The generic span and abutment both use a bottom origin. A skinned
+      // bridge may carry its walkway below its handrails.
+      const alignTop=studio && !indoorRoom;
+      const walkRise=alignTop && asset?walkPlane(modelSpace(asset.id)):undefined;
+      const spanBase=alignTop && !asset?supportHeight-dimensions[1]:
+        supportHeight-(walkRise??localMinY)*scale[1]*dimensions[1];
       const bridgeName = cleanText(input.name ?? asset?.name ?? '跨水桥', 80);
       const semantic = [input.name, asset?.name, asset?.prompt, ...(asset?.tags ?? []), 'bridge'].filter(Boolean).join(' ');
       const metadata = placementDesignMetadata(input.groupId, input.layer);
@@ -5601,6 +5709,11 @@ function executeMapCodePlanInternal(
           tags: ['route', 'bridge', 'circulation']
         }
       });
+      const ends=[crossing.start,crossing.end].map(([x,z],i):Point2=>{
+        const offset=i?1.8:-1.8;
+        return [x+direction[0]*offset,z+direction[1]*offset];
+      });
+      if(alignTop)walkingLines.set('bridge-'+waterId+'-'+placements.length,[ends[0],...curvePoints,ends[1]]);
       for (let index = 0; index < curvePoints.length - 1; index += 1) {
         const start = curvePoints[index];
         const end = curvePoints[index + 1];
@@ -5613,7 +5726,7 @@ function executeMapCodePlanInternal(
           name: curvePoints.length > 2 ? `${bridgeName} ${index + 1}` : bridgeName,
           position: [
             (start[0] + end[0]) / 2,
-            supportHeight - localMinY * scale[1] * targetSize[1],
+            spanBase,
             (start[1] + end[1]) / 2
           ],
           rotationY: yawFromDirection(segmentDirection),
@@ -5634,7 +5747,7 @@ function executeMapCodePlanInternal(
             referenceId: codePlacementReference(placements.length),
             assetId: null,
             name: `${bridgeName}桥台 ${index + 1}`,
-            position: [point[0], supportHeight - abutmentSize[1] / 2, point[1]],
+            position: [point[0], supportHeight - abutmentSize[1] * (alignTop?1:.5), point[1]],
             rotationY: yawFromDirection(direction),
             scale: [1, 1, 1],
             size: abutmentSize,
@@ -5646,6 +5759,7 @@ function executeMapCodePlanInternal(
           });
         }
       }
+      if(alignTop)return {ends,walkY:supportHeight};
     },
     placeBetween(input: PlaceBetweenInput): void {
       record('placeBetween');
@@ -5761,7 +5875,7 @@ function executeMapCodePlanInternal(
         ...Object.fromEntries(MAIN_MAP_CODE_API_KEYS.map(key => [key, api[key]])),
         ...(options.manduckIntent!==undefined ? {cableway:api.cableway,gates:api.gates} : {}),
         ...(studio ? {spans:api.spans} : {}),
-        ...(studio && !indoorRoom ? {track:api.track,stripe:api.stripe,shore:api.shore,routeNetwork:api.routeNetwork,bay:api.bay,perch:api.perch} : {}),
+        ...(studio && !indoorRoom ? {track:api.track,stripe:api.stripe,shore:api.shore,routeNetwork:api.routeNetwork,approach:api.approach,bay:api.bay,perch:api.perch} : {}),
         ...(isManduckDraft ? {stock:api.stock,nest:api.nest,assetSpace:api.assetSpace} : {})
       }
     : map.sceneMode === 'outdoor' && !options.legacyApis

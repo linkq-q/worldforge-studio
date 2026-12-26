@@ -105,3 +105,28 @@ it('distinguishes a front-only shop from a through arcade by the actual building
   expect(shape([beam,post])).not.toContain('x=0米');
   expect(shape([back,beam,{min:[-4,0,.5],max:[4,4,2.8]}])).toBe('');
 });
+
+it('keeps a long level span, shortens a climb and reports real footing elevations',()=>{
+  const guide:MapGuide={id:'run',name:'',width:1,tags:[],closed:false,curve:'polyline',points:[[0,0],[8,0],[16,0]]};
+  const spans=pathSpans(guide,{step:8,followGround:true},x=>Math.max(0,(x-8)*.35));
+  expect(spans[0].width).toBe(8);
+  expect(spans.length).toBeGreaterThan(3);
+  expect(spans.at(-1)!.b).toEqual([16,0]);
+  expect(spans.at(-1)!.high).toBeCloseTo(2.8);
+  for(const [i,s] of spans.entries()){
+    if(i)expect(s.a).toEqual(spans[i-1].b);
+    expect(s.high!-s.low!).toBeLessThan(.9);
+  }
+  expect(pathSpans(guide,{count:2,followGround:true},x=>x)).toHaveLength(2);
+});
+
+it('keeps actual openings clear when a building is turned and stretched',async()=>{
+  const {buildingApproach}=await import('../src/server/sceneBearing');
+  const front=buildingApproach({localBounds:{min:[-2,0,-2],max:[2,4,2]},parts:[
+    {min:[-2,0,-2],max:[2,4,-1.5]},{min:[-2,0,-2],max:[-.5,4,2]}
+  ]},[8,4,6],[4,10],Math.PI/2);
+  expect(front.through).toBe(false);
+  expect(front.back).toBeUndefined();
+  expect(front.front![0]).toBeGreaterThan(7);
+  expect(front.front![1]).toBeCloseTo(8.5);
+});
