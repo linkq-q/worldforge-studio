@@ -233,12 +233,14 @@ function closePavingSeams(zones: SceneVisualZone[]) {
   return [...fills,...zones];
 }
 
+const explicitPaving = /黄土|夯土|泥地|泥土|土场|土路|dirt (?:field|road|track)|水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i;
+
 // Only finish new, neutral work surfaces. User paint, terrain heights and
 // route geometry stay independent.
 function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: ManduckPlan) {
   if (map.confirmedAt || map.paintStrokes.length || map.renderSchemeId ||
     snow.test(request) || sand.test(request) || eroded.test(request) ||
-    /黄土|夯土|泥地|泥土|土场|土路|dirt (?:field|road|track)|水泥|石板|石砖|砖路|石子路|石铺|石砌|沥青|混凝土|大理石|石街|柏油|公路|跑道|无草|不要草|asphalt|marble|concrete|cobble|paved|highway/i.test(request)) return;
+    explicitPaving.test(request)) return;
   const zones = map.visualSemantics.zones;
   if (dominant(map,'sand') || dominant(map,'snow') || zones.some(z=>z.marking)) return;
   const neutral = new Set(['mandala-alchemy-stone-marble','mandala-farm-stone-cobblestone','mandala-farm-earth']);
@@ -496,7 +498,15 @@ export function manduckGroundBase(map: EditableMap, theme: string,
   const ground: SceneVisualZone={
     id:underlayId,center:[0,0],radius:Math.max(w,d),intensity:courts ? 1 : .82,...zone
   };
-  const layers=[ground,...(courts??zones)];
+  // Isolated pads on sand and waterside sites skip the plaza pass.
+  // Give unfinished pads the approved brick finish without changing markings.
+  const finishPads=request!==undefined && !courts && !explicitPaving.test(request) &&
+    !map.confirmedAt && !map.paintStrokes.length && !map.renderSchemeId && !snow.test(request);
+  const layers=[ground,...(courts??zones).map(z=>
+    finishPads && z.id.startsWith('code:') && z.tags.includes('paving') && !z.materialId &&
+    !z.marking && z.region?.kind!=='path' && !Object.values(z.locks??{}).some(Boolean) &&
+    (!z.material || z.material==='concrete' || z.material==='brick-paver')
+      ? {...z,materialId:'room-floor-chilli',edge:'round' as const} : z)];
   if (!map.paintStrokes.length && !map.renderSchemeId) {
     for (const [i,{center,size}] of bowls.entries()) {
       if (layers.length>=MAX_VISUAL_ZONES) break;

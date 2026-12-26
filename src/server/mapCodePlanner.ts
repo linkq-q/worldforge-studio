@@ -107,6 +107,7 @@ import { indoorAssetTargetCount } from '../shared/indoorScenePlanning';
 import { normalizeHabitatBand } from '../shared/mapHabitat';
 import { outdoorPlacementArea, requestedObjectCount } from './mapPlacementBudget';
 import { normalizeMapAiMaxNewAssets, normalizeMapAiNewAssetRange } from '../shared/mapPlanning';
+import { approachHint, fitFoot } from './sceneBearing';
 import { calculateModelVisualBounds, inspectModelSpace, type Aabb } from '../shared/modelBounds';
 import { normalizeMapDesignSemantics, type MapCompositionLayer, type MapDesignSemantics } from '../shared/mapDesign';
 import {
@@ -1207,7 +1208,7 @@ ${manduck ? '沿同一用途保持规整轴线，让空地有实际作用。保�
       : '',
     focalPreference ? `User focal preference (optional, interpret rather than blindly obey): ${focalPreference}` : ''
   ].filter(Boolean).join('\n\n');
-  const studyLayout = options.sceneStudy?.layout?.(levelDesign ?? '', planningCatalog(reusableAssets,true,true,map.name+' '+prompt));
+  const studyLayout = options.sceneStudy?.layout?.(levelDesign ?? '', planningCatalog(reusableAssets,true,true,map.name+' '+prompt,!map.room));
   let code = options.approvedCode
     ? normalizeMapCodePlan(options.approvedCode)
     : normalizeMapCodePlan(await llmChat([
@@ -2087,6 +2088,12 @@ function executeMapCodePlanInternal(
   // Only a named, single-storey connection proves its floor. Keep mixed,
   // explicit and existing routes reserved across levels.
   const groundConnections = new Set<string>();
+  const bearingRise=new Map<string,number>();
+  const supportCache=new Map<string,ReturnType<typeof inspectModelSpace>>();
+  const modelSpace=(assetId:string)=>{
+    if(!supportCache.has(assetId))supportCache.set(assetId,inspectModelSpace(assetById.get(assetId)?.modelJson));
+    return supportCache.get(assetId)!;
+  };
   const pathSource=(input:PathSpec):MapGuide|undefined=>{
     if(input?.routeId)return currentEnvironmentMap().guides.find(g=>g.id===input.routeId);
     if(!Array.isArray(input?.points) || input.points.length<2)return;
@@ -3295,6 +3302,100 @@ function executeMapCodePlanInternal(
       record('spans');
       const guide=pathSource(spec);
       return guide ? pathSpans(guide,spec) : [];
+    },
+    // The author specifies a section once. All courses share the same
+    // station, orientation and ground sample, even on a curved facade.
+    bay(input:{x:number;z:number;y?:number;width:number;rotationY?:number;layers:[string,number,number,number?,number?][]}){
+      record('bay');
+      if(!studio || indoorRoom || !Array.isArray(input?.layers))return [];
+      const {x,z,width,rotationY=0}=input;
+      if(![x,z,width,rotationY].every(Number.isFinite) || width<=0)return [];
+      let y=optionalFinite(input.y)??sampleTerrainHeight(currentEnvironmentMap(),x,z);
+      const ids:string[]=[];
+      for(const row of input.layers.slice(0,32)){
+        if(!Array.isArray(row))break;
+        const [assetId,height,depth,offset=0,w=width]=row;
+        if(typeof assetId!=='string'|| ![height,depth,offset,w].every(Number.isFinite) || Math.min(height,depth,w)<=0)break;
+        const ref=emitPlacement({assetId,position:[x+Math.sin(rotationY)*offset,y,z+Math.cos(rotationY)*offset],
+          rotationY,terrain:false,dimensions:[w,height,depth],role:'structure'},true);
+        if(!ref)break;
+        ids.push(ref);
+        // A bevel or a decorative patch may project past the bearing plane.
+        const id=placements.at(-1)?.assetId;
+        const bounds=id && assetBoundsById.get(id);
+        let rise=height;
+        if(id && bounds){
+          const [w,h,d]=bounds.max.map((n,i)=>n-bounds.min[i]);
+          const top=modelSpace(id).supportSurfaces.reduce((y,b)=>(b.max[0]-b.min[0])*(b.max[2]-b.min[2])>=w*d*.24?
+            Math.max(y,b.max[1]):y,0);
+          if(top>h*.9 && top<=h)rise*=top/h;
+        }
+        bearingRise.set(ref,rise);
+        y+=rise;
+      }
+      return ids;
+    },
+    // Sample a point on the real host, not the top of its bounding box.
+    // u and v follow the host's local X and Z axes from back left to front right.
+    perch(input:{host:string;assetId:string;u?:number;v?:number;rotationY?:number;dimensions?:Point3}){
+      record('perch');
+      if(!studio || indoorRoom || typeof input?.assetId!=='string')return '';
+      const host=placements.find(p=>p.referenceId===input.host);
+      if(!host?.assetId || host.foundation)return '';
+      const boxes=modelSpace(host.assetId).supportSurfaces;
+      const bounds=assetBoundsById.get(host.assetId);
+      const {u=.5,v=.5,rotationY=host.rotationY}=input;
+      if(!boxes?.length || !bounds || ![u,v,rotationY].every(Number.isFinite) || Math.min(u,v)<0 || Math.max(u,v)>1)return '';
+      const axis=(i:number,t:number)=>bounds.min[i]+t*(bounds.max[i]-bounds.min[i]);
+      const x=axis(0,u),z=axis(2,v);
+      const face=boxes.filter(b=>x>=b.min[0] && x<=b.max[0] && z>=b.min[2] && z<=b.max[2])
+        .sort((a,b)=>b.max[1]-a.max[1])[0];
+      if(!face)return '';
+      const id=libraryId(input.assetId);
+      const asset=assetById.get(id);
+      if(!asset)return '';
+      const size=input.dimensions ?? dimensionsOf(id)?.map(n=>n*(asset.libraryMetadata?.recommendedScale??1)) as Point3|undefined;
+      if(!size || !size.every(n=>Number.isFinite(n)&&n>0))return '';
+      const feet=modelSpace(id).parts.filter(b=>b.min[1]<.035);
+      const dim=dimensionsOf(id);
+      if(!feet.length || !dim)return '';
+      const foot:Aabb={min:[0,0,0],max:[0,0,0]},plane:Aabb={min:[0,0,0],max:[0,0,0]};
+      const at:Point3=[0,0,0];
+      for(const i of [0,2]){
+        const k=host.size[i]*host.scale[i];
+        at[i]=((i===0?x:z)-axis(i,.5))*k;
+        plane.min[i]=(face.min[i]-axis(i,.5))*k;
+        plane.max[i]=(face.max[i]-axis(i,.5))*k;
+        foot.min[i]=Math.min(...feet.map(b=>b.min[i]))*size[i]/dim[i];
+        foot.max[i]=Math.max(...feet.map(b=>b.max[i]))*size[i]/dim[i];
+      }
+      if(assetById.get(host.assetId)?.tags?.includes('walkway-x')){
+        // Keep the passage clear even when the caller chooses the middle.
+        // Account for the whole silhouette and the inside edge of the rail.
+        const gap=MANDUCK_STANDING.radius+.12;
+        const side=v<.5?-1:1;
+        const scale=host.size[2]*host.scale[2];
+        if(side>0)plane.min[2]=Math.max(plane.min[2],gap);
+        else plane.max[2]=Math.min(plane.max[2],-gap);
+        for(const p of modelSpace(host.assetId).parts){
+          if(p.max[1]<=face.max[1]+.01 || p.min[1]>face.max[1]+.1)continue;
+          if(side>0 && p.min[2]>=0)plane.max[2]=Math.min(plane.max[2],p.min[2]*scale);
+          if(side<0 && p.max[2]<=0)plane.min[2]=Math.max(plane.min[2],p.max[2]*scale);
+        }
+        for(const i of [0,2]){
+          foot.min[i]=-size[i]/2;
+          foot.max[i]=size[i]/2;
+        }
+      }
+      const fit=fitFoot(plane,at,foot,rotationY-host.rotationY);
+      if(!fit)return '';
+      const {x:dx,z:dz}=fit,top=face.max[1];
+      const c=Math.cos(host.rotationY),s=Math.sin(host.rotationY);
+      const [px,y,pz]=host.position;
+      const py=host.heightMode==='terrain'||host.terrainOffset!==undefined
+        ?sampleTerrainHeight(currentEnvironmentMap(),px,pz)+(host.terrainOffset??0):y;
+      return emitPlacement({assetId:id,dimensions:size.map(n=>n*fit.factor) as Point3,terrain:false,rotationY,
+        position:[px+c*dx+s*dz,py+(top-bounds.min[1])*host.size[1]*host.scale[1],pz+c*dz-s*dx]},true);
     },
     stripe(spec:PaintSpec) {
       if(!studio || indoorRoom)return '';
@@ -5660,7 +5761,7 @@ function executeMapCodePlanInternal(
         ...Object.fromEntries(MAIN_MAP_CODE_API_KEYS.map(key => [key, api[key]])),
         ...(options.manduckIntent!==undefined ? {cableway:api.cableway,gates:api.gates} : {}),
         ...(studio ? {spans:api.spans} : {}),
-        ...(studio && !indoorRoom ? {track:api.track,stripe:api.stripe,shore:api.shore} : {}),
+        ...(studio && !indoorRoom ? {track:api.track,stripe:api.stripe,shore:api.shore,routeNetwork:api.routeNetwork,bay:api.bay,perch:api.perch} : {}),
         ...(isManduckDraft ? {stock:api.stock,nest:api.nest,assetSpace:api.assetSpace} : {})
       }
     : map.sceneMode === 'outdoor' && !options.legacyApis
@@ -5711,7 +5812,12 @@ function executeMapCodePlanInternal(
         const [box]=getMapObjectVisualAabbs(applyMapOperations(local,[{type:'object.add',object}]));
         if (!box) return null;
         const {min,max}=box;
-        return {min,max,center:min.map((v,i)=>(v+max[i])/2),size:min.map((v,i)=>max[i]-v)};
+        // A section reports the same usable top whether the caller stacks
+        // another course inside bay() or places it later via inspect().
+        const rise=bearingRise.get(ref);
+        const visualMax=rise===undefined?undefined:[...max];
+        if(rise!==undefined)max[1]=min[1]+rise;
+        return {min,max,...(visualMax?{visualMax}:{}),center:min.map((v,i)=>(v+max[i])/2),size:min.map((v,i)=>max[i]-v)};
       }
     });
   }
@@ -7418,7 +7524,12 @@ function catalogHandles(assets: readonly MapAsset[]) {
   return handles;
 }
 
-function planningCatalog(assets: readonly MapAsset[], recommended = false, pools = false, theme = ''): string {
+function planningCatalog(assets: readonly MapAsset[], recommended = false, pools = false, theme = '', approaches = false): string {
+  const addAccess=(asset:MapAsset,dimensions:readonly number[],tags:string[])=>{
+    if(!approaches || dimensions[0]<3 || !asset.tags?.some(t=>['building','carry-under','passage','arch','gate','covered-walk'].includes(t)))return;
+    const hint=approachHint(inspectModelSpace(asset.modelJson),dimensions);
+    if(hint)tags.push(hint);
+  };
   const handles = catalogHandles(assets);
   const byId = new Map([...handles].map(([alias,id])=>[id,alias]));
   const grouped=pools && recommended ? manduckStock(assets) : new Map<string,MapAsset[]>();
@@ -7437,6 +7548,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
       const hint=pools && sceneEntry(asset) && contactHint(asset);
       if (pools && fixtureCount(asset.id)) tags.push('built-in:'+fixtureCount(asset.id));
       if (hint) tags.push(hint);
+      addAccess(asset,dimensions,tags);
       return JSON.stringify([byId.get(asset.id) ?? asset.id,asset.name,...dimensions.map(contextNumber),
         actual[0].toUpperCase(),sizeClass[0].toUpperCase(),Math.round(assetVisualDetail(asset).detail*3),...[...new Set(['role-'+assetSpatialRole(asset),...tags])]]);
     }
@@ -7456,6 +7568,7 @@ function planningCatalog(assets: readonly MapAsset[], recommended = false, pools
         const hint=sceneEntry(asset) && contactHint(asset);
         if (fixtureCount(asset.id)) tags.push('built-in:'+fixtureCount(asset.id));
         if (hint) tags.push(hint);
+        addAccess(asset,dimensions,tags);
         rows.push(JSON.stringify([byId.get(asset.id)??asset.id,asset.name,...dimensions.map(contextNumber),
           Math.round(assetVisualDetail(asset).detail*3),...tags]));
       }
