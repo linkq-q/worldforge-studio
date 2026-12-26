@@ -273,13 +273,25 @@ export function selectSceneAssets(assets: readonly MapAsset[], indoor: boolean, 
 
 // Reserve complete building bays separately from freestanding furniture.
 // Short panels are easy to lose when a description only names the whole building.
-export const needsBays=(text:string)=>/建筑|竞技场|斗兽场|宫城|殿堂|门楼|墙|柱|廊|拱|庭院|园林|楼阁|城堡|宫殿|街道|巷|寺庙|亭|楼宇|立面|城门|围合|古城|遗址|colonnade|arcade|courtyard|castle/i.test(text);
+export const needsBays=(text:string)=>/建筑|粮仓|仓库|引水渠|高架|田径|运动会|校运会|接力|长城|城垣|关隘|堡垒|烽火台|城楼|门楼|广场|剧场|看台|街区|商业街|渔村|村落|港口|车站|浴场|驿站|码头|集市|神庙|竞技场|斗兽场|宫城|殿堂|门楼|墙|柱|廊|拱|庭院|园林|楼阁|城堡|宫殿|街道|巷|寺庙|亭|楼宇|立面|城门|围合|古城|遗址|colonnade|arcade|courtyard|castle/i.test(text);
 export function studyInventory(assets:readonly MapAsset[],indoor:boolean,intent:string) {
   const choices=selectSceneAssets(assets,indoor,intent);
   const assembly=!indoor && needsBays(intent);
+  // Match the activity as well as the location. The same actions can
+  // call for an ancillary building, its fixtures and a few loose props.
+  const needs:RegExp[]=[];
+  if(!indoor){
+    if(/更衣|冲洗|淋浴|戏水|浴场|泳|水上乐园/.test(intent))needs.push(/更衣|澡票|冲洗|寄包|衣篓|躺椅|洗衣棚|布帘通道/);
+    if(/港口|渔|鲜鱼|鱼市|捕捞|水产/.test(intent))needs.push(/收鱼|鱼筐|鱼市|渔|维修艇|木船台|木仓|农舍/);
+    if(/街|市集|小镇|村|码头|园林|湖畔/.test(intent))needs.push(/骑楼|三间铺|店铺|凉棚|转角柱|木亭|街铺|茶棚|交接亭|报刊亭/);
+    if(/学校|校园|宿舍|校运|大学/.test(intent))needs.push(/书包|条幅|公告栏|告示|借还|灰瓦|时钟|装车檐/);
+    if(/比赛|运动会|竞赛|接力|田径|赛场|竞技|运动场|助威/.test(intent))needs.push(/举牌|计时员|接力|助威|裁判|空座木看台/);
+    if(/码头|渡船|车站|进站|乘客|换乘|候车|乘船/.test(intent))needs.push(/验票|候车|售票|木船|维修艇|行李车|等候|穿堂|寄包/);
+  }
   const extra=assets.filter(a=>{
     if(!sceneEntry(a) || a.libraryMetadata?.enabled===false || a.libraryMetadata?.analysisStatus==='pending')return false;
     const tags=a.tags??[];
+    if(needs.some(match=>match.test(a.name)) && !insideBuilding(a) && !tags.includes('place-wall'))return true;
     if(!indoor && /运输|搬运|推车|运货|车队|战车|车轮|拉车/.test(intent) && tags.includes('cart') && !tags.includes('cleaning'))return true;
     if(assembly && exterior(a) && tags.includes('role-structure') && !tags.includes('door'))
       return tags.some(t=>['wall','garden','arch','bridge','column','passage','corridor','covered-walk','roof','entrance'].includes(t));

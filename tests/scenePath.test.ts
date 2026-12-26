@@ -5,7 +5,7 @@ import {createEmptyMap} from '../src/shared/map';
 import {applyMapOperations} from '../src/shared/mapOperations';
 import type { MapGuide } from '../src/shared/mapGuide';
 import {needsBays} from '../src/server/manduckSelection';
-import {studyParts,prepareStudyRoom} from '../scripts/manduckSceneStudy';
+import {studyParts,prepareStudyRoom,studyStock} from '../scripts/manduckSceneStudy';
 
 it('shares corners, obtains the facing from the tangent and closes the curved outside seam',()=>{
   const guide:MapGuide={id:'test',name:'',width:1,tags:[],closed:true,curve:'catmull-rom',
@@ -60,4 +60,48 @@ it('identifies large enclosures from a short brief and avoids a sill across a wa
     const portal=kit.find(a=>a.name===name)!;
     expect(portal.colliderPlan!.boxes.filter(b=>b.max[0]>-.65 && b.min[0]<.65 && b.min[1]<2.4)).toEqual([]);
   }
+});
+
+it('omits underwater filler from outdoor choices without filtering unrelated materials or shore life',()=>{
+  const prop=studyParts('古城')[0];
+  const props=['海藻丛 1','海草岩丛','碎石堆','珊瑚白遮阳伞','小鱼群','芦苇丛'].map((name,i)=>({...prop,name,id:'test'+i}));
+  const stock=studyStock(props,false,'海边浴场');
+  expect(stock.filter(a=>a.id.startsWith('test')).map(a=>a.name)).toEqual(['珊瑚白遮阳伞','小鱼群','芦苇丛']);
+});
+
+it('keeps the bottom of a deep prop inside a tread after turning and scaling it',async()=>{
+  const {fitFoot}=await import('../src/server/sceneBearing');
+  const fit=fitFoot({min:[-1.6,2,-.55],max:[1.6,2,.55]},[1.2,0,.41],
+    {min:[-1.5,0,-.61],max:[1.5,.2,.27]},0);
+  expect(fit!.z).toBeCloseTo(.26);
+  expect(fit!.x).toBeCloseTo(.08);
+  expect(fit!.factor).toBe(1);
+  expect(fitFoot({min:[-1,2,-.5],max:[1,2,.5]},[0,0,0],
+    {min:[-1.5,0,-.61],max:[1.5,.2,.27]},Math.PI/2)).toBeUndefined();
+});
+it('reports accessible banks of a river in downstream order, without phantom end caps',()=>{
+  const map=applyMapOperations(createEmptyMap('fork','a',[60,16,60]),[{
+    type:'water.add',water:{id:'river',type:'river',level:-.05,width:8,depth:2,points:[[0,-22],[0,0],[0,22]]}
+  }]);
+  const all=shoreStations(map,'river');
+  for(const bank of ['left','right']){
+    const samples=all.filter(p=>p.bank===bank);
+    expect(samples.length).toBeGreaterThan(6);
+    expect(samples.every((p,i)=>Math.abs(p.land[0])>4 && Math.abs(p.wade[0])<4 &&
+      p.depth>1.2 && (i===0 || p.edge[1]>samples[i-1].edge[1]))).toBe(true);
+  }
+});
+
+it('distinguishes a front-only shop from a through arcade by the actual building section',async()=>{
+  const {approachHint}=await import('../src/server/sceneBearing');
+  type Box=import('../src/shared/modelBounds').Aabb;
+  const shell:Box={min:[-4,0,-3],max:[4,4,3]};
+  const back:Box={min:[-4,0,-3],max:[4,3,-2.7]};
+  const beam:Box={min:[-4,3,-3],max:[4,4,3]};
+  const post:Box={min:[-.3,0,-3],max:[.3,4,3]};
+  const shape=(parts:Box[])=>approachHint({localBounds:shell,parts},[8,4,6]);
+  expect(shape([back,beam,post])).toContain('入口+Z');
+  expect(shape([beam,post])).toContain('穿通Z');
+  expect(shape([beam,post])).not.toContain('x=0米');
+  expect(shape([back,beam,{min:[-4,0,.5],max:[4,4,2.8]}])).toBe('');
 });

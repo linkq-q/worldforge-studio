@@ -100,12 +100,14 @@ export function prepareStudyRoom(map:EditableMap, prompt:string, footprint?:[num
 let parts:MapAsset[]|undefined;
 export function studyParts(brief:string) {
   parts??=JSON.parse(gunzipSync(readFileSync(new URL('../assets/manduck/study-parts.json.gz',import.meta.url))).toString('utf8')) as MapAsset[];
-  const stone=/石|古典|宫殿|古堡|竞技场|斗兽场|城堡|欧式|西式|神庙|遗址|拱廊|罗马/.test(brief);
-  const east=/中式|宫城|古风|园林|皇家|国风|城门|宫墙|城楼|古城|楼阁|寺庙|古镇|水乡|楼台|飞檐/.test(brief);
+  const stone=/石|堡垒|古典|欧陆|古堡|宫殿|竞技场|斗兽场|城堡|欧式|西式|神庙|遗址|拱廊|罗马|看台|剧场|引水渠/.test(brief);
+  const masonry=/长城|古墙|防御|垛墙|堡垒|要塞|边关|关隘|城防|烽火|石墙|城堡/.test(brief);
+  const east=/中式|宫城|长城|关隘|烽火台|古风|园林|皇家|国风|城门|宫墙|城楼|楼阁|寺庙|古镇|水乡|楼台|飞檐/.test(brief) || (!stone && /古城/.test(brief));
   return parts.filter(a=>{
-    if(a.tags?.includes('heritage-east'))return east;
+    if(a.tags?.includes('masonry'))return masonry;
+    if(a.tags?.includes('heritage-east'))return east && !(masonry && /朱红城墙|皇家观礼/.test(a.name));
     if(a.tags?.includes('heritage-stone'))return stone && (!east || /西式|罗马/.test(brief));
-    if(/跑|队|举牌/.test(a.name))return /赛|队|运动|体育|训练|跑|球场|看台/.test(brief);
+    if(/跑|队|举牌/.test(a.name))return /赛|运动队|运动|体育|训练|跑|球场|看台|举牌|助威/.test(brief);
     if(/餐/.test(a.name))return /食|餐|吃|咖啡/.test(brief);
     if(/园丁/.test(a.name))return /公园|园林|花|植物|农/.test(brief);
     return true;
@@ -116,6 +118,8 @@ export function studyStock(assets:MapAsset[],indoor:boolean,brief:string):MapAss
   for(const asset of [...(indoor?ribbonWindows():studyParts(brief)),...assets]){
     const tags=asset.tags??[];
     const name=asset.name;
+    if(!indoor && /水草|海草岩|海藻丛|水藻|碎石堆|水底碎石|卵石丛/.test(name))continue;
+    if(!indoor && /举牌鸭|白石阶梯看台/.test(name) && !/赛|运动|演出|看台|剧场|观众|助威|举牌/.test(brief))continue;
     if(!indoor && !brief.includes(name) && /毛巾车|贯通冲洗|泳圈|救生岗|遮阳伞组|浴巾篮|沙滩伞|浅海浮标/.test(name) &&
       !/海|水上|水边|泳|沙滩|救生|浴|浮|漂|戏水|码头|河|岸|湖|溪|池塘|港湾|漂流|beach|water/i.test(brief))continue;
     if(tags.includes('exterior') && tags.includes('door') && !indoor)continue;
@@ -142,9 +146,12 @@ const interiors = `
 站在夹层下、楼梯出口和各层工作面看，明暗有别且暗处能辨物。按视线与受光位置反推开窗方向、形状和高度。检查光会不会被楼板挡住。侧窗能照亮活动时保留原顶。有明确采光或建筑用途才需要以下屋顶接口。
 api.roof({shape:"classic"平窗 | "dome"穹顶 | "octagon"八角 | "vault"筒拱,center:[x,z],size:[宽,深],angle:平面旋转度数,rise:起拱米数0至6})，可用 {shape:"polygon",points:[[x,z],...],rise:2} 画凸多边形。开口完全在室内且互不重叠，返回成功与否。通透建筑优先用库存里的可拼曲顶 api.roof({shape:"assembly",assetId:拱顶建筑件ID})，程序按真实尺寸拼完整屋面，自动取消盒盖，勿重复摆架。已有自搭屋面用 {shape:"open"}，没有合适构件才用 {shape:"glass",rise:4} 做整片弧形玻璃顶。立面用连续长窗，门窗不可重叠。`;
 const grounds = `
-室外普通落地一律 position:[x,z]，默认半米台地上 [x,0,z] 也会贴地。地块与路在入口接合，支路与主路宽度有别。把自然物当成有用途的空间元素，和使用它们的活动一起布置。围墙已自动生成，勿再用外围组件作内场隔墙。先定各处活动的实际前沿与所需纵深，选择能看懂主要活动的入场视角。从人要去哪里推导路线，面向街道的设施和道路用同一组坐标与方向计算。铺地只托起对应活动，路段止于入口。留出横穿口和自然地表。球场连同缓冲必须在同一块平地。成对器材互相正对，旋转用 Math.atan2(对面x-自己x,对面z-自己z)。比赛参与者和器材在场内，配套在场外。`;
-const waterside = `需要水域时用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于海湾、河口以外的片状水域以及延伸到边界的海面，边线贴场地边即可，河用 type:"river" 加 width 和一条不闭合的中心线。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。在可接近的水面组织有遮挡、有缝隙的活动，让变身后的人能混入相似物。玩家在水底走，从岸上往下看，水下哪里真能遮住身形，怎样从岸边进去再出来？沿着能进出的水下空间安排大小参照物和留给玩家的空档。开挖后用 api.shore(水域ID) 实测片状水岸，返回沿岸站点数组。每站 land、edge、wade、deep 均为[x,z]，依次是陆侧、岸线、约1米水深、较深水域，depth 是深处水深。access 为真表示该段保留上下岸通道。其余站点的 wade 适合能让玩家站在水底变身混入的浮物，深处配鱼和远景。用错层的水底和水面物体区分浅滩与深水。结合不同尺度的水上生命或浮具，在水域内部不同岸段留出能变成同伴的空隙。鱼类 position:[x,z] 在可见底面上方，选 float 时分布在不同水深。浮具停在水面，用 api.place({assetId,position:[x,z],contact:"float",waterId:"已建水域id"})。`;
-const reliefGuide = `凹地仅用于适合滑行或起伏的区域，独立避开球场。先于水和放物调用 api.relief({baseY:0.5,forms:[{kind:"bowl",center:[x,z],size:[宽,深],profile:"bank"}]}) 塑造连续碗池。让程序按尺度计算落差，仅在用户指定标高时传 y。用充足的长轴长度换取落差，两端保留走出池子的宽口。让人能从池外看清内壁，保持完整滑行面。`;
+室外按人从哪来、去哪儿组织空间。先定义活动入口与路口的共享坐标。真实行走的主路及通往重要设施的支路用 api.route 的 surface:"soil"，surface:"none" 只是不可见的参考线。开放线路的两端落在入口、相接的路或能看见的停靠设施，终点留减速和转身余地。路网可用 api.routeNetwork({id,nodes:[{id,point:[x,z]}],edges:[{id,from:节点ID,to:节点ID,via:可选转弯点数组,width,surface:"soil"}]}) 让相邻段共用路口，返回路线ID数组。分清穿行的路与停留的场地，避免铺成一片。目录里“穿通Z”才适合当直穿通道，“入口+Z/-Z”指只从该侧进，x 是默认尺寸下通口在建筑局部横轴的偏移。取入口前一点作路端，墙背走绕行路。沿坡或狭长建筑的主通道中线、楼梯两端留出身位，让行人停在能错身的加宽处。室外落地 position:[x,z]。position:[x,y,z] 的 y 是底面海拔，dimensions[1] 只改变物件本身的高度。球场与缓冲在同一平地，对向设备 rotationY=Math.atan2(对面x-自己x,对面z-自己z)。`;
+const building = `
+顺着建筑画一段有代表性的剖面，按策划的承托关系在同一轮廓上延续，决定哪里开门、转角、断开或改变高低。可自由写函数。推荐对每段 s 调一次 const ids=api.bay({...s,layers})，按从下到上叠放本段，返回每件实例ID数组。s 含 x,z,width,rotationY，可选起点海拔 y，默认地表。layers 是数组，每项 [款式ID,构件高度,进深,可选沿正面偏移米数,可选替换宽度]。程序按实测承托平面累加高度。对返回的实例，api.inspect(id).max[1] 即承托高度，visualMax 为含饰边外沿。段数和层次由空间决定。用 api.spans 的弦长及 depth 转角补量拼出连续立面。只有顶面能承托的构件才向上叠。分开通行的廊道和柱子，梯脚梯顶留净空。登台石阶的 +Z 是低端，进深至少为高差的1.9倍。
+给可停留的台面、台阶看席放人或物用 api.perch({host:已放实例ID,assetId:单人或物品款式ID,u,v,rotationY?})，u 从左到右，v 从后到前，均为 0 到 1 的相对位置，自动测这里的真实高度。优先单人、单件，踏面太窄返回空串，改选占地较小的物件或留空。交错选择有生活感的几处，保留空席与通行面，避开楼梯。`;
+const waterside = `需要水域时用 api.water("id",{type:"lake",points:[[x,z],...],level:0.45,depth:2,carveTerrain:true})，适用于湖与有纵深的海湾。先让水塑造两岸空间。河溪用 type:"river" 加 width 和不闭合中心线，先取场内的内弯、外弯，再接两端的入水出水口。将岸路和驿站从河道推算出来，让两岸都能容下人和设施。海岸从水陆活动推导凹湾。岸边建筑宜让轮廓随水势转向，取岸线相邻点的切向、陆侧与净深来推算。默认平地高0.5，海拔淹没模式不会自动挖出水。用真实水陆交界组织岸线，涉水小物可显式指定 [x,水面高度,z]。在可接近的水面组织有遮挡、有缝隙的活动，让变身后的人能混入相似物。玩家在水底走，从岸上往下看，水下哪里真能遮住身形，怎样从岸边进去再出来？开挖后用 api.shore(水域ID) 实测水岸，返回沿岸站点数组。河流按 bank 为 "left" 或 "right" 分成顺流的两岸，适合定位驿站、渡口和桥头。跨水用 api.bridge({waterId,crossingCenter:[水中x,z],direction:[跨水方向dx,dz],dimensions:[宽,高,长]})。每站 land、edge、wade、deep 均为[x,z]，依次是陆侧、岸线、约1米水深、较深水域，depth 是深处水深。access 为真表示该段保留上下岸通道。其余站点的 wade 适合能让玩家站在水底变身混入的浮物，深处配鱼和远景。水底干净。水上的东西只选有用途的，避免把岸边活动变成整排浮具。结合不同尺度的水上生命或浮具，在水域内部不同岸段留出能变成同伴的空隙。鱼类 position:[x,z] 在可见底面上方，选 float 时分布在不同水深。浮具停在水面，用 api.place({assetId,position:[x,z],contact:"float",waterId:"已建水域id"})。`;
+
 
 export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string, capture:(v:Sketch)=>void): Study {
   if (arm==='A') return {};
@@ -155,20 +162,21 @@ export function sceneStudy(arm:'A'|'B'|'C'|'D', map: EditableMap, prompt:string,
   const roomTools=oneStorey ? interiors.replace(/需要多层时[^\n]*/,'本场地按单层安排，保留窗前视线。') : interiors;
   const topic=prompt.split('本次库存')[0];
   const water=/水上|泳|海|岸|河|溪|湖|池塘|水域|水边|桥|沙滩|码头|湿地|滨水|水鸟|江畔|水乡|池边|港湾|water|river|lake|beach/i.test(topic);
-  const sculpt=/滑板|碗池|越野|坡地|山地|地形|滑雪|高差|洼地|起伏|skate|bowl/i.test(topic);
   let landGuide=outdoor;
   if(enhanced) {
     const athletic=/田径|运动场|接力|跑步|跑道|运动会|校运会|慢跑|夜跑|running track/i.test(topic);
     const assemble=needsBays(topic);
-    const drawing='同一条折线或曲线能同时控制铺色、建筑和活动。path={points:[[x,z],...],closed:true或false,curve:"polyline"或"catmull-rom"}，已有道路或跑道直接用 path={routeId:路线ID}。api.stripe({...path,id:"唯一名",width:米,color:"#ad5334",edge:"#fff2c2",dash:米}) 只画地面色带，边线和虚线可省，后画的覆盖前面的。适合场地界线、步道镶边、导视、装饰图案。api.spans({...path,step:建议每跨米数}) 返回连续段数组，每段 {a,b,x,z,width,rotationY,normal:[nx,nz]}，a、b 为端点，x,z 为跨中，width 是精确弦长，rotationY 让构件的宽沿路径，normal 是正面方向。需要拼实墙时可加 depth:构件进深，width 会包含外转角补量。直线逐边均分保留拐角，曲线按弧长，也可传 count 指定总跨数。可用来布置连续墙、成排行进的人、沿途设施或分段留口。';
-    const site=grounds+drawing+(assemble?'大建筑可以自己写函数按跨度拼接库存中 role-structure 的开间。先推导共同的基线、层高、转角和通行空洞。对每段以端点中点放一跨，本地宽沿 X，旋转 -Math.atan2(dz,dx)，弯曲立面用弦长。测量一个标准开间，再用 api.spans 沿真实轮廓放样。先确定内外层之间哪里供人绕行，按实际厚度留出可连续通行的空间，柱子所在的墙线不能兼作纵向通廊。先把建筑做完整，再做附属活动。重复构件可以大量复用。可拼装的结构件 dimensions:[段.width+拼缝余量,本层高,进深] 按三轴精确设置。承重墙、带平顶的拱廊可分层叠搭，花园独立拱门的肩部是空的，只能单放。同一立面的正面朝向一致，转弯处让外缘也相接。以上一层实心承托面接下一层，考虑檐口、转角、内外侧的纵深关系。看台若高出地面必须有实体承托。入口和廊下可通行。登台石阶和看台阶梯用于连接不同高度，+Z 为低端、-Z 是高端，dimensions:[净宽,高差,水平进深]，水平进深至少是高差的 1.9 倍，真实落脚平台应贴齐梯顶。再布置建筑内外的人与事件。':'')+(athletic?'田径跑道用 const loop=api.track({id:"loop",center:[x,z],size:[外宽,外深],lanes:4,laneWidth:1.2,color:"red"或"blue"}) 自动绘制闭合弯道、白色分道线与终点。返回 {id,inner:[净宽,净深],points,width,center}，越出场地返回 null。以 points 取样安排跑者，以 inner 定内场。非标准路线可用 api.route({id,points,width,curve:"catmull-rom",closed:true,surface:"track",lanes:2})。':'')+(sculpt?reliefGuide:'')+(water?waterside:'');
+    const drawing='同一条折线或曲线能同时控制铺色、建筑和活动。开放线路从真实到达点反推，末段和入口、停靠面或交汇口共用端点与朝向。沿线的重要活动要有空间承接来去的人。path={points:[[x,z],...],closed:true或false,curve:"polyline"或"catmull-rom"}，已有道路或跑道直接用 path={routeId:路线ID}。api.stripe({...path,id:"唯一名",width:米,color:"#ad5334",edge:"#fff2c2",dash:米}) 只画地面色带，边线和虚线可省，后画的覆盖前面的。适合场地界线、步道镶边、导视、装饰图案。api.spans({...path,step:建议每跨米数}) 返回连续段数组，每段 {a,b,x,z,width,rotationY,normal:[nx,nz]}，a、b 为端点，x,z 为跨中，width 是精确弦长，rotationY 让构件的宽沿路径，normal 是正面方向。需要拼实墙时可加 depth:构件进深，width 会包含外转角补量。直线逐边均分保留拐角，曲线按弧长，也可传 count 指定总跨数。可用来布置连续墙、成排行进的人、沿途设施或分段留口。';
+    const landscape=/山岭|长城|山地|山脊|丘陵|半山|山坡|山脚|山谷|峰顶|山路|高低起伏|坡地/.test(topic) && !/平地|平坦|无高差/.test(topic);
+    const relief=landscape?'地势起伏用 api.relief({baseY:0.5,forms:[{kind:"ridge",points:[[x,海拔y,z],...],width:山脊总宽米}]})，先于水和所有建筑，只调一次，points 取界内至少两点、相邻间距至少1米，宽度不少于2米，中间四成是脊顶。以这条平面轴线计算实际标高和建筑分段，让高低变化沿路可见。坡上墙基向下埋到较低端，顶面相邻跨的高差要能迈步或跳跃。高架通路走在构件顶面，地面引导路只画到入口。':'';
+    const site=grounds+relief+drawing+(assemble || athletic ? building:'')+(athletic?'田径跑道用 const loop=api.track({id:"loop",center:[x,z],size:[外宽,外深],lanes:4,laneWidth:1.2,color:"red"或"blue"}) 自动绘制闭合弯道、白色分道线与终点。返回 {id,inner:[净宽,净深],points,width,center}，越出场地返回 null。以 points 取样安排跑者，以 inner 定内场。非标准路线可用 api.route({id,points,width,curve:"catmull-rom",closed:true,surface:"track",lanes:2})。':'')+(water?waterside:'');
     landGuide=outdoor.replace(/api.water.*?中心线。/,'').replace('api.spawn([x,z],yaw度数) 设置出生点。','')+site;
   }
   return {
     studioTools:enhanced,
-    plan:questions+(enhanced && !map.room && needsBays(topic)?'大型建筑作为完整空间来设计。想象从远处走到内部，建筑截面如何由基座、承重、层间、开口和顶部组成，沿哪条轮廓延续，哪里中断？人进入建筑后又能穿行到哪里？目录里的小构件可多次拼装。':'')+(arm==='C'?sketch:enhanced?guided+(map.sceneMode==='indoor'?
+    plan:questions+(enhanced && !map.room && /河|溪|运河|江畔/.test(topic)?'先设计水系再考虑道路。水从哪里进，怎样穿入场地腹地形成内外弯，怎样从另一处离开？两岸各发生什么，哪里能过河？':'')+(enhanced && !map.room && needsBays(topic)?'把建筑当成可进入的空间。找出构成它的典型一段，沿什么轮廓重复？从脚下到上方什么托住什么？不同来意的人从哪进、在何处交汇、从哪离开？用目录里能组合的部件表达，建筑规模和层次服从题面。':'')+(arm==='C'?sketch:enhanced?guided+(map.sceneMode==='indoor'?
       (oneStorey?'单层小场地。':'')+'写出入场那一眼最想让玩家看清的东西。按平面和剖面一起想象：每层哪里值得停留，能与哪里互相看见？外轮廓和净高如何配合这些视线和活动？光源的方向、形状和影子怎样引导这一眼？':
-      '从入口到最远的一项活动，怎样让人在途中停留，产生下一处想去的地方？从场地中心回望，哪里有遮挡、哪里能看得远？') :''),
+      '从场所特有的事件推导现场需要哪些真实设施。想象入场者一路走到每处活动，如何辨认目的地？重要线路的两端如何接进现场？围绕建筑与顺势延伸的空间，哪种更能表现这里的尺度？活动若需要室外服务，把入口、遮蔽与工作空间当成能进去的建筑来想。横跨水域的行程怎样走完？从场地中心回望，哪里有遮挡、哪里能看得远？') :''),
     layout(brief,catalog) {
       const info=[prompt,'场地宽高深 '+size.join(' × ')+' 米', '策划交接',brief];
       if (arm==='C') {

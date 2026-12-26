@@ -155,8 +155,9 @@ it('only describes special terrain when it fits the outdoor activity and gives g
   const guide=(prompt:string)=>sceneStudy('D',ground,prompt,vi.fn()).layout!('brief','stock')[0];
   expect(guide('社区篮球公园')).not.toContain('api.relief(');
   expect(guide('社区篮球公园')).not.toContain('api.water(');
-  expect(guide('海边的滑板公园')).toContain('api.relief(');
-  expect(guide('海边的滑板公园')).toContain('api.water(');
+  expect(guide('海边山地公园')).toContain('api.relief(');
+  expect(guide('平坦的海边公园')).not.toContain('api.relief(');
+  expect(guide('海边山地公园')).toContain('api.water(');
   const indoor=sceneStudy('D',room(),'中庭',vi.fn()).layout!('brief','stock')[0];
   expect(indoor).toContain('共用一个采光中心');
   expect(indoor).toContain('shape:"assembly"');
@@ -604,4 +605,54 @@ it('uses the walking surface between outdoor landings instead of scaling a block
   expect(stair.foundation!.walkSurface).toBe('continuous');
   expect(stair.foundation!.slope*stair.foundation!.depth).toBeCloseTo(2.4);
   expect(Math.cos(stair.transform.rotation[1])).toBeCloseTo(-1);
+},30000);
+
+it('stacks a variable section on measured support and seats individuals on the chosen step',async()=>{
+  const out=await build('石砌拱廊与看台',`function plan(api){
+    const ids=api.bay({x:4,z:6,width:5,rotationY:Math.PI/2,layers:[['@ac21f605',3.5,4],['@c9556b00',2.4,1,.8]]});
+    if(ids.length!==2)throw Error('wrong_section');
+    const base=api.inspect(ids[0]),cap=api.inspect(ids[1]);
+    if(Math.abs(base.max[1]-cap.min[1])>.001 || !(base.visualMax[1]>base.max[1]))throw Error('false_top');
+    const seat=api.place({assetId:'@4a728504',position:[-6,-6],dimensions:[5,3,6],rotationY:Math.PI/2});
+    for(const v of [.25,.75]) api.perch({host:seat,assetId:'@8417cc98',u:.5,v});
+  }`,createEmptyMap('露天剧场','stage',[60,16,60]));
+  const cap=out.objects.find(o=>o.assetId?.includes('c9556b00'))!;
+  expect(cap.transform.position[0]).toBeCloseTo(4.8);
+  expect(cap.transform.position[1]).toBeCloseTo(3.5*4/4.153517,3);
+  expect(cap.transform.position[2]).toBeCloseTo(6);
+  const riders=out.objects.filter(o=>o.assetId?.includes('8417cc98'));
+  expect(riders).toHaveLength(2);
+  expect(riders[0].transform.position[0]).toBeCloseTo(-7.5,1);
+  expect(riders[0].transform.position[1]-riders[1].transform.position[1]).toBeCloseTo(1.5,1);
+},30000);
+
+it('gives an isolated waterside apron a finish without touching explicit materials',async()=>{
+  const out=await build('海滩骑行道',`function plan(api){
+    api.surface({id:'rest',surface:'paving',region:{kind:'polygon',points:[[-5,-5],[5,-5],[5,5],[-5,5]]}});
+    api.place({assetId:'@8417cc98',position:[2,2]});
+  }`,createEmptyMap('海滩骑行道','bay',[60,16,60]));
+  expect(out.visualSemantics.zones.find(z=>z.id.includes('rest'))?.materialId).toBeTruthy();
+},30000);
+
+it('shares actual junctions between visible roads when building an outdoor study',async()=>{
+  const m=await build('集市',`function plan(api){
+    api.routeNetwork({id:'lanes',nodes:[{id:'a',point:[-12,2]},{id:'b',point:[3,2]},{id:'c',point:[3,-9]}],
+      edges:[{id:'road',from:'a',to:'b',width:3,surface:'soil'},{id:'alley',from:'b',to:'c',width:2,surface:'soil'}]});
+    api.place({assetId:'@8417cc98',position:[9,12]});
+  }`,createEmptyMap('小巷','lanes',[60,16,60]));
+  expect(m.guides).toHaveLength(2);
+  expect(m.guides[0].points.at(-1)).toEqual(m.guides[1].points[0]);
+  expect(m.visualSemantics.zones.filter(z=>z.region?.kind==='path')).toHaveLength(2);
+},30000);
+
+it('leaves a continuous lane on tagged walkable spans with a centered perch request',async()=>{
+  const out=await build('山岭垛墙',`function plan(api){
+    const [host]=api.bay({x:3,z:4,width:6,rotationY:Math.PI/2,layers:[['@b1aa7349',5.12,4.22]]});
+    api.perch({host,assetId:'@8417cc98',dimensions:[1,1,1]});
+  }`,createEmptyMap('山岭垛墙','wall',[60,16,60]));
+  const rider=out.objects.find(o=>o.assetId?.includes('8417cc98'))!;
+  const side=Math.abs(rider.transform.position[0]-3);
+  expect(side).toBeGreaterThan(.95);
+  expect(side).toBeLessThan(1.19);
+  expect(rider.transform.position[2]).toBeCloseTo(4,1);
 },30000);
