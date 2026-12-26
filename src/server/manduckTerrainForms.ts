@@ -13,7 +13,7 @@ export function canShapeManduckGround(map: EditableMap, prompt: string) {
 
 type Cell = { run:number; clearance:number; drift:number; packed:number };
 type Shape = (x: number, z: number, ground: number, cell:Cell) => number;
-type Form = { ski?:unknown; id?:unknown; kind?: unknown; points?: unknown; width?: unknown; center?: unknown; size?: unknown; y?: unknown };
+type Form = { ski?:unknown; id?:unknown; kind?: unknown; points?: unknown; width?: unknown; center?: unknown; size?: unknown; y?: unknown; profile?:unknown };
 
 function smooth(t: number) {
   t = Math.max(0, Math.min(1, t));
@@ -39,9 +39,23 @@ export function manduckTerrainForms(map: EditableMap, input: { baseY?: unknown; 
       const { center, size } = form;
       if (!Array.isArray(center) || !Array.isArray(size) || !valid(center[0], width) || !valid(center[1], depth) ||
           !span(size[0]) || !span(size[1])) throw new Error('relief_invalid_bowl');
-      const bottom = level(form.y);
+      const bank=form.profile==='bank', short=Math.min(size[0],size[1]),long=Math.max(size[0],size[1]);
+      const bottom=level(bank && form.y===undefined ? baseY-Math.min(short*.2,long*.15,4.5) : form.y);
       return (x, z, ground) => {
         const radius = Math.hypot((x - center[0]) * 2 / size[0], (z - center[1]) * 2 / size[1]);
+        if(bank){
+          // Steep sides and two walk-out ends. Ease in/out over 15% each,
+          // limiting longitudinal slope below the 30 degree walking limit.
+          if(radius>=1)return ground;
+          const inset=radius ? Math.hypot(x-center[0],z-center[1])*(1/radius-1) : Infinity;
+          const t=Math.max(0,1-inset/(short*.35));
+          const v=Math.max(0,(radius-.31)/.69),ease=.15;
+          const exit=v<ease ? v*v/(2*ease) : v>1-ease ? 1-ease-(1-v)**2/(2*ease) : v-ease/2;
+          const along=Math.abs(size[0]>=size[1] ? (x-center[0])/size[0] : (z-center[1])/size[1]);
+          const mix=smooth((2*along/(radius||1)-.65)/.24);
+          const rise=(1-mix)*smooth(t)*(.6+.4*t)+mix*exit/(1-ease);
+          return ground+Math.min(0,bottom-ground)*(1-rise);
+        }
         return ground + Math.min(0, bottom - ground) * smooth((1 - radius) / .7);
       };
     }

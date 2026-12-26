@@ -235,3 +235,18 @@ it('共用缓坡的厘米级标高差仍按原地形柔和过渡，避免牵动�
   // At z=0 the second run's shoulder has 20/27 influence.
   expect(sampleTerrainHeight(next, 0, 0)).toBeCloseTo(2.5 - .04 * 20 / 27, 2);
 });
+
+it('sizes the bank from the short span while respecting explicit bowl bottom levels',()=>{
+  function make(size:number[],y?:number){
+    const op=manduckRelief(blank(),{baseY:.5,forms:[{kind:'bowl',profile:'bank',center:[0,0],size,y}]},'滑板公园');
+    return applyMapOperations(blank(),[op]);
+  }
+  const s=make([30,20]);
+  expectWalkBothWays(s,[[-17,0],[0,0],[17,0]]);
+  expect(sampleTerrainHeight(s,0,0)).toBeCloseTo(-3.5);
+  expect(sampleTerrainHeight(s,4,0)).toBeCloseTo(-3.5,1);
+  expect(sampleTerrainHeight(s,0,9)).toBeGreaterThan(-1.4);
+  expect(sampleTerrainHeight(s,0,11)).toBeCloseTo(.5);
+  expect(sampleTerrainHeight(make([14,10]),0,0)).toBeCloseTo(-1.5);
+  expect(sampleTerrainHeight(make([20,18],-2),0,0)).toBeCloseTo(-2);
+});
