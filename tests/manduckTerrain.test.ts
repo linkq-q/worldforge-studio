@@ -455,3 +455,28 @@ it('keeps the outdoor default for everyday objects and times before sunset',()=>
   for (const name of ['雨夜码头','雨靴店，细雨','下雨前的明暗','黄昏后','雨后农庄','雨具店里雾蒙蒙','深夜还在营业'])
     expect(useDraftDaylight({...m,name},name),name).toBe(false);
 });
+
+it('retains major diagonals on a paved polygon even if it occupies most of its bounds',()=>{
+  const m=plain();
+  const points:[number,number][]=[[-28,-17],[-17,-28],[17,-28],[28,-17],[28,17],[17,28],[-17,28],[-28,17]];
+  m.visualSemantics.zones=[{id:'code:plaza',center:[0,0],radius:28,intensity:1,tags:['paving'],
+    region:{kind:'polygon',points},material:'concrete',materialId:'mandala-alchemy-stone-marble'},
+    {id:'code:lane',center:[0,0],radius:10,intensity:1,tags:['soil'],
+      region:{kind:'path',points:[[0,-20],[0,20]],width:3},material:'compacted-earth'}];
+  const zones=applyMapOperations(m,manduckGroundBase(m,'户外广场',[],'街巷')).visualSemantics.zones;
+  expect(zones.find(z=>z.id==='code:plaza')?.region).toEqual({kind:'polygon',points});
+});
+
+it('keeps visible routes legible across the interior of paved areas of different shapes',()=>{
+  const m=plain();
+  const points:[number,number][]=[[-12,-12],[12,-12],[12,12],[-12,12]];
+  for(const region of [{kind:'circle' as const,x:0,z:0,radius:14},{kind:'polygon' as const,points}]){
+    m.visualSemantics.zones=[
+      {id:'code:plaza',center:[0,0],radius:14,intensity:1,tags:['paving'],region,material:'concrete'},
+      ...[-3,3].map(x=>({id:'code:route:'+x,center:[x,0] as [number,number],radius:11,intensity:1,tags:['soil' as const],
+        region:{kind:'path' as const,points:[[x,-11],[x,11]] as [number,number][],width:3},material:'compacted-earth' as const,materialId:'mandala-farm-earth'}))];
+    const zones=applyMapOperations(m,manduckGroundBase(m,'户外广场',[],'街巷')).visualSemantics.zones;
+    expect(zones.find(z=>z.id==='code:plaza')?.materialId).toBe('room-floor-marine');
+    expect(zones.find(z=>z.id==='code:route:3')?.materialId).toBe('mandala-farm-earth');
+  }
+});

@@ -276,7 +276,8 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
     !Object.values(z.locks ?? {}).some(Boolean) && !z.tags.includes('sand') && !z.tags.includes('snow') && (z.tags.includes('paving') || z.tags.includes('soil')) &&
     (!z.materialId || neutral.has(z.materialId)) && z.material !== 'asphalt' && z.material !== 'mud';
   const patches = zones.filter(work);
-  if (!striped && (patches.length < 2 || !patches.some(z=>z.region?.kind==='polygon'))) return;
+  const pavedAreas=patches.filter(z=>z.tags.includes('paving') && (z.region?.kind==='polygon' || z.region?.kind==='circle'));
+  if (!striped && (patches.length < 2 || (!pavedAreas.length && !patches.some(z=>z.region?.kind==='polygon')))) return;
   // Earth can connect scattered yards. Once most of the site is paved,
   // preserve a quieter second surface so the street is still legible.
   const pads = patches.filter(z => z.region?.kind === 'polygon');
@@ -287,6 +288,26 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
     if (!streets || /赛|运动|公园|滑道|滑行|雪橇|速降|跑酷|训练|坡|碗池|泵道|骑行道|轮滑场|滑板场|track|park|course|bowl|race|downhill/i.test(request)) return;
   }
   const hard = pads.filter(z => z.tags.includes('paving'));
+  // A small shared forecourt can hide an entire network, even on a large
+  // site. Sample the travelled length, not the number of authored points.
+  const roads=patches.filter(z=>z.region?.kind==='path' && z.id.startsWith('code:route:') && z.tags.includes('soil'));
+  const shared=new Set<SceneVisualZone>();
+  if(!striped && roads.length>1 && pavedAreas.length){
+    for(const road of roads){
+      if(road.region?.kind!=='path')continue;
+      const pts=road.region.points;
+      for(let i=1;i<pts.length && shared.size<pavedAreas.length;i++){
+        const [x,z]=pts[i-1],dx=pts[i][0]-x,dz=pts[i][1]-z;
+        const n=Math.min(64,Math.max(1,Math.ceil(Math.hypot(dx,dz)/2)));
+        for(let k=0;k<n;k++){
+          const t=(k+.5)/n;
+          for(const pad of pavedAreas)if(!shared.has(pad) && visualZoneWeight(pad,x+dx*t,z+dz*t,.02)>.5){
+            shared.add(pad);
+          }
+        }
+      }
+    }
+  }
   const joined = coversMost(map,hard,true) && (hard.length > 1 || patches.some(z => z.region?.kind === 'path'));
   // Distinguish hard activity pads from the circulation apron even if
   // neither surface covers half the map on its own. Paths keep one finish.
@@ -435,7 +456,7 @@ function wornCourts(map: EditableMap, request: string, tone?: PropTone, plan?: M
     }
     // Reshaping an individual member of a compound floor can open a new seam.
     const tidy = flat && pads.length<3 && z.tags.includes('paving') && region.kind==='polygon' ? trimCorners(region.points) : undefined;
-    const paved = (joined || mixed) && hard.includes(z) && (!split || side(z)) || z === centre;
+    const paved = (joined || mixed) && hard.includes(z) && (!split || side(z)) || z === centre || shared.has(z);
     const finish = z.material === 'concrete' ? 'room-floor-marine' : 'room-floor-chilli';
     const tags = z.tags.map(t => paved && t === 'soil' ? 'paving' as const : t);
     return {...z,material:paved?'brick-paver':'compacted-earth',materialId:paved?finish:'mandala-farm-earth',edge:'round',
@@ -468,6 +489,11 @@ function trimCorners(points:[number,number][]):[number,number][] | undefined {
     if(Math.abs(turn)>1e-5) winding=Math.sign(turn);
   }
   if(Math.abs(area)<1.72*(b-a)*(d-c)) return;
+  // Large diagonal edges are part of the authored footprint. Only tidy
+  // corner cuts close to an actual corner of its bounding rectangle.
+  for(const u of [a,b])for(const v of [c,d]){
+    if(!points.some(([x,z])=>Math.hypot(u-x,v-z)<=Math.min(3,span*.16)))return;
+  }
   const r=Math.min(.9,span*.1);
   return [[a+r,c],[b-r,c],[b,c+r],[b,d-r],[b-r,d],[a+r,d],[a,d-r],[a,c+r]];
 }
