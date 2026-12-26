@@ -12,7 +12,7 @@ import * as model from '../src/server/modelApi';
 const room = () => createEmptyMap('活动厅','study',[60,13.5,28.32],'voxel','indoor',[60,13.5,28.32]);
 
 async function build(prompt:string, source:string, map=room()){
-  const stock=manduckSceneLibrary().filter(a=>/^asset-(?:a08bdadc|8417cc98|a6355cc0|226a9cbd|77003d7e)-/.test(a.id) ||
+  const stock=manduckSceneLibrary().filter(a=>/^asset-(?:1e3e0671|a08bdadc|8417cc98|a6355cc0|226a9cbd|77003d7e)-/.test(a.id) ||
     a.tags?.some(t=>t.startsWith('slot:')));
   const chat=vi.spyOn(model,'llmChat').mockResolvedValueOnce('门厅和活动区透过书架相连').mockResolvedValueOnce(source);
   try{
@@ -420,4 +420,30 @@ it('hands activity evidence to the programmer without prescribing a floor patter
   expect(manual).toContain('落地');
   expect(manual).toContain('rises');
   expect(manual).not.toMatch(/ring|horseshoe|字形楼/);
+});
+
+it('keeps late instance requests in a single batch up to the shared dressing limit',async()=>{
+  const map=await build('活动室',`function plan(api){
+    const calls=[];
+    for(let i=0;i<32;i++)calls.push({host:"@a08bdadc",at:"top",items:["@1e3e0671"]});
+    for(let i=0;i<6;i++){
+      const id=api.place({assetId:"@8417cc98",position:[i*5-15,0,4]});
+      calls.push({host:id,at:"top",items:["@1e3e0671"]});
+    }
+    api.nest(calls);
+  }`);
+  expect(map.objects.some(o=>o.dressing?.at==='top')).toBe(true);
+},20000);
+
+it('protects side rooms behind big props but allows alternate access',async()=>{
+  const {galleryAccess}=await import('../src/server/sceneStudyTools');
+  const flight={from:[-14,0,0] as [number,number,number],to:[-8,6,0] as [number,number,number]};
+  const part={name:'hall',width:24,depth:8,x:0,z:0};
+  const bookcase={x:2,z:0,y:6,w:1,d:7.1,yaw:0};
+  const tryPlace=galleryAccess({...part,...flight,y:6,parts:[part]});
+  expect(tryPlace(bookcase)).toBe(false);
+  expect(tryPlace({...bookcase,z:2,d:3.55})).toBe(true);
+  expect(tryPlace({...bookcase,z:-2,d:3.55})).toBe(false);
+  expect(tryPlace({...bookcase,z:-2,d:3.55,x:6})).toBe(true);
+  expect(galleryAccess({...part,...flight,stairs:[flight,{from:[14,0,0],to:[8,6,0]}],y:6,parts:[part]})(bookcase)).toBe(true);
 });

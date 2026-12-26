@@ -78,7 +78,7 @@ import { reviewManduckArrival } from './manduckArrival';
 import { solveManduckMooring } from './manduckMooring';
 import { addRoofLight, type RoofDesign } from '../shared/roomRoof';
 import { MAX_RAMP_DEGREES, type GroundObstacle } from './sceneFloorPlan';
-import { roofBays, floorRug, atriumFloors, tierConflict, upperOverlap, upperPoint } from './sceneStudyTools';
+import { roofBays, floorRug, atriumFloors, galleryAccess, tierConflict, upperOverlap, upperPoint } from './sceneStudyTools';
 import { manduckAccess, flightBrief, noStairs } from './manduckMobility';
 import { activityPlan, activityTools, briefForLayout, designCards, indoorStudy, moduleGuide, planCards, planShape, siteStudy, upperIntent } from './manduckBrief';
 import { kitSurface, matchStructureKit, structureKits } from '../shared/structureKit';
@@ -2169,6 +2169,7 @@ function executeMapCodePlanInternal(
   });
   const studio = !!options.studioTools && !!options.freeComposition && isManduckDraft;
   const fittedDecks=new Set<string>();
+  const accessByLevel=new Map<number,ReturnType<typeof galleryAccess>>();
   const occupiedBays:Parameters<typeof upperOverlap>[0][]=[];
   const roofReferences=new Set<Point3>();
   const skippedWindows=new Set<string>();
@@ -2251,7 +2252,7 @@ function executeMapCodePlanInternal(
     absent.set(id, p ? [p[0],p[2]] : undefined);
     return id;
   };
-  const emitPlacement = (input: PlacementInput, checkTier=false): string => {
+  const emitPlacement = (input: PlacementInput, checkTier=false, fitSpan=false): string => {
     if (placements.length >= MAX_MAP_CODE_PLACEMENTS) throw new Error('map_code_plan_too_many_placements');
     if (!input || typeof input !== 'object') throw new Error('invalid_map_code_placement');
     if (input.terrain !== undefined && typeof input.terrain !== 'boolean') throw new Error('invalid_map_code_terrain_mode');
@@ -2327,7 +2328,39 @@ function executeMapCodePlanInternal(
         if(!issue && onDeck && upperFloors.some(f=>f.parts)){
           const box={x,z,y:position[1],w:dims[0],d:dims[2],yaw:rotationY};
           if(occupiedBays.some(p=>upperOverlap(p,box)))issue='与楼上既有设施重叠';
-          else occupiedBays.push(box);
+          else {
+            const fits=accessByLevel.get(upperFloors.find(f=>Math.abs(f.y-position[1])<.12)!.y);
+            if(fits && !fits(box)){
+              issue='阻断前往楼层另一侧的通行';
+              // Only auto-sized upper placements can give up a little span.
+              // Preserve orientation, proportions and explicit sizes.
+              if(fitSpan && !dimensions && !input.scale && !input.size){
+                const bay=upperFloors.find(f=>Math.abs(f.y-box.y)<.12)?.parts?.find(p=>
+                  Math.abs(p.x-x)<=p.width/2 && Math.abs(p.z-z)<=p.depth/2);
+                // Borrow a small margin on one side of a narrow bay rather
+                // than leaving two unusable slits. Never change named bays.
+                fit:for(const k of [1,.92,.85,.8]){
+                  const dims2=dims.map(v=>v*k) as Point3;
+                  for(const [dx,dz] of [[0,0],[.68,0],[-.68,0],[0,.68],[0,-.68]]){
+                    if(k===1 && !dx && !dz)continue;
+                    const trial:Point3=[x+dx,position[1],z+dz];
+                    const smaller={...box,x:x+dx,z:z+dz,w:dims2[0],d:dims2[2]};
+                    if(!bay || Math.abs(trial[0]-bay.x)>bay.width/2 || Math.abs(trial[2]-bay.z)>bay.depth/2 ||
+                      tierConflict(upperFloors,trial,dims2,rotationY) || occupiedBays.some(p=>upperOverlap(p,smaller)) ||
+                      !fits(smaller))continue;
+                    fitted.scale=fitted.scale.map(v=>v*k) as Point3;
+                    position[0]=trial[0];position[2]=trial[2];
+                    Object.assign(box,smaller);
+                    issue=undefined;
+                    reportIssue({key:'fit:'+referenceId,code:'code.geometry-unresolved',
+                      message:(asset?.name??assetId)+'在原楼板内调整到'+Math.round(100*k)+'%并预留侧向通道。',repaired:true});
+                    break fit;
+                  }
+                }
+              }
+            }
+            if(!issue)occupiedBays.push(box);
+          }
         }
       }
       if(issue) {
@@ -2611,9 +2644,9 @@ function executeMapCodePlanInternal(
   };
   // Only later, loose ground props yield to a composed group. Explicit floors,
   // structures, attachments and earlier placements retain their own coordinates.
-  const placeLoose = (input: PlacementInput): string => {
+  const placeLoose = (input: PlacementInput, fitSpan=false): string => {
     const before = placements.length;
-    const ref = emitPlacement(input,true);
+    const ref = emitPlacement(input,true,fitSpan);
     const p = placements[before];
     if(p && input.role!=='structure') looseRefs.add(p.referenceId);
     if (!p || facingLinks.has(ref) || !furnished.length || !p.assetId || p.foundation || p.roomOpeningId ||
@@ -4174,7 +4207,7 @@ function executeMapCodePlanInternal(
     nest(input:NestInput | NestInput[]) {
       if(!isManduckDraft)return;
       record('nest');
-      for(const req of (Array.isArray(input)?input:[input]).slice(0,32)){
+      for(const req of (Array.isArray(input)?input:[input]).slice(0,studio?96:32)){
         if(nests.length>=96)break;
         if(!req||!Array.isArray(req.items))continue;
         // Repeating a handle is not a weight. Deduplicate the bounded stock
@@ -5587,6 +5620,7 @@ function executeMapCodePlanInternal(
           api.ramp({name:(i+2)+'层楼梯',from:stair.from,to:stair.to,width:3,stairs:true});
       }
       upperFloors=floors;
+      floors.forEach((floor,i)=>accessByLevel.set(floor.y,galleryAccess(floor,floors[i+1])));
       return structuredClone(floors);
     },
     suspend(assetId:string,x:number,z:number,drop:number,rotationY=0) {
@@ -5618,7 +5652,7 @@ function executeMapCodePlanInternal(
         message:'楼上陈列找不到唯一楼板或坐标不在范围内。',repaired:false});
       else if(typeof level==='number' && position[1]!==upperFloors[level-2]?.y)
         reportIssue({key:'up-name:'+part,code:'code.geometry-unresolved',message:'楼层编号不匹配，按唯一楼板名定位。',repaired:true});
-      return position ? placeLoose({assetId,position,rotationY}) : '';
+      return position ? placeLoose({assetId,position,rotationY},true) : '';
     },
     rug(rect:number[],style='amber'){
       record('rug');

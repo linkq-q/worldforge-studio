@@ -186,6 +186,68 @@ export function tierConflict(floors:Deck[], [x,y,z]:Vec3, [w,h,d]:Vec3, rotation
 }
 
 type Footprint={x:number;z:number;y:number;w:number;d:number;yaw:number};
+
+// A landing can stay clear while a row of furniture seals a whole wing.
+// Trial each footprint against reachable floor, excluding its own occupied
+// area. Multiple entrances and alternate paths remain valid.
+export function galleryAccess(floor:Deck,above?:Deck){
+  const parts=floor.parts??[floor];
+  const x0=Math.min(...parts.map(p=>p.x-p.width/2)),z0=Math.min(...parts.map(p=>p.z-p.depth/2));
+  const w=Math.max(...parts.map(p=>p.x+p.width/2))-x0,d=Math.max(...parts.map(p=>p.z+p.depth/2))-z0;
+  const step=Math.max(.4,w/180,d/180),nx=Math.ceil(w/step)+2,nz=Math.ceil(d/step)+2;
+  const cells=new Uint8Array(nx*nz),queue=new Int32Array(cells.length);
+  const inside=(x:number,z:number)=>parts.some(p=>Math.abs(p.x-x)<=p.width/2 && Math.abs(p.z-z)<=p.depth/2);
+  const exits:number[]=[];
+  for(let j=1;j<nz-1;j++)for(let i=1;i<nx-1;i++){
+    const x=x0+(i-.5)*step,z=z0+(j-.5)*step;
+    if(!inside(x-.67,z-.67)||!inside(x+.67,z-.67)||!inside(x-.67,z+.67)||!inside(x+.67,z+.67))continue;
+    if(above?.stairs?.some(({from:a,to:b})=>Math.abs(x-(a[0]+b[0])/2)<Math.abs(b[0]-a[0])/2+1.92 &&
+      Math.abs(z-(a[2]+b[2])/2)<Math.abs(b[2]-a[2])/2+1.92))continue;
+    const index=i+j*nx;
+    cells[index]=1;
+    if((floor.stairs??[floor]).some(({to})=>Math.hypot(x-to[0],z-to[2])<1.8))exits.push(index);
+  }
+  const visited=new Uint8Array(cells.length);
+  function reach(){
+    visited.fill(0);
+    let size=0;
+    function visit(index:number){
+      if(cells[index]&&!visited[index]){
+        visited[index]=1;
+        queue[size++]=index;
+      }
+    }
+    exits.forEach(visit);
+    for(let head=0;head<size;head++){
+      const i=queue[head];
+      visit(i-1);visit(i+1);visit(i-nx);visit(i+nx);
+    }
+    return size;
+  }
+  let count=reach();
+  return (p:Footprint)=>{
+    const trial:number[]=[],c=Math.cos(p.yaw),s=Math.sin(p.yaw);
+    const radius=Math.hypot(p.w/2+.56,p.d/2+.56);
+    let used=0;
+    for(let j=Math.max(1,Math.floor((p.z-radius-z0)/step));j<=Math.min(nz-2,Math.ceil((p.z+radius-z0)/step)+1);j++)
+      for(let i=Math.max(1,Math.floor((p.x-radius-x0)/step));i<=Math.min(nx-2,Math.ceil((p.x+radius-x0)/step)+1);i++){
+        const x=x0+(i-.5)*step-p.x,z=z0+(j-.5)*step-p.z,index=i+j*nx;
+        if(!cells[index]||Math.abs(c*x-s*z)>p.w/2+.56||Math.abs(s*x+c*z)>p.d/2+.56)continue;
+        used+=visited[index];
+        trial.push(index);
+        cells[index]=0;
+      }
+    const left=reach();
+    if((count-used-left)*step*step>6){
+      for(const index of trial)cells[index]=1;
+      reach();
+      return false;
+    }
+    count=left;
+    return true;
+  };
+}
+
 // Separating axes of both furniture footprints. Fixed-size padding alone
 // should never stop a small prop on a different level from being placed.
 export function upperOverlap(a:Footprint,b:Footprint){

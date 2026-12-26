@@ -221,3 +221,13 @@ it('uses the strongest opening to shape indirect light without introducing anoth
   map.lighting.indoorPreset='workshop';
   expect(bounce('east')).toBeCloseTo(0);
 });
+
+it('keeps a light rig for a description of visible lighting, respecting actual lighting controls',()=>{
+  for(const brief of ['能看见不同高度的灯光','灯光从走廊照进来','借照明引路']){
+    expect(manduckIndoorLighting(hall('展厅'),brief,[])).toContainEqual(
+      expect.objectContaining({type:'map.update',lighting:expect.objectContaining({indoorPreset:'gallery'})}));
+  }
+  for(const brief of ['保持原有灯光','不调整照明','灯光要昏暗','不要自动布光','无灯','暖光']){
+    expect(manduckIndoorLighting(hall('展厅'),brief,[])).toEqual([]);
+  }
+});

@@ -141,7 +141,8 @@ export function manduckIndoorLighting(map: EditableMap, prompt: string, operatio
   const existingLight=map.lighting.indoorPreset || operations.some(op=>op.type==='map.update' && op.lighting?.indoorPreset);
   if (existingLight && !manual) return [];
   const explicitSurface = /mandala-|#[0-9a-f]{6}|墙纸|壁纸|墙色|墙面|[白灰红黄蓝绿黑粉紫色]墙|地板|地砖|地面(?:材质|颜色|铺|用|刷)|天花板|顶棚|保留.*材质|wallpaper|flooring|floor finish|ceiling finish|(?:white|dark|blue|wood|oak|painted) (?:walls?|floor)/i;
-  const explicitLight = /灯光|灯位|布光|照明|开灯|关灯|无灯|[冷暖白红蓝黄]光|明暗|昏暗|lighting|no lights/i;
+  // A description of visible light is not an instruction to skip the rig.
+  const explicitLight = /(?:保留|沿用|保持|锁定|勿改|不要|不改|不调|关闭|原有|手动|自定义)[^，。]{0,9}(?:灯光|灯位|布光|照明)|(?:灯光|灯位|布光|照明)[^，。]{0,6}(?:不变|保持|不动|关闭|手动|自定义)|开灯|关灯|无灯|[冷暖白红蓝黄]光|明暗|昏暗|lighting|no lights/i;
   const prior = [...operations].reverse().find(op=>op.type==='interior.art-direction.set')?.artDirection;
   if (prior?.finishSettings?.locked?.length || (!manual && explicitLight.test(prompt))) return [];
   const keepLight=existingLight || explicitLight.test(prompt) || (manual && !manual.look)
