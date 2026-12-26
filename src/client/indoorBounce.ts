@@ -167,7 +167,11 @@ export function buildIndoorBounce(map: EditableMap, root: THREE.Object3D,
         float wfAccess=mix(1.0,wfSpill.a,wfRoomMix);
         ${daylight ? '' : 'reflectedLight.directDiffuse*=mix(.59,1.,wfAccess);'}
         #if defined(RE_IndirectDiffuse)
+          // A little scattered light reaches the back of a high gallery.
+          // Restrict it to shaded faces so the lit floor keeps its contrast.
           float wfAmbient=mix(${daylight ? '.07' : '.36'},1.,wfAccess);
+          float wfShade=1.-smoothstep(.02,.28,dot(reflectedLight.directDiffuse,vec3(.213,.715,.072)));
+          wfAmbient+=wfShade*(1.-wfAmbient)*.33;
           irradiance=irradiance*wfAmbient+wfSpill.rgb*wfRoomMix*(5.6+1.6*wfRoomN.y);
           iblIrradiance*=wfAmbient;
         #endif

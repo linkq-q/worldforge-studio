@@ -213,3 +213,9 @@ it('moves the roof openings with the occupied bays and sun, independently of the
   expect(await locate(-5,'B')).toBeCloseTo(left);
   expect(right-left).toBeGreaterThan(3);
 });
+
+it('follows the new use of a converted hall and still honours explicit darkness',()=>{
+  expect(first('旧剧院改成的阅读室').lighting.indoorDaylight).toBe(true);
+  expect(first('旧剧院改造的画廊，保留夜景').lighting.indoorDaylight).not.toBe(true);
+  expect(first('剧院').lighting.indoorDaylight).not.toBe(true);
+});

@@ -77,7 +77,9 @@ function roomFinishes(theme: ManduckIndoorPreset, description: string) {
 // Keep theatre, underwater and explicit night settings intact even if the generated
 // script supplied ornamental windows. "Slightly dim" alone is not a veto.
 function wantsDaylight(map: EditableMap, prompt: string, operations: readonly MapOperation[]) {
-  const description=map.name+' '+prompt;
+  // An earlier function mentioned in a conversion brief need not dictate
+  // lighting for the current occupants. Keep every explicit light constraint.
+  const description=(map.name+' '+prompt).replace(/(?:剧院|剧场|戏院|电影院|天文馆)(?=改成|改造为|改造的|改建为|改建的|变成)/g,'');
   if (/(?:无|禁(?:止)?|不要|不设|不开|不留|没有|不加|不允许|封死|封闭)(?:任何|设置|开|加|留)?(?:天|侧|外|高|顶|落地)?窗|无自然光|无日照|不要阳光|避光|夜景|深夜|雨夜|夜晚|夜间|夜幕|午夜|星夜|夜场|黑夜|暗厅|黑箱|全封闭|地下室|地窖|酒窖|潜水舱|海底|深海|水下|太空|空间站|星舰|剧院|剧场|戏院|电影院|天文馆|windowless|no (?:skylights?|windows?|sunlight)|\b(?:night|midnight|underwater|submarine|cellar|theater|theatre)\b/i.test(description)) return false;
   if (operations.some(op=>op.type==='sun.set') || map.lighting.sunPosition.some((v,i)=>v!==DEFAULT_SUN_POSITION[i])) return false;
   let openings=map.room!.openings;

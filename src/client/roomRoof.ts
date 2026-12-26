@@ -3,23 +3,18 @@ import * as THREE from 'three';
 import type { MapRoom } from '../shared/map';
 import { roomOutline } from '../shared/roomOutline';
 
-// Sample a distant sky through the real aperture. Reproject only the glass
-// vertices when the camera moves, so the sky does not move with the frame.
-export function projectRoofSky(glass:THREE.Mesh) {
-  const eye=new THREE.Vector3(),last=new THREE.Vector3(Infinity,Infinity,Infinity);
-  const p=new THREE.Vector3();
-  glass.onBeforeRender=(_renderer,_scene,camera,geometry)=>{
-    eye.setFromMatrixPosition(camera.matrixWorld);
-    if(last.equals(eye))return;
-    last.copy(eye);
-    const position=geometry.getAttribute('position'),uv=geometry.getAttribute('uv');
-    for(let i=0;i<position.count;i++){
-      p.fromBufferAttribute(position,i).applyMatrix4(glass.matrixWorld).sub(eye);
-      // The slight height bias keeps a broad expanse of sky in low apertures.
-      const k=.52/(p.length()+Math.max(0,p.y)*.32+3);
-      uv.setXY(i,.5+p.x*k,.5-p.z*k);
-    }
-    uv.needsUpdate=true;
+// Evaluate the viewing direction per fragment. A wide opening can be just
+// two triangles: interpolated corner UVs would make the sky a flat poster.
+export function projectRoofSky(material:THREE.MeshBasicMaterial){
+  material.onBeforeCompile=shader=>{
+    const varying='varying vec3 vSkyRay;\n';
+    shader.vertexShader=varying+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      vSkyRay = mvPosition.xyz * mat3(viewMatrix);`);
+    shader.fragmentShader=varying+shader.fragmentShader.replace('#include <map_fragment>',`
+      vec3 ray=normalize(vSkyRay);
+      vec2 uvSky=vec2(.5+atan(ray.z,ray.x)*0.15915494,clamp(ray.y,0.,1.));
+      diffuseColor*=texture2D(map,uvSky);`);
   };
 }
 
@@ -151,14 +146,14 @@ export function framedRoof(room:MapRoom, ceiling:THREE.Group, slab:THREE.Mesh,
     // Only the upper aperture sees sky. Looking down from outside or
     // over the wall must never reveal the edge of a room-sized sky dome.
     glass.geometry.dispose();
-    glass.geometry=new THREE.PlaneGeometry(w,d,18,9).rotateX(Math.PI/2);
+    glass.geometry=new THREE.PlaneGeometry(w,d).rotateX(Math.PI/2);
     glass.position.set(cx,y+.02,cz);
     glass.name='indoorOpenSky';
     glassMaterial.side=THREE.FrontSide;
     glassMaterial.depthWrite=false;
     glass.renderOrder=-10;
   }
-  projectRoofSky(glass);
+  projectRoofSky(glassMaterial);
   roofReveal(group,edges,colour);
   group.add(glass);
   if(frames.length){

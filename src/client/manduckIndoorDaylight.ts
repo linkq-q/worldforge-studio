@@ -100,7 +100,10 @@ export function indoorWindowSky(map: EditableMap, walls: Map<RoomSurface,THREE.G
     wall.parent!.add(mesh);
     return [{mesh,wall}];
   });
-  if (windows.length) material.map=daylightSky(preset==='warm-workshop');
+  if(windows.length){
+    material.map=roofSky(preset==='warm-workshop');
+    projectRoofSky(material);
+  }
   return (enabled:boolean,intensity:number,mode:string) => {
     material.color.setHex(intensity<.1 ? 0x354663 : intensity<.3 ? 0xe8ba9e : 0xffffff);
     for (const {mesh,wall} of windows) mesh.visible=enabled && wall.visible && mode!=='half';
@@ -110,26 +113,48 @@ export function indoorWindowSky(map: EditableMap, walls: Map<RoomSurface,THREE.G
 // Roof daylight is visual only. The editable slab, collision and room outline
 // stay intact. The existing sun casts through real apertures in its shadow
 // proxy, so stairs, beams, objects and the mezzanine can still block the light.
-// Air perspective across the upper hemisphere. Broad, low-contrast streaks
-// at the horizon leave clear sky at the zenith, even through a complex grid.
+// A low bank of clouds with a cool underside and a sunlit rim. Once per
+// texture, no extra pass or scrolling cloud layer above the player.
 function roofSky(warm:boolean){
-  const size=384,pixels=new Uint8Array(size*size*4);
-  const top=warm?[94,161,205]:[81,157,204],rim=warm?[255,226,187]:[222,239,245];
-  for(let j=0;j<size;j++)for(let i=0;i<size;i++){
-    const x=i/size-.5,z=j/size-.5;
-    const t=Math.min(1,Math.hypot(x,z)*2);
-    const haze=t*t*(1.85-.85*t);
-    const wisps=.24*Math.exp(-Math.pow((z+.225-.08*x+.012*Math.cos(15*x))/.034,2))+
-      .17*Math.exp(-Math.pow((z-.265-.06*x)/.016,2));
-    const glint=.3*Math.exp(-18*((x+.19)**2+(z-.12)**2));
-    const index=4*(i+j*size);
-    for(let c=0;c<3;c++){
-      const base=top[c]+(rim[c]-top[c])*haze;
-      pixels[index+c]=base+(255-base)*(glint+wisps);
+  const w=1024,h=256,pixels=new Uint8ClampedArray(w*h*4);
+  const top=warm?[65,129,191]:[51,136,198],rim=warm?[255,212,161]:[215,238,243];
+  const shadow=warm?[211,193,188]:[155,193,222];
+  const banks=[
+    [.03,.21,.11,.094],[.18,.53,.09,.11],[.33,.29,.095,.083],[.46,.43,.068,.093],
+    [.61,.59,.13,.115],[.70,.24,.095,.061],[.83,.39,.12,.096],[.95,.18,.085,.074]
+  ];
+  const clouds=banks.flatMap(([x,z,width,height],i)=>
+    [.42,.72,1.16,.83,.6,.31].map((k,n)=>{
+      const offset=(n-2.5)*width*.30;
+      const radius=k*height;
+      return {x:x+offset,z:z+.55*radius+.017*Math.cos(n*11+i),
+        rx:width*(n===2?.34:.28),rz:radius};
+    }));
+  for(let i=0;i<w;i++){
+    const column=clouds.flatMap(c=>{
+      const dx=Math.abs(i/w-c.x),u=Math.min(dx,1-dx)/c.rx;
+      return u>1.1 ? [] : [{u,z:c.z,rz:c.rz}];
+    });
+    for(let j=0;j<h;j++){
+      const y=j/h,haze=(1-y)**2.3;
+      let body=0,cap=0;
+      for(const c of column){
+        const v=(y-c.z)/c.rz;
+        const a=1-c.u*c.u-v*v;
+        body=Math.max(body,Math.min(1,(a+.08)*6));
+        cap=Math.max(cap,Math.min(1,(a*.22+v*.78+.37)*1.2)*Math.min(1,Math.max(0,(a+.12)*5)));
+      }
+      const index=4*(i+j*w);
+      for(let c=0;c<3;c++){
+        const base=top[c]+(rim[c]-top[c])*haze;
+        const fill=shadow[c]+(255-shadow[c])*cap;
+        pixels[index+c]=base+(fill-base)*body*.93;
+      }
+      pixels[index+3]=255;
     }
-    pixels[index+3]=255;
   }
-  const tex=new THREE.DataTexture(pixels,size,size);
+  const tex=new THREE.DataTexture(new Uint8Array(pixels.buffer),w,h);
+  tex.wrapS=THREE.RepeatWrapping;
   tex.colorSpace=THREE.SRGBColorSpace;
   tex.magFilter=tex.minFilter=THREE.LinearFilter;
   tex.needsUpdate=true;
@@ -244,7 +269,7 @@ export function buildIndoorSkylights(
   // additionally owns a GPU matrix buffer not covered by geometry.dispose().
   grid.geometry.addEventListener('dispose', () => grid.dispose());
   group.add(glass,grid);
-  projectRoofSky(glass);
+  projectRoofSky(glass.material);
   roofReveal(group,edges,clean ? 0x627a80 : warm ? 0x895936 : 0x916938);
   ceiling.parent!.add(group);
 

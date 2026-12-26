@@ -117,14 +117,10 @@ it('sets a stepped reveal around the aperture and keeps the sky distant when mov
   const trim=v.group.getObjectByName('indoorRoofLiner') as THREE.InstancedMesh;
   expect(trim?.count).toBeGreaterThanOrEqual(4);
   const glass=v.group.getObjectByName('indoorSkylightGlass') as THREE.Mesh;
-  const cam=new THREE.PerspectiveCamera();
-  const sample=(x:number)=>{
-    cam.position.set(x,2,0);cam.updateMatrixWorld();
-    glass.onBeforeRender({} as THREE.WebGLRenderer,new THREE.Scene(),cam,glass.geometry,
-      glass.material as THREE.Material,new THREE.Group());
-    return glass.geometry.getAttribute('uv').getX(0);
-  };
-  expect(Math.abs(sample(-4)-sample(4))).toBeGreaterThan(.01);
+  const shader={...THREE.ShaderLib.basic};
+  (glass.material as THREE.Material).onBeforeCompile(shader as Parameters<THREE.Material['onBeforeCompile']>[0],{} as THREE.WebGLRenderer);
+  expect(shader.vertexShader).toContain('mvPosition.xyz * mat3(viewMatrix)');
+  expect(shader.fragmentShader).toContain('normalize(vSkyRay)');
   expect(trim.castShadow).toBe(false);
   v.dispose();
 });
